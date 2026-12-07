@@ -27,6 +27,18 @@ final class ContentRepository
         return $id;
     }
 
+    /** Internal lookup including retained definitions whose provider is no longer installed. */
+    public function findByKey(string $key): ?array
+    {
+        if (strlen($key) > 160 || !preg_match('/\A[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+\z/D', $key)) {
+            throw new \InvalidArgumentException('contents.identity.invalid');
+        }
+        $row = $this->connection->fetchAssociative(
+            'SELECT id, kind, content_key FROM symsvel_contents WHERE content_key = ?', [$key],
+        );
+        return $row === false ? null : $row;
+    }
+
     public function addLocale(string $id, string $locale, string $slug): void
     {
         self::identity($id, $locale);
