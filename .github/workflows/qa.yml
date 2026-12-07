@@ -93,7 +93,7 @@ jobs:
           cp bo/src/lib/modules/contents/*.ts assembled/src/lib/modules/contents/
           cp bo/src/lib/translations/*.ts assembled/src/lib/translations/contents/
           cp -R bo/src/routes/contents assembled/src/lib/modules/contents/routes/
-          printf '<script lang="ts">import Page from "$lib/modules/contents/routes/contents/+page.svelte";</script>\n<Page />\n' > assembled/src/routes/contents/+page.svelte
+          printf '<script lang="ts">import Page from "#lib/modules/contents/routes/contents/+page.svelte";</script>\n<Page />\n' > assembled/src/routes/contents/+page.svelte
       - run: npm ci --no-audit --no-fund
         working-directory: assembled
       - run: npm run check

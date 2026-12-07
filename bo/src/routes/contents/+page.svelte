@@ -21,7 +21,7 @@
   let error = $state('');
   let notice = $state(false);
   const t = $derived((key: string) => label($uiLanguage, key));
-  const dirty = $derived(form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? ''));
+  const dirty = $derived(current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '')));
 
   async function run(operation: () => Promise<void>): Promise<void> {
     if (busy) return;
@@ -53,6 +53,7 @@
   }
   async function open(id: string) {
     current = null; saved = null; detail = null;
+    form = { title:'', body:'', seo_title:'', seo_description:'' };
     const loaded = await loadDetail(id);
     if (loaded.locales[0]) await selectLocale(loaded.locales[0]);
   }
