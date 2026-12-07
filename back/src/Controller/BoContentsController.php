@@ -225,9 +225,10 @@ final readonly class BoContentsController
             if ($row === null) {
                 return null;
             }
+            $items = FaqItems::decode($row['faq_items']);
             $generation = $this->repository->saveDraft(
                 $id, $locale, $body['generation'], $row['title'],
-                $this->html->sanitize($row['body']), $row['seo_title'], $row['seo_description'], FaqItems::decode($row['faq_items']),
+                $this->html->sanitize($items === null ? $row['body'] : FaqItems::html($items)), $row['seo_title'], $row['seo_description'], $items,
             );
             return ['generation' => $generation, 'draft_revision' => $generation];
         });

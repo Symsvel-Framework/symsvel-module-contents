@@ -86,6 +86,31 @@ final class ContentRepositoryTest extends TestCase
         }
     }
 
+    public function testFaqColumnUpgradePreservesExistingEditorialData(): void
+    {
+        $id = $this->repository->create('page');
+        $this->repository->addLocale($id, 'en', 'existing');
+        $this->repository->saveDraft($id, 'en', 0, 'Existing', '<p>Body</p>');
+        $this->repository->publish($id, 'en', 1, 1);
+        $manager = $this->connection->createSchemaManager();
+        $migration = new Version20261207170000($this->connection, new NullLogger());
+        $from = $manager->introspectSchema();
+        $to = clone $from;
+        $migration->down($to);
+        foreach ($this->connection->getDatabasePlatform()->getAlterSchemaSQL($manager->createComparator()->compareSchemas($from, $to)) as $sql) {
+            $this->connection->executeStatement($sql);
+        }
+        $from = $manager->introspectSchema();
+        $to = clone $from;
+        $migration->up($to);
+        foreach ($this->connection->getDatabasePlatform()->getAlterSchemaSQL($manager->createComparator()->compareSchemas($from, $to)) as $sql) {
+            $this->connection->executeStatement($sql);
+        }
+        self::assertSame('Existing', $this->repository->published($id, 'en')['title']);
+        self::assertNull($this->repository->published($id, 'en')['faq_items']);
+        self::assertSame(2, $this->repository->state($id, 'en')['generation']);
+    }
+
     public function testMigrationDownAndUp(): void
     {
         $manager = $this->connection->createSchemaManager();

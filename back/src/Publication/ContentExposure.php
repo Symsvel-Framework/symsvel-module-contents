@@ -103,7 +103,7 @@ final readonly class ContentExposure
             }
         }
         $rows = $this->connection->fetchAllAssociative(
-            'SELECT c.id, c.kind, c.content_key, l.slug, r.title, r.body
+            'SELECT c.id, c.kind, c.content_key, l.slug, r.title, r.body, r.faq_items
              FROM symsvel_contents c
              JOIN symsvel_content_exposure e ON e.content_id = c.id
              JOIN symsvel_content_locales l ON l.content_id = c.id
@@ -120,7 +120,10 @@ final readonly class ContentExposure
             }
             try {
                 $this->html->sanitize($row['body']);
-            } catch (\InvalidArgumentException) {
+                if ($row['kind'] === 'faq') {
+                    FaqItems::decode($row['faq_items']);
+                }
+            } catch (\InvalidArgumentException | \JsonException) {
                 continue;
             }
             $links[$row['id']] = ['title' => $row['title'], 'slug' => $row['slug']];

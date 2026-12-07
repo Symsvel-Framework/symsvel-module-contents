@@ -9,6 +9,42 @@ use SymSvel\Module\Contents\Permission\ContentsPermissionProvider;
 
 final class CatalogueTranslationTest extends TestCase
 {
+    public function testAllScopeCataloguesHaveMatchingNonEmptyLeafKeys(): void
+    {
+        $root = dirname(__DIR__, 3);
+        foreach (['bo', 'app', 'front'] as $scope) {
+            $catalogues = [];
+            foreach (['fr', 'en'] as $locale) {
+                $source = file_get_contents($root.'/'.$scope.'/src/lib/translations/'.$locale.'.ts');
+                self::assertIsString($source);
+                $catalogues[$locale] = self::leaves(json_decode(substr(trim($source), 15, -10), true, 16, JSON_THROW_ON_ERROR));
+            }
+            self::assertSame(array_keys($catalogues['fr']), array_keys($catalogues['en']), $scope);
+            if ($scope === 'bo') {
+                foreach (['faqQuestion','faqAnswer','faqAdd','faqRemove','faqUp','faqDown','faqHint','faqLegacy'] as $key) {
+                    self::assertArrayHasKey($key, $catalogues['en']);
+                }
+            }
+        }
+    }
+
+    private static function leaves(array $values, string $prefix = ''): array
+    {
+        $result = [];
+        foreach ($values as $key => $value) {
+            $path = $prefix.$key;
+            if (is_array($value)) {
+                $result += self::leaves($value, $path.'.');
+                continue;
+            }
+            self::assertIsString($value, $path);
+            self::assertNotSame('', trim($value), $path);
+            $result[$path] = $value;
+        }
+        ksort($result, SORT_STRING);
+        return $result;
+    }
+
     public function testEveryPermissionAndApiErrorHasBothTranslations(): void
     {
         $root = dirname(__DIR__, 3).'/bo/src/lib/translations/';
