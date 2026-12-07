@@ -1,0 +1,100 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SymSvel\Module\Contents\Tests\Integration;
+
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use DoctrineMigrations\Version20261207141000;
+use PHPUnit\Framework\TestCase;
+use SymSvel\Module\Contents\Persistence\ContentRepository;
+use Psr\Log\NullLogger;
+
+final class ContentRepositoryTest extends TestCase
+{
+    private Connection $connection;
+    private ContentRepository $repository;
+
+    protected function setUp(): void
+    {
+        $this->connection = DatabaseFixture::connect();
+        DatabaseFixture::migrate($this->connection);
+        $this->repository = new ContentRepository($this->connection);
+    }
+
+    protected function tearDown(): void
+    {
+        DatabaseFixture::close($this->connection);
+    }
+
+    public function testPublishedSnapshotAndLocaleIsolation(): void
+    {
+        $id = $this->repository->create('legal', 'project.terms');
+        $this->repository->addLocale($id, 'fr', 'cgu');
+        $this->repository->addLocale($id, 'en', 'terms');
+        self::assertNull($this->repository->published($id, 'fr'));
+        self::assertSame(1, $this->repository->saveDraft($id, 'fr', 0, 'CGU', 'Ancienne version'));
+        self::assertSame(2, $this->repository->publish($id, 'fr', 1, 1));
+        self::assertSame(3, $this->repository->saveDraft($id, 'fr', 2, 'CGU', 'Nouvelle version'));
+        self::assertSame('Ancienne version', $this->repository->published($id, 'fr')['body']);
+        self::assertNull($this->repository->published($id, 'en'));
+        self::assertSame(1, $this->repository->saveDraft($id, 'en', 0, 'Terms', 'English draft'));
+        self::assertSame(4, $this->repository->publish($id, 'fr', 3, 3));
+        self::assertSame('Nouvelle version', $this->repository->published($id, 'fr')['body']);
+        self::assertSame('Ancienne version', $this->repository->revision($id, 'fr', 1)['body']);
+        self::assertNull($this->repository->state($id, 'fr')['state']->draftRevision);
+        self::assertNull($this->repository->published($id, 'en'));
+    }
+
+    public function testStaleWritesAndWrongDraftCannotReplaceState(): void
+    {
+        $id = $this->repository->create('page');
+        $this->repository->addLocale($id, 'en', 'help');
+        $this->repository->saveDraft($id, 'en', 0, 'Help', 'Original');
+        foreach ([
+            fn () => $this->repository->saveDraft($id, 'en', 0, 'Help', 'Stale'),
+            fn () => $this->repository->publish($id, 'en', 0, 1),
+            fn () => $this->repository->publish($id, 'en', 1, 2),
+        ] as $write) {
+            try {
+                $write();
+                self::fail('Expected conflict');
+            } catch (\DomainException $e) {
+                self::assertSame('contents.revision.conflict', $e->getMessage());
+            }
+        }
+        self::assertSame(1, $this->repository->state($id, 'en')['generation']);
+        self::assertSame('Original', $this->repository->revision($id, 'en', 1)['body']);
+        self::assertNull($this->repository->published($id, 'en'));
+    }
+
+    public function testFailedRevisionInsertRollsBackPointer(): void
+    {
+        $id = $this->repository->create('page');
+        $this->repository->addLocale($id, 'en', 'test');
+        $this->repository->saveDraft($id, 'en', 0, 'First', 'Body');
+        $this->connection->update('symsvel_content_locales', ['generation' => 0, 'draft_revision' => null], ['content_id' => $id, 'locale' => 'en']);
+        try {
+            $this->repository->saveDraft($id, 'en', 0, 'Duplicate', 'Body');
+            self::fail('Expected duplicate revision');
+        } catch (UniqueConstraintViolationException) {
+            self::assertSame(0, $this->repository->state($id, 'en')['generation']);
+            self::assertNull($this->repository->state($id, 'en')['state']->draftRevision);
+        }
+    }
+
+    public function testMigrationDownAndUp(): void
+    {
+        $manager = $this->connection->createSchemaManager();
+        $from = $manager->introspectSchema();
+        $to = clone $from;
+        (new Version20261207141000($this->connection, new NullLogger()))->down($to);
+        foreach ($this->connection->getDatabasePlatform()->getAlterSchemaSQL($manager->createComparator()->compareSchemas($from, $to)) as $sql) {
+            $this->connection->executeStatement($sql);
+        }
+        self::assertSame([], $manager->listTableNames());
+        DatabaseFixture::migrate($this->connection);
+        self::assertNotEmpty($this->repository->create('section'));
+    }
+}

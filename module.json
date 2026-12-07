@@ -2,7 +2,11 @@
     "schema": 1,
     "name": "Contents",
     "dependencies": {},
-    "tables": [],
+    "tables": [
+        "symsvel_contents",
+        "symsvel_content_locales",
+        "symsvel_content_revisions"
+    ],
     "components": {
         "back": "back",
         "bo": "bo",
@@ -14,5 +18,10 @@
         "admin": "docs/admin",
         "user": "docs/user"
     },
-    "extensions": []
+    "extensions": [],
+    "manualTables": [
+        "symsvel_contents",
+        "symsvel_content_locales",
+        "symsvel_content_revisions"
+    ]
 }
