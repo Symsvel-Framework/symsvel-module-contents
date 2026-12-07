@@ -1,0 +1,30 @@
+{
+    "manifests": {
+        "symsvel-framework/module-contents": {
+            "manifest": {
+                "bundles": {
+                    "SymSvel\\Module\\Contents\\ContentsBundle": [
+                        "all"
+                    ]
+                },
+                "copy-from-recipe": {
+                    "config/": "%CONFIG_DIR%/"
+                }
+            },
+            "files": {
+                "config/routes/contents.yaml": {
+                    "contents": [
+                        "contents:",
+                        "    resource:",
+                        "        path: '../../vendor/symsvel-framework/module-contents/back/src/Controller/'",
+                        "        namespace: SymSvel\\Module\\Contents\\Controller",
+                        "    type: attribute",
+                        ""
+                    ],
+                    "executable": false
+                }
+            },
+            "ref": "REPLACE_WITH_RECIPE_COMMIT_SHA"
+        }
+    }
+}
