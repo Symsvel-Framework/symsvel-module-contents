@@ -9,7 +9,8 @@
         "doctrine/dbal": "^4.0",
         "symfony/html-sanitizer": "^8.1",
         "symsvel-framework/module-acls": "^1.0",
-        "symsvel-framework/module-languages": "^1.0"
+        "symsvel-framework/module-languages": "^1.0",
+        "symsvel-framework/module-documents": "^1.0"
     },
     "autoload": {
         "psr-4": {
@@ -53,6 +54,10 @@
         {
             "type": "vcs",
             "url": "https://github.com/Symsvel-Framework/symsvel-module-settings.git"
+        },
+        {
+            "type": "vcs",
+            "url": "https://github.com/Symsvel-Framework/symsvel-module-documents.git"
         }
     ]
 }

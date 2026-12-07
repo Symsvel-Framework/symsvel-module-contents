@@ -3,13 +3,16 @@
     "name": "Contents",
     "dependencies": {
         "acls": "*",
-        "languages": "*"
+        "languages": "*",
+        "documents": "*"
     },
     "tables": [
         "symsvel_contents",
         "symsvel_content_locales",
         "symsvel_content_revisions",
-        "symsvel_content_exposure"
+        "symsvel_content_exposure",
+        "symsvel_content_uploads",
+        "symsvel_content_revision_documents"
     ],
     "components": {
         "back": "back",
@@ -27,6 +30,8 @@
         "symsvel_contents",
         "symsvel_content_locales",
         "symsvel_content_revisions",
-        "symsvel_content_exposure"
+        "symsvel_content_exposure",
+        "symsvel_content_uploads",
+        "symsvel_content_revision_documents"
     ]
 }

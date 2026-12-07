@@ -105,7 +105,7 @@ final class ContentRepository
     }
 
     /** Save a new immutable revision. The current published pointer is never changed. */
-    public function saveDraft(string $id, string $locale, int $expectedGeneration, string $title, string $body, string $seoTitle = '', string $seoDescription = '', ?array $faqItems = null): int
+    public function saveDraft(string $id, string $locale, int $expectedGeneration, string $title, string $body, string $seoTitle = '', string $seoDescription = '', ?array $faqItems = null, ?array $attachments = null): int
     {
         self::identity($id, $locale);
         self::text($title, 255, true);
@@ -121,7 +121,10 @@ final class ContentRepository
         }
         $next = self::next($expectedGeneration);
 
-        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $next, $title, $body, $seoTitle, $seoDescription, $faqJson): int {
+        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $next, $title, $body, $seoTitle, $seoDescription, $faqJson, $attachments): int {
+            $state = $this->state($id, $locale)['state'];
+            $source = $state->draftRevision ?? $state->publishedRevision;
+            $selected = $attachments ?? ($source === null ? [] : $this->attachmentIds($id, $locale, $source));
             // Reserve the next generation with a compare-and-swap before inserting the revision.
             $this->compareAndSwap($id, $locale, $expectedGeneration, [
                 'generation' => $next, 'draft_revision' => $next,
@@ -133,8 +136,44 @@ final class ContentRepository
                 'faq_items' => $faqJson,
             ], ['created_at' => Types::DATETIME_IMMUTABLE]);
 
+            $this->insertAttachments($id, $locale, $next, $selected);
             return $next;
         });
+    }
+
+    /** Internal revision metadata only, never an access grant. */
+    public function attachmentIds(string $id, string $locale, int $revision): array
+    {
+        self::identity($id, $locale);
+        return $this->connection->fetchFirstColumn(
+            'SELECT upload_id FROM symsvel_content_revision_documents WHERE content_id = ? AND locale = ? AND revision = ? ORDER BY sort_order',
+            [$id, $locale, $revision],
+        );
+    }
+
+    private function insertAttachments(string $id, string $locale, int $revision, array $attachments): void
+    {
+        if (!array_is_list($attachments) || count($attachments) > 50) {
+            throw new \InvalidArgumentException('contents.documents.invalid');
+        }
+        $seen = [];
+        foreach ($attachments as $position => $upload) {
+            if (!is_string($upload) || !preg_match('/\A[0-9a-f]{32}\z/D', $upload) || isset($seen[$upload])) {
+                throw new \InvalidArgumentException('contents.documents.invalid');
+            }
+            $seen[$upload] = true;
+            if ($this->connection->fetchOne(
+                'SELECT u.id FROM symsvel_content_uploads u JOIN symsvel_documents d ON d.id = u.document_id
+                 WHERE u.id = ? AND u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ?',
+                [$upload, $id, $locale, 'private', 'ready'],
+            ) === false) {
+                throw new \InvalidArgumentException('contents.documents.invalid');
+            }
+            $this->connection->insert('symsvel_content_revision_documents', [
+                'content_id' => $id, 'locale' => $locale, 'revision' => $revision,
+                'upload_id' => $upload, 'sort_order' => $position,
+            ]);
+        }
     }
 
     public function publish(string $id, string $locale, int $expectedGeneration, int $expectedDraft): int

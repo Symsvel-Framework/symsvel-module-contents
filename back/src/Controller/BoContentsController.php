@@ -229,6 +229,7 @@ final readonly class BoContentsController
             $generation = $this->repository->saveDraft(
                 $id, $locale, $body['generation'], $row['title'],
                 $this->html->sanitize($items === null ? $row['body'] : FaqItems::html($items)), $row['seo_title'], $row['seo_description'], $items,
+                $this->repository->attachmentIds($id, $locale, $body['revision']),
             );
             return ['generation' => $generation, 'draft_revision' => $generation];
         });

@@ -9,6 +9,7 @@ use SymSvel\Module\Contents\Controller\BoContentsController;
 use SymSvel\Module\Contents\Controller\PublicContentsController;
 use SymSvel\Module\Contents\Publication\ContentExposure;
 use SymSvel\Module\Contents\Editorial\EditorialHtml;
+use SymSvel\Module\Contents\Editorial\EditorialDocuments;
 use SymSvel\Module\Contents\Permission\ContentsPermissionProvider;
 use Symfony\Component\DependencyInjection\Argument\TaggedIteratorArgument;
 use SymSvel\Module\Contents\Declaration\ContentCatalogue;
@@ -23,6 +24,7 @@ final class ContentsBundle extends AbstractBundle
     {
         $builder->register(ContentRepository::class)->setAutowired(true);
         $builder->register(EditorialHtml::class);
+        $builder->register(EditorialDocuments::class)->setAutowired(true);
         $builder->register(ContentExposure::class)->setAutowired(true);
         $builder->register(PublicContentsController::class)->setAutowired(true)->addTag('controller.service_arguments');
         $builder->register(ContentsPermissionProvider::class)->addTag('symsvel.acls.permission_provider');
