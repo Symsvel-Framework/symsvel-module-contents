@@ -27,6 +27,39 @@ final class ContentRepository
         return $id;
     }
 
+    /** Bounded keyset listing; no body or draft data. */
+    public function list(?string $after = null): array
+    {
+        if ($after !== null && !preg_match('/\A[0-9a-f]{32}\z/D', $after)) {
+            throw new \InvalidArgumentException('contents.identity.invalid');
+        }
+        $query = $this->connection->createQueryBuilder()->select('id', 'kind', 'content_key')
+            ->from('symsvel_contents')->orderBy('id', 'ASC')->setMaxResults(100);
+        if ($after !== null) {
+            $query->where('id > :after')->setParameter('after', $after);
+        }
+        return $query->executeQuery()->fetchAllAssociative();
+    }
+
+    public function find(string $id): ?array
+    {
+        if (!preg_match('/\A[0-9a-f]{32}\z/D', $id)) {
+            throw new \InvalidArgumentException('contents.identity.invalid');
+        }
+        $row = $this->connection->fetchAssociative('SELECT id, kind, content_key FROM symsvel_contents WHERE id = ?', [$id]);
+        return $row === false ? null : $row;
+    }
+
+    public function locales(string $id): array
+    {
+        if (!preg_match('/\A[0-9a-f]{32}\z/D', $id)) {
+            throw new \InvalidArgumentException('contents.identity.invalid');
+        }
+        return $this->connection->fetchAllAssociative(
+            'SELECT locale, slug, generation, draft_revision, published_revision FROM symsvel_content_locales WHERE content_id = ? ORDER BY locale', [$id],
+        );
+    }
+
     /** Internal lookup including retained definitions whose provider is no longer installed. */
     public function findByKey(string $key): ?array
     {

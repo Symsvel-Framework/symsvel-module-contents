@@ -1,7 +1,10 @@
 {
     "schema": 1,
     "name": "Contents",
-    "dependencies": {},
+    "dependencies": {
+        "acls": "*",
+        "languages": "*"
+    },
     "tables": [
         "symsvel_contents",
         "symsvel_content_locales",

@@ -1,0 +1,206 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SymSvel\Module\Contents\Controller;
+
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\Routing\Attribute\Route;
+use SymSvel\Module\Acls\Access\BoAccessGate;
+use SymSvel\Module\Contents\Declaration\ContentCatalogue;
+use SymSvel\Module\Contents\Editorial\EditorialHtml;
+use SymSvel\Module\Contents\Persistence\ContentRepository;
+use SymSvel\Module\Languages\Service\LanguageCatalog;
+
+#[Route('/apibo/contents', name: 'symsvel_contents_bo_')]
+final readonly class BoContentsController
+{
+    public function __construct(
+        private BoAccessGate $gate,
+        private ContentRepository $repository,
+        private ContentCatalogue $catalogue,
+        private EditorialHtml $html,
+        private LanguageCatalog $languages,
+    ) {}
+
+    #[Route('', name: 'list', methods: ['GET'])]
+    public function index(Request $request): JsonResponse
+    {
+        return $this->run($request, 'list', function () use ($request): array {
+            $after = $request->query->all()['after'] ?? null;
+            if ($after !== null && !is_string($after)) {
+                throw new \InvalidArgumentException();
+            }
+            return $this->repository->list($after);
+        });
+    }
+
+    #[Route('/definitions', name: 'definitions', methods: ['GET'])]
+    public function definitions(Request $request): JsonResponse
+    {
+        return $this->run($request, 'list', fn () => array_values($this->catalogue->all()));
+    }
+
+    #[Route('/languages', name: 'languages', methods: ['GET'])]
+    public function languages(Request $request): JsonResponse
+    {
+        return $this->run($request, 'list', fn () => $this->languages->availableForAdministration());
+    }
+
+    #[Route('', name: 'create', methods: ['POST'])]
+    public function create(Request $request): JsonResponse
+    {
+        return $this->run($request, 'edit', function () use ($request): array {
+            $body = self::body($request, ['kind']);
+            if (!is_string($body['kind'])) {
+                throw new \InvalidArgumentException();
+            }
+            // Only code-owned provisioning may create a declared identity.
+            return ['id' => $this->repository->create($body['kind'])];
+        }, 201);
+    }
+
+    #[Route('/{id<[a-f0-9]{32}>}', name: 'detail', methods: ['GET'])]
+    public function detail(Request $request, string $id): JsonResponse
+    {
+        return $this->run($request, 'list', function () use ($id): ?array {
+            $content = $this->repository->find($id);
+            if ($content === null) {
+                return null;
+            }
+            $locales = $this->repository->locales($id);
+            foreach ($locales as &$row) {
+                foreach (['generation', 'draft_revision', 'published_revision'] as $key) {
+                    $row[$key] = $row[$key] === null ? null : (int) $row[$key];
+                }
+            }
+            unset($row);
+            return $content + ['locales' => $locales];
+        });
+    }
+
+    #[Route('/{id<[a-f0-9]{32}>}/locales', name: 'locale', methods: ['POST'])]
+    public function addLocale(Request $request, string $id): JsonResponse
+    {
+        return $this->run($request, 'edit', function () use ($request, $id): ?array {
+            if ($this->repository->find($id) === null) {
+                return null;
+            }
+            $body = self::body($request, ['locale', 'slug']);
+            if (!is_string($body['locale']) || !is_string($body['slug'])) {
+                throw new \InvalidArgumentException();
+            }
+            $this->assertEditorialLanguage($body['locale']);
+            $this->repository->addLocale($id, $body['locale'], $body['slug']);
+            return ['generation' => 0];
+        }, 201);
+    }
+
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,3}(?:-[a-z0-9]{2,8})*>}/revisions/{revision<\d+>}', name: 'revision', methods: ['GET'])]
+    public function revision(Request $request, string $id, string $locale, int $revision): JsonResponse
+    {
+        return $this->run($request, 'list', function () use ($id, $locale, $revision): ?array {
+            $row = $this->repository->revision($id, $locale, $revision);
+            if ($row !== null) {
+                // Older/imported content must also be safe when previewed.
+                $row['body'] = $this->html->sanitize($row['body']);
+                $row['revision'] = (int) $row['revision'];
+            }
+            return $row;
+        });
+    }
+
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,3}(?:-[a-z0-9]{2,8})*>}/draft', name: 'draft', methods: ['PUT'])]
+    public function draft(Request $request, string $id, string $locale): JsonResponse
+    {
+        return $this->run($request, 'edit', function () use ($request, $id, $locale): array {
+            $body = self::body($request, ['generation', 'title', 'body', 'seo_title', 'seo_description']);
+            if (!is_int($body['generation'])) {
+                throw new \InvalidArgumentException();
+            }
+            foreach (['title', 'body', 'seo_title', 'seo_description'] as $key) {
+                if (!is_string($body[$key])) {
+                    throw new \InvalidArgumentException();
+                }
+            }
+            $this->assertEditorialLanguage($locale);
+            $generation = $this->repository->saveDraft(
+                $id, $locale, $body['generation'], $body['title'], $this->html->sanitize($body['body']), $body['seo_title'], $body['seo_description'],
+            );
+            return ['generation' => $generation, 'draft_revision' => $generation];
+        });
+    }
+
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,3}(?:-[a-z0-9]{2,8})*>}/publish', name: 'publish', methods: ['POST'])]
+    public function publish(Request $request, string $id, string $locale): JsonResponse
+    {
+        return $this->run($request, 'publish', function () use ($request, $id, $locale): array {
+            $body = self::body($request, ['generation', 'draft_revision']);
+            if (!is_int($body['generation']) || !is_int($body['draft_revision'])) {
+                throw new \InvalidArgumentException();
+            }
+            $this->assertEditorialLanguage($locale);
+            $row = $this->repository->revision($id, $locale, $body['draft_revision']);
+            if ($row === null || $this->html->sanitize($row['body']) !== $row['body']) {
+                // Never promote historical unsafe markup; it must be saved as a new draft.
+                throw new \DomainException('contents.revision.conflict');
+            }
+            return ['generation' => $this->repository->publish($id, $locale, $body['generation'], $body['draft_revision'])];
+        });
+    }
+
+    private function assertEditorialLanguage(string $locale): void
+    {
+        if (!in_array($locale, array_column($this->languages->availableForAdministration(), 'iso_code'), true)) {
+            throw new \InvalidArgumentException('contents.locale.invalid');
+        }
+    }
+
+    private function run(Request $request, string $action, callable $operation, int $status = 200): JsonResponse
+    {
+        $decision = $this->gate->check($request, 'contents', $action);
+        if (!$decision->allowed()) {
+            return self::fail($decision->status);
+        }
+        try {
+            $data = $operation();
+            return $data === null ? self::fail(404) : self::reply(['data' => $data], $status);
+        } catch (\InvalidArgumentException | \JsonException) {
+            return self::fail(400);
+        } catch (UniqueConstraintViolationException) {
+            return self::fail(409);
+        } catch (\DomainException $e) {
+            return self::fail($e->getMessage() === 'contents.locale.not_found' ? 404 : 409);
+        }
+    }
+
+    private static function body(Request $request, array $keys): array
+    {
+        if (strtolower(trim(explode(';', $request->headers->get('Content-Type', ''))[0])) !== 'application/json'
+            || strlen($request->getContent()) > 150000) {
+            throw new \InvalidArgumentException();
+        }
+        $data = json_decode($request->getContent(), true, 16, JSON_THROW_ON_ERROR);
+        if (!is_array($data) || array_is_list($data) || count($data) !== count($keys) || array_diff($keys, array_keys($data)) !== []) {
+            throw new \InvalidArgumentException();
+        }
+        return $data;
+    }
+
+    private static function fail(int $status): JsonResponse
+    {
+        return self::reply(['error' => ['code' => match ($status) {
+            400 => 'invalid_request', 401 => 'unauthorized', 403 => 'forbidden', 404 => 'not_found',
+            409 => 'conflict', default => 'unavailable',
+        }]], $status);
+    }
+
+    private static function reply(array $data, int $status): JsonResponse
+    {
+        $response = new JsonResponse($data, $status);
+        $response->headers->set('Cache-Control', 'no-store');
+        return $response;
+    }
+}
