@@ -11,6 +11,7 @@ use Symfony\Component\Routing\Attribute\Route;
 use SymSvel\Module\Acls\Access\BoAccessGate;
 use SymSvel\Module\Contents\Declaration\ContentCatalogue;
 use SymSvel\Module\Contents\Editorial\EditorialHtml;
+use SymSvel\Module\Contents\Publication\ContentExposure;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Languages\Service\LanguageCatalog;
 
@@ -23,6 +24,7 @@ final readonly class BoContentsController
         private ContentCatalogue $catalogue,
         private EditorialHtml $html,
         private LanguageCatalog $languages,
+        private ContentExposure $exposure,
     ) {}
 
     #[Route('', name: 'list', methods: ['GET'])]
@@ -77,7 +79,7 @@ final readonly class BoContentsController
                 }
             }
             unset($row);
-            return $content + ['locales' => $locales];
+            return $content + ['locales' => $locales, 'exposure' => $this->exposure->settings($id)];
         });
     }
 
@@ -148,6 +150,18 @@ final readonly class BoContentsController
                 throw new \DomainException('contents.revision.conflict');
             }
             return ['generation' => $this->repository->publish($id, $locale, $body['generation'], $body['draft_revision'])];
+        });
+    }
+
+    #[Route('/{id<[a-f0-9]{32}>}/exposure/{scope<app|front>}', name: 'exposure', methods: ['PUT'])]
+    public function exposure(Request $request, string $id, string $scope): JsonResponse
+    {
+        return $this->run($request, 'publish', function () use ($request, $id, $scope): array {
+            $body = self::body($request, ['generation', 'visibility']);
+            if (!is_int($body['generation']) || !is_string($body['visibility'])) {
+                throw new \InvalidArgumentException();
+            }
+            return ['generation' => $this->exposure->change($id, $scope, $body['visibility'], $body['generation'])];
         });
     }
 

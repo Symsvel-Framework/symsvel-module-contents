@@ -1,0 +1,130 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SymSvel\Module\Contents\Publication;
+
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use SymSvel\Module\Contents\Declaration\ContentCatalogue;
+use SymSvel\Module\Contents\Editorial\EditorialHtml;
+use SymSvel\Module\Contents\Persistence\ContentRepository;
+use SymSvel\Module\Languages\Service\LanguageCatalog;
+
+/** Default-deny exposure. Scope is a publication destination, never an identity boundary. */
+final readonly class ContentExposure
+{
+    public function __construct(
+        private Connection $connection,
+        private ContentRepository $repository,
+        private ContentCatalogue $catalogue,
+        private LanguageCatalog $languages,
+        private EditorialHtml $html,
+    ) {}
+
+    public function settings(string $id): array
+    {
+        $content = $this->repository->find($id);
+        if ($content === null) {
+            throw new \DomainException('contents.locale.not_found');
+        }
+        $rows = array_column($this->connection->fetchAllAssociative(
+            'SELECT scope, visibility, generation FROM symsvel_content_exposure WHERE content_id = ?', [$id],
+        ), null, 'scope');
+        $result = [];
+        foreach (['app', 'front'] as $scope) {
+            $row = $rows[$scope] ?? ['visibility' => 'hidden', 'generation' => 0];
+            $result[$scope] = [
+                'visibility' => $row['visibility'],
+                'generation' => (int) $row['generation'],
+                'eligible' => $this->eligible($content, $scope),
+            ];
+        }
+        return $result;
+    }
+
+    public function change(string $id, string $scope, string $visibility, int $expected): int
+    {
+        if (!in_array($scope, ['app', 'front'], true)
+            || !in_array($visibility, ['hidden', 'public'], true) || $expected < 0 || $expected >= 2147483647) {
+            throw new \InvalidArgumentException('contents.exposure.invalid');
+        }
+        $content = $this->repository->find($id);
+        if ($content === null) {
+            throw new \DomainException('contents.locale.not_found');
+        }
+        if ($visibility === 'public' && !$this->eligible($content, $scope)) {
+            throw new \DomainException('contents.exposure.conflict');
+        }
+        $identity = ['content_id' => $id, 'scope' => $scope];
+        $next = $expected + 1;
+        try {
+            if ($expected === 0) {
+                $this->connection->insert('symsvel_content_exposure', $identity + ['visibility' => $visibility, 'generation' => $next]);
+            } elseif ($this->connection->update('symsvel_content_exposure', [
+                'visibility' => $visibility, 'generation' => $next,
+            ], $identity + ['generation' => $expected]) !== 1) {
+                throw new \DomainException('contents.exposure.conflict');
+            }
+        } catch (UniqueConstraintViolationException $e) {
+            throw new \DomainException('contents.exposure.conflict', 0, $e);
+        }
+        return $next;
+    }
+
+    public function bySlug(string $scope, string $locale, string $slug): ?array
+    {
+        if (strlen($slug) > 160 || !preg_match('/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/D', $slug)) {
+            return null;
+        }
+        return $this->resolve($scope, $locale, 'l.slug', $slug);
+    }
+
+    public function byId(string $scope, string $locale, string $id): ?array
+    {
+        if (!preg_match('/\A[0-9a-f]{32}\z/D', $id)) {
+            return null;
+        }
+        return $this->resolve($scope, $locale, 'c.id', $id);
+    }
+
+    private function resolve(string $scope, string $locale, string $column, string $value): ?array
+    {
+        if (!in_array($scope, ['app', 'front'], true)
+            || !in_array($locale, array_column($this->languages->publicLanguages(), 'iso_code'), true)) {
+            return null;
+        }
+        // Scope exposure and the published revision must be read in one SQL snapshot.
+        $row = $this->connection->fetchAssociative(
+            'SELECT c.id, c.kind, c.content_key, l.slug, r.revision, r.title, r.body, r.seo_title, r.seo_description
+             FROM symsvel_contents c
+             JOIN symsvel_content_exposure e ON e.content_id = c.id
+             JOIN symsvel_content_locales l ON l.content_id = c.id
+             JOIN symsvel_content_revisions r ON r.content_id = l.content_id AND r.locale = l.locale AND r.revision = l.published_revision
+             WHERE e.scope = ? AND e.visibility = ? AND l.locale = ? AND '.$column.' = ?',
+            [$scope, 'public', $locale, $value],
+        );
+        if ($row === false || !$this->eligible($row, $scope)) {
+            return null;
+        }
+        try {
+            $body = $this->html->sanitize($row['body']);
+        } catch (\InvalidArgumentException) {
+            return null;
+        }
+        return [
+            'id' => $row['id'], 'kind' => $row['kind'], 'locale' => $locale, 'slug' => $row['slug'],
+            'revision' => (int) $row['revision'], 'title' => $row['title'], 'body' => $body,
+            'seo_title' => $row['seo_title'], 'seo_description' => $row['seo_description'],
+        ];
+    }
+
+    private function eligible(array $content, string $scope): bool
+    {
+        if ($content['content_key'] === null) {
+            return true;
+        }
+        $definition = $this->catalogue->get($content['content_key']);
+        return $definition !== null && $definition->kind === $content['kind'] && in_array($scope, $definition->scopes, true);
+    }
+}

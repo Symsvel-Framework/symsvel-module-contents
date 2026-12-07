@@ -8,7 +8,8 @@
     "tables": [
         "symsvel_contents",
         "symsvel_content_locales",
-        "symsvel_content_revisions"
+        "symsvel_content_revisions",
+        "symsvel_content_exposure"
     ],
     "components": {
         "back": "back",
@@ -25,6 +26,7 @@
     "manualTables": [
         "symsvel_contents",
         "symsvel_content_locales",
-        "symsvel_content_revisions"
+        "symsvel_content_revisions",
+        "symsvel_content_exposure"
     ]
 }

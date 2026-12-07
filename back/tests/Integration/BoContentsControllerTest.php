@@ -18,6 +18,10 @@ use SymSvel\Module\Acls\Access\BoAccessDecision;
 use SymSvel\Module\Contents\Controller\BoContentsController;
 use SymSvel\Module\Contents\Declaration\ContentCatalogue;
 use SymSvel\Module\Contents\Editorial\EditorialHtml;
+use SymSvel\Module\Contents\Publication\ContentExposure;
+use SymSvel\Module\Contents\Controller\PublicContentsController;
+use SymSvel\Module\Contents\Declaration\ContentDefinition;
+use SymSvel\Module\Contents\Declaration\ContentDefinitionProvider;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Languages\Service\LanguageCatalog;
 use SymSvel\Module\Languages\Service\LanguagesSettingDefinitionProvider;
@@ -34,6 +38,8 @@ final class BoContentsControllerTest extends TestCase
     private Connection $languageDb;
     private ContentRepository $repository;
     private BoContentsController $controller;
+    private ContentExposure $exposure;
+    private LanguageCatalog $languages;
     private array $grants = [];
 
     protected function setUp(): void
@@ -48,7 +54,9 @@ final class BoContentsControllerTest extends TestCase
         $gate->method('check')->willReturnCallback(fn (Request $request, string $resource, string $action) =>
             $resource === 'contents' && in_array($action, $this->grants, true)
                 ? new BoAccessDecision(200, 1, 'ROLE_DEV') : new BoAccessDecision(403));
-        $this->controller = new BoContentsController($gate, $this->repository, new ContentCatalogue([]), new EditorialHtml(), $languages);
+        $this->languages = $languages;
+        $this->exposure = new ContentExposure($this->connection, $this->repository, new ContentCatalogue([]), $languages, new EditorialHtml());
+        $this->controller = new BoContentsController($gate, $this->repository, new ContentCatalogue([]), new EditorialHtml(), $languages, $this->exposure);
     }
 
     protected function tearDown(): void
@@ -79,6 +87,58 @@ final class BoContentsControllerTest extends TestCase
         self::assertSame(200, $this->controller->publish($publish, $id, 'en')->getStatusCode());
         self::assertSame(409, $this->controller->publish($publish, $id, 'en')->getStatusCode());
         self::assertStringContainsString('<strong>world</strong>', $this->repository->published($id, 'en')['body']);
+    }
+
+    public function testExplicitExposureExactLanguageAndRevocation(): void
+    {
+        $id = $this->repository->create('page');
+        $this->repository->addLocale($id, 'fr', 'aide');
+        $this->repository->addLocale($id, 'en', 'help');
+        $this->repository->saveDraft($id, 'fr', 0, 'Aide', '<p>Version publique</p>');
+        $this->repository->publish($id, 'fr', 1, 1);
+        $this->repository->saveDraft($id, 'fr', 2, 'Secret', '<p>Brouillon</p>');
+        $this->repository->saveDraft($id, 'en', 0, 'Help', '<p>English</p>');
+        $this->repository->publish($id, 'en', 1, 1);
+        $public = new PublicContentsController($this->exposure);
+        self::assertSame(404, $public->page('front', 'fr', 'aide')->getStatusCode());
+        $this->grants = ['edit'];
+        $request = self::request(['visibility' => 'public', 'generation' => 0]);
+        self::assertSame(403, $this->controller->exposure($request, $id, 'front')->getStatusCode());
+        $this->grants = ['publish'];
+        self::assertSame(200, $this->controller->exposure($request, $id, 'front')->getStatusCode());
+        self::assertSame(409, $this->controller->exposure($request, $id, 'front')->getStatusCode());
+        $response = $public->page('front', 'fr', 'aide');
+        self::assertSame(200, $response->getStatusCode());
+        self::assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        self::assertSame('Aide', json_decode($response->getContent(), true)['data']['title']);
+        self::assertStringNotContainsString('Brouillon', $response->getContent());
+        self::assertSame(404, $public->identity('app', 'fr', $id)->getStatusCode());
+        self::assertSame(404, $public->identity('front', 'en', $id)->getStatusCode());
+        self::assertSame(404, $public->page('front', 'fr', 'help')->getStatusCode());
+        self::assertSame(200, $this->controller->exposure(self::request(['visibility' => 'hidden', 'generation' => 1]), $id, 'front')->getStatusCode());
+        self::assertSame(404, $public->identity('front', 'fr', $id)->getStatusCode());
+        self::assertNotNull($this->repository->published($id, 'fr'));
+    }
+
+    public function testDeclaredScopeAndProviderRemovalFailClosed(): void
+    {
+        $id = $this->repository->create('legal', 'project.terms');
+        $this->repository->addLocale($id, 'fr', 'cgu');
+        $this->repository->saveDraft($id, 'fr', 0, 'CGU', '<p>Texte</p>');
+        $this->repository->publish($id, 'fr', 1, 1);
+        $provider = new class implements ContentDefinitionProvider {
+            public function definitions(): iterable
+            {
+                yield new ContentDefinition('project.terms', 'legal', ['front'], 'bo.project.terms');
+            }
+        };
+        $exposure = new ContentExposure($this->connection, $this->repository, new ContentCatalogue([$provider]), $this->languages, new EditorialHtml());
+        self::assertSame(1, $exposure->change($id, 'front', 'public', 0));
+        self::assertNotNull($exposure->byId('front', 'fr', $id));
+        self::assertNull($this->exposure->byId('front', 'fr', $id));
+        self::assertNull($exposure->byId('app', 'fr', $id));
+        $this->expectException(\DomainException::class);
+        $exposure->change($id, 'app', 'public', 0);
     }
 
     private static function request(array $data): Request
