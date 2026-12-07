@@ -4,13 +4,20 @@
   import { uiLanguage } from '../../../../api/locales';
   import Button from '../../../../components/Button.svelte';
   import Alert from '../../../../components/Alert.svelte';
-  import { kinds, scopes, label, errorKey, type Kind, type Scope, type ContentIdentity, type Detail, type LocaleRow, type Revision, type Language } from '../../presentation';
+  import VisualEditor from '../../VisualEditor.svelte';
+  import { kinds, scopes, label, errorKey, type Kind, type Scope, type ContentIdentity, type Detail, type LocaleRow, type Revision, type HistoryRow, type Language } from '../../presentation';
 
   let rows = $state<ContentIdentity[]>([]);
   let languages = $state<Language[]>([]);
   let detail = $state<Detail | null>(null);
   let current = $state<LocaleRow | null>(null);
   let saved = $state<Revision | null>(null);
+  let historyRows = $state<HistoryRow[]>([]);
+  let inspected = $state<Revision | null>(null);
+  let restorePending = $state(false);
+  let visualMode = $state(true);
+  let editor = $state<ReturnType<typeof VisualEditor>>();
+  const formats = [['strong','bold'],['em','italic'],['u','underline'],['p','paragraph'],['h2','heading2'],['h3','heading3'],['h4','heading4'],['ul','bulletList'],['ol','numberedList'],['blockquote','quote'],['code','code']] as const;
   let form = $state({ title: '', body: '', seo_title: '', seo_description: '' });
   let exposureChoice = $state<Record<Scope, 'hidden' | 'public'>>({app:'hidden',front:'hidden'});
   let kind = $state<Kind>('page');
@@ -42,7 +49,7 @@
   }
   async function selectLocale(row: LocaleRow) {
     // Clear the previous locale before awaiting: a failed load must not expose stale editable state.
-    current = null; saved = null;
+    current = null; saved = null; historyRows = []; inspected = null; restorePending = false;
     form = { title:'', body:'', seo_title:'', seo_description:'' };
     const revision = row.draft_revision ?? row.published_revision;
     if (revision !== null && detail) {
@@ -50,6 +57,7 @@
       form = { title:saved.title, body:saved.body, seo_title:saved.seo_title, seo_description:saved.seo_description };
     }
     current = row;
+    await loadHistory();
   }
   async function open(id: string) {
     current = null; saved = null; detail = null;
@@ -64,6 +72,21 @@
     const loaded = await loadDetail(detail.id);
     const row = loaded.locales.find(item => item.locale === locale) ?? loaded.locales[0];
     if (row) await selectLocale(row);
+  }
+  async function loadHistory(before: number | null = null) {
+    if (!detail || !current) return;
+    const result = await boApi<{data:HistoryRow[]}>(`/apibo/contents/${detail.id}/${current.locale}/history` + (before === null ? '' : '?before=' + before));
+    historyRows = result.data;
+  }
+  async function inspect(revision: number) {
+    if (!detail || !current) return;
+    inspected = null; restorePending = false;
+    inspected = (await boApi<{data:Revision}>(`/apibo/contents/${detail.id}/${current.locale}/revisions/${revision}`)).data;
+  }
+  async function restore() {
+    if (!detail || !current || !inspected || !restorePending || dirty) return;
+    await boApi(`/apibo/contents/${detail.id}/${current.locale}/restore`, {method:'POST',body:JSON.stringify({generation:current.generation,revision:inspected.revision})});
+    await reload(); notice = true;
   }
   async function create() {
     const result = await boApi<{data:{id:string}}>('/apibo/contents', { method:'POST', body:JSON.stringify({kind}) });
@@ -133,7 +156,21 @@
       <section class="panel">
         <div class="actions"><strong>{t('draft')}: {current.draft_revision ?? '–'} · {t('published')}: {current.published_revision ?? t('notPublished')}</strong><Button variant="secondary" disabled={busy} onclick={() => run(reload)}>{t('reload')}</Button></div>
         <label>{t('titleField')} <input bind:value={form.title} disabled={busy} maxlength="255"/></label>
-        <label>{t('body')} <textarea bind:value={form.body} rows="12" maxlength="20000" disabled={busy}></textarea></label>
+        <div class="actions">
+          <Button variant={visualMode?'primary':'secondary'} disabled={busy} onclick={()=>visualMode=true}>{t('visual')}</Button>
+          <Button variant={!visualMode?'primary':'secondary'} disabled={busy} onclick={()=>visualMode=false}>{t('source')}</Button>
+        </div>
+        {#if visualMode}
+          <div class="actions">
+            {#each formats as [tag, key]}
+              <button type="button" disabled={busy} onmousedown={event=>event.preventDefault()} onclick={()=>editor?.format(tag)}>{t(key)}</button>
+            {/each}
+          </div>
+          <small>{t('formatHint')}</small>
+          <VisualEditor bind:this={editor} source={form.body} language={$uiLanguage??'en'} disabled={busy} label={t('body')} onChange={value=>form.body=value} onFocus={()=>{}}/>
+        {:else}
+          <label>{t('body')} <textarea bind:value={form.body} rows="12" maxlength="20000" disabled={busy}></textarea></label>
+        {/if}
         <small>{t('bodyHint')}</small>
         <label>{t('seoTitle')} <input bind:value={form.seo_title} maxlength="255" disabled={busy}/></label>
         <label>{t('seoDescription')} <textarea bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy}></textarea></label>
@@ -143,6 +180,24 @@
         {#if saved}
           <article class="preview"><h3>{saved.title}</h3><!-- Server-sanitized saved revision only. -->{@html saved.body}</article>
         {:else}<p>{t('emptyRevision')}</p>{/if}
+      </section>
+      <section class="panel">
+        <h2>{t('history')}</h2>
+        <Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadHistory())}>{t('refresh')}</Button>
+        {#if historyRows.length===0}<p>{t('noHistory')}</p>{/if}
+        {#each historyRows as row (row.revision)}
+          <div class="entry"><span>{t('revision')} {row.revision} · {row.title} · {row.created_at}</span><Button variant="secondary" disabled={busy} onclick={()=>run(()=>inspect(row.revision))}>{t('inspect')}</Button></div>
+        {/each}
+        {#if historyRows.length===50}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadHistory(historyRows[49].revision))}>{t('older')}</Button>{/if}
+        {#if inspected}
+          <article class="preview"><h3>{inspected.title}</h3>{@html inspected.body}</article>
+          {#if restorePending}
+            <p>{t('restoreHint')}</p>
+            <div class="actions"><Button disabled={busy||dirty} onclick={()=>run(restore)}>{t('confirmRestore')}</Button><Button variant="secondary" disabled={busy} onclick={()=>restorePending=false}>{t('cancel')}</Button></div>
+          {:else}
+            <Button disabled={busy||dirty} onclick={()=>restorePending=true}>{t('restore')}</Button>
+          {/if}
+        {/if}
       </section>
     {/if}
     <section class="panel">

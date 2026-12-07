@@ -56,5 +56,30 @@ export default {
   "scopes": {
     "app": "App",
     "front": "Front"
-  }
+  },
+  "visual": "Visual editor",
+  "source": "HTML source",
+  "visualUnavailable": "This content requires source mode.",
+  "visualRejected": "This change was rejected.",
+  "bold": "Bold",
+  "italic": "Italic",
+  "underline": "Underline",
+  "paragraph": "Paragraph",
+  "heading2": "Heading 2",
+  "heading3": "Heading 3",
+  "heading4": "Heading 4",
+  "bulletList": "Bullet list",
+  "numberedList": "Numbered list",
+  "quote": "Quote",
+  "code": "Code",
+  "history": "Revision history",
+  "revision": "Revision",
+  "inspect": "View",
+  "restore": "Restore as a new draft",
+  "restoreHint": "The public version remains unchanged. The current draft will be replaced by a new revision.",
+  "confirmRestore": "Confirm restore",
+  "cancel": "Cancel",
+  "older": "Older revisions",
+  "noHistory": "No revisions.",
+  "formatHint": "Select text to format. Selections spanning multiple blocks are rejected."
 } as const;

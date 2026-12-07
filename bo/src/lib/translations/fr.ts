@@ -56,5 +56,30 @@ export default {
   "scopes": {
     "app": "App",
     "front": "Front"
-  }
+  },
+  "visual": "Éditeur visuel",
+  "source": "Source HTML",
+  "visualUnavailable": "Ce contenu nécessite le mode source.",
+  "visualRejected": "Cette modification a été refusée.",
+  "bold": "Gras",
+  "italic": "Italique",
+  "underline": "Souligné",
+  "paragraph": "Paragraphe",
+  "heading2": "Titre 2",
+  "heading3": "Titre 3",
+  "heading4": "Titre 4",
+  "bulletList": "Liste à puces",
+  "numberedList": "Liste numérotée",
+  "quote": "Citation",
+  "code": "Code",
+  "history": "Historique des révisions",
+  "revision": "Révision",
+  "inspect": "Consulter",
+  "restore": "Restaurer comme nouveau brouillon",
+  "restoreHint": "La version publique restera inchangée. Le brouillon courant sera remplacé par une nouvelle révision.",
+  "confirmRestore": "Confirmer la restauration",
+  "cancel": "Annuler",
+  "older": "Révisions précédentes",
+  "noHistory": "Aucune révision.",
+  "formatHint": "Sélectionnez le texte à mettre en forme. Les sélections traversant plusieurs blocs sont refusées."
 } as const;

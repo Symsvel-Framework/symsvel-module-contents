@@ -161,6 +161,30 @@ final class ContentRepository
         return $row === false ? null : $row;
     }
 
+    /** Bounded history metadata, newest first; revision numbers may contain gaps. */
+    public function history(string $id, string $locale, ?int $before = null): array
+    {
+        $this->state($id, $locale);
+        if ($before !== null && ($before < 1 || $before > 2147483647)) {
+            throw new \InvalidArgumentException('contents.revision.invalid');
+        }
+        $query = $this->connection->createQueryBuilder()
+            ->select('revision', 'title', 'created_at')
+            ->from('symsvel_content_revisions')
+            ->where('content_id = :id AND locale = :locale')
+            ->setParameter('id', $id)->setParameter('locale', $locale)
+            ->orderBy('revision', 'DESC')->setMaxResults(50);
+        if ($before !== null) {
+            $query->andWhere('revision < :before')->setParameter('before', $before);
+        }
+        $rows = $query->executeQuery()->fetchAllAssociative();
+        foreach ($rows as &$row) {
+            $row['revision'] = (int) $row['revision'];
+        }
+        unset($row);
+        return $rows;
+    }
+
     /** Internal history/preview read, not a public endpoint. */
     public function revision(string $id, string $locale, int $revision): ?array
     {

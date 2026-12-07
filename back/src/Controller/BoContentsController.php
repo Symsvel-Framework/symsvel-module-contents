@@ -165,6 +165,39 @@ final readonly class BoContentsController
         });
     }
 
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,3}(?:-[a-z0-9]{2,8})*>}/history', name: 'history', methods: ['GET'])]
+    public function history(Request $request, string $id, string $locale): JsonResponse
+    {
+        return $this->run($request, 'list', function () use ($request, $id, $locale): array {
+            $before = $request->query->all()['before'] ?? null;
+            if ($before !== null && (!is_string($before) || !preg_match('/\A[1-9][0-9]{0,9}\z/D', $before) || (int) $before > 2147483647)) {
+                throw new \InvalidArgumentException('contents.revision.invalid');
+            }
+            return $this->repository->history($id, $locale, $before === null ? null : (int) $before);
+        });
+    }
+
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,3}(?:-[a-z0-9]{2,8})*>}/restore', name: 'restore', methods: ['POST'])]
+    public function restore(Request $request, string $id, string $locale): JsonResponse
+    {
+        return $this->run($request, 'edit', function () use ($request, $id, $locale): ?array {
+            $body = self::body($request, ['generation', 'revision']);
+            if (!is_int($body['generation']) || !is_int($body['revision'])) {
+                throw new \InvalidArgumentException();
+            }
+            $this->assertEditorialLanguage($locale);
+            $row = $this->repository->revision($id, $locale, $body['revision']);
+            if ($row === null) {
+                return null;
+            }
+            $generation = $this->repository->saveDraft(
+                $id, $locale, $body['generation'], $row['title'],
+                $this->html->sanitize($row['body']), $row['seo_title'], $row['seo_description'],
+            );
+            return ['generation' => $generation, 'draft_revision' => $generation];
+        });
+    }
+
     private function assertEditorialLanguage(string $locale): void
     {
         if (!in_array($locale, array_column($this->languages->availableForAdministration(), 'iso_code'), true)) {

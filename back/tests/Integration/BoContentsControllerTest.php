@@ -145,6 +145,37 @@ final class BoContentsControllerTest extends TestCase
         $exposure->change($id, 'app', 'public', 0);
     }
 
+    public function testHistoryAndRestoreKeepPublishedRevisionAndRespectPermissions(): void
+    {
+        $id = $this->repository->create('page');
+        $this->repository->addLocale($id, 'fr', 'history');
+        $this->repository->addLocale($id, 'en', 'history');
+        $this->repository->saveDraft($id, 'fr', 0, 'First', '<p onclick="alert(1)">Old</p>', 'SEO', 'Description');
+        $this->repository->saveDraft($id, 'fr', 1, 'Second', '<p>Live</p>');
+        $this->repository->publish($id, 'fr', 2, 2);
+        $this->repository->saveDraft($id, 'en', 0, 'English', 'Different');
+        $restore = self::request(['generation' => 3, 'revision' => 1]);
+        self::assertSame(403, $this->controller->history(Request::create('/'), $id, 'fr')->getStatusCode());
+        $this->grants = ['list'];
+        $history = $this->controller->history(Request::create('/'), $id, 'fr');
+        self::assertSame([2,1], array_column(json_decode($history->getContent(),true)['data'],'revision'));
+        self::assertStringNotContainsString('onclick', $history->getContent());
+        self::assertSame([1], array_column(json_decode($this->controller->history(Request::create('/?before=2'),$id,'fr')->getContent(),true)['data'],'revision'));
+        self::assertSame(400,$this->controller->history(Request::create('/?before=-1'),$id,'fr')->getStatusCode());
+        self::assertSame(403,$this->controller->restore($restore,$id,'fr')->getStatusCode());
+        $this->grants = ['edit'];
+        self::assertSame(404,$this->controller->restore(self::request(['generation'=>3,'revision'=>99]),$id,'fr')->getStatusCode());
+        self::assertSame(200,$this->controller->restore($restore,$id,'fr')->getStatusCode());
+        self::assertSame(409,$this->controller->restore($restore,$id,'fr')->getStatusCode());
+        self::assertSame('Second',$this->repository->published($id,'fr')['title']);
+        self::assertSame('First',$this->repository->revision($id,'fr',4)['title']);
+        self::assertSame('SEO',$this->repository->revision($id,'fr',4)['seo_title']);
+        self::assertStringNotContainsString('onclick',$this->repository->revision($id,'fr',4)['body']);
+        self::assertStringContainsString('onclick',$this->repository->revision($id,'fr',1)['body']);
+        self::assertSame(1,$this->repository->state($id,'en')['generation']);
+        self::assertSame([4,2,1],array_column($this->repository->history($id,'fr'),'revision'));
+    }
+
     private static function request(array $data): Request
     {
         return Request::create('/', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], json_encode($data, JSON_THROW_ON_ERROR));

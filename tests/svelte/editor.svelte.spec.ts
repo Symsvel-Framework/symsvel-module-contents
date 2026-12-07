@@ -1,0 +1,27 @@
+import { describe, it, expect } from 'vitest';
+import { sourceToEditor, replaceEditorContent, editorToSource, formatSelection } from './visual-editor';
+
+describe('editorial DOM boundary', () => {
+  it('keeps links inert, round-trips the allowed subset and preserves title', () => {
+    const root = document.createElement('div');
+    expect(replaceEditorContent(root, '<h2>Title</h2><p><a href="https://example.com" title="Link">Link</a></p>')).toBe(true);
+    expect(root.querySelector('a')?.hasAttribute('href')).toBe(false);
+    expect(root.querySelector('a')?.getAttribute('data-editorial-href')).toBe('https://example.com');
+    expect(editorToSource(root)).toContain('href="https://example.com"');
+    expect(editorToSource(root)).toContain('title="Link"');
+  });
+  it('refuses active elements, unexpected attributes and unsafe links', () => {
+    for(const html of ['<img src=x>', '<p onclick="alert(1)">Text</p>', '<a href="javascript:alert(1)">Bad</a>', '<svg></svg>', '<a href="https://u:p@example.com">Bad</a>']) {
+      expect(sourceToEditor(document, html)).toBeNull();
+    }
+  });
+  it('formats a selected inline range without executing a browser command', () => {
+    const root = document.createElement('div');
+    expect(replaceEditorContent(root,'<p>Hello world</p>')).toBe(true);
+    const range = document.createRange();
+    range.setStart(root.firstChild!.firstChild!,0);
+    range.setEnd(root.firstChild!.firstChild!,5);
+    expect(formatSelection(root,range,'strong')).not.toBeNull();
+    expect(editorToSource(root)).toBe('<p><strong>Hello</strong> world</p>');
+  });
+});

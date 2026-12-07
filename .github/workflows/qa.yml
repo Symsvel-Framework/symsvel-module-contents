@@ -90,13 +90,18 @@ jobs:
       - name: Assemble BO sources using native module paths
         run: |
           mkdir -p assembled/src/lib/modules/contents/routes assembled/src/lib/translations/contents assembled/src/routes/contents
-          cp bo/src/lib/modules/contents/*.ts assembled/src/lib/modules/contents/
+          cp bo/src/lib/modules/contents/*.ts bo/src/lib/modules/contents/*.svelte assembled/src/lib/modules/contents/
+          cp tests/svelte/editor.svelte.spec.ts assembled/src/lib/modules/contents/
           cp bo/src/lib/translations/*.ts assembled/src/lib/translations/contents/
           cp -R bo/src/routes/contents assembled/src/lib/modules/contents/routes/
           printf '<script lang="ts">import Page from "#lib/modules/contents/routes/contents/+page.svelte";</script>\n<Page />\n' > assembled/src/routes/contents/+page.svelte
       - run: npm ci --no-audit --no-fund
         working-directory: assembled
       - run: npm run check
+        working-directory: assembled
+      - run: npx playwright install --with-deps chromium
+        working-directory: assembled
+      - run: npm run test:unit -- --run src/lib/modules/contents/editor.svelte.spec.ts
         working-directory: assembled
       - run: npm run build
         working-directory: assembled
