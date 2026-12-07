@@ -111,6 +111,9 @@ final class BoContentsControllerTest extends TestCase
         self::assertSame(200, $response->getStatusCode());
         self::assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
         self::assertSame('Aide', json_decode($response->getContent(), true)['data']['title']);
+        self::assertSame([$id => ['title' => 'Aide', 'slug' => 'aide']], $this->exposure->publicLinks('front', 'fr', [$id, str_repeat('f', 32)]));
+        self::assertSame([], $this->exposure->publicLinks('front', 'en', [$id]));
+        self::assertSame([], $this->exposure->publicLinks('app', 'fr', [$id]));
         self::assertStringNotContainsString('Brouillon', $response->getContent());
         self::assertSame(404, $public->identity('app', 'fr', $id)->getStatusCode());
         self::assertSame(404, $public->identity('front', 'en', $id)->getStatusCode());
@@ -118,6 +121,7 @@ final class BoContentsControllerTest extends TestCase
         self::assertSame(200, $this->controller->exposure(self::request(['visibility' => 'hidden', 'generation' => 1]), $id, 'front')->getStatusCode());
         self::assertSame(404, $public->identity('front', 'fr', $id)->getStatusCode());
         self::assertNotNull($this->repository->published($id, 'fr'));
+        self::assertSame([], $this->exposure->publicLinks('front', 'fr', [$id]));
     }
 
     public function testDeclaredScopeAndProviderRemovalFailClosed(): void

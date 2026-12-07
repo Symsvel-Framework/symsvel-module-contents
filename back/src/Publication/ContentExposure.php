@@ -88,6 +88,45 @@ final readonly class ContentExposure
         return $this->resolve($scope, $locale, 'c.id', $id);
     }
 
+    /** Safe menu metadata only. Never return unpublished titles, bodies or owner keys. */
+    public function publicLinks(string $scope, string $locale, array $ids): array
+    {
+        if (!in_array($scope, ['app', 'front'], true)
+            || !in_array($locale, array_column($this->languages->publicLanguages(), 'iso_code'), true)
+            || $ids === [] || count($ids) > 1000) {
+            return [];
+        }
+        foreach ($ids as $id) {
+            if (!is_string($id) || !preg_match('/\A[0-9a-f]{32}\z/D', $id)) {
+                throw new \InvalidArgumentException('contents.identity.invalid');
+            }
+        }
+        $rows = $this->connection->fetchAllAssociative(
+            'SELECT c.id, c.kind, c.content_key, l.slug, r.title, r.body
+             FROM symsvel_contents c
+             JOIN symsvel_content_exposure e ON e.content_id = c.id
+             JOIN symsvel_content_locales l ON l.content_id = c.id
+             JOIN symsvel_content_revisions r ON r.content_id = l.content_id AND r.locale = l.locale AND r.revision = l.published_revision
+             WHERE e.scope = ? AND e.visibility = ? AND l.locale = ? AND c.id IN (?)',
+            [$scope, 'public', $locale, array_values(array_unique($ids))],
+            [\Doctrine\DBAL\ParameterType::STRING, \Doctrine\DBAL\ParameterType::STRING,
+                \Doctrine\DBAL\ParameterType::STRING, \Doctrine\DBAL\ArrayParameterType::STRING],
+        );
+        $links = [];
+        foreach ($rows as $row) {
+            if (!$this->eligible($row, $scope)) {
+                continue;
+            }
+            try {
+                $this->html->sanitize($row['body']);
+            } catch (\InvalidArgumentException) {
+                continue;
+            }
+            $links[$row['id']] = ['title' => $row['title'], 'slug' => $row['slug']];
+        }
+        return $links;
+    }
+
     private function resolve(string $scope, string $locale, string $column, string $value): ?array
     {
         if (!in_array($scope, ['app', 'front'], true)

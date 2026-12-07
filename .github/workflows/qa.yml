@@ -102,3 +102,39 @@ jobs:
         working-directory: assembled
         env:
           PUBLIC_API_URL: https://api.example.test
+
+  public-svelte-integration:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [app, front]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Symsvel-Framework/symsvel-${{ matrix.scope }}
+          ref: dev
+          path: assembled
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: assembled/package-lock.json
+      - name: Assemble public page like Tooling
+        env:
+          SCOPE: ${{ matrix.scope }}
+        run: |
+          mkdir -p assembled/src/lib/modules/contents/routes assembled/src/lib/translations/contents 'assembled/src/routes/pages/[locale]/[slug]'
+          cp "$SCOPE"/src/lib/modules/contents/* assembled/src/lib/modules/contents/
+          cp "$SCOPE"/src/lib/translations/*.ts assembled/src/lib/translations/contents/
+          cp -R "$SCOPE"/src/routes/pages assembled/src/lib/modules/contents/routes/
+          printf '<script lang="ts">import ModulePage from "#lib/modules/contents/routes/pages/[locale]/[slug]/+page.svelte";</script>\n<ModulePage />\n' > 'assembled/src/routes/pages/[locale]/[slug]/+page.svelte'
+      - run: npm ci --no-audit --no-fund
+        working-directory: assembled
+      - run: npm run check
+        working-directory: assembled
+      - run: npm run build
+        working-directory: assembled
+        env:
+          PUBLIC_API_URL: https://api.example.test
