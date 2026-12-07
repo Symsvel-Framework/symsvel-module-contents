@@ -27,7 +27,7 @@ final class Version20261207141000 extends AbstractMigration
         $locale->addColumn('published_revision', 'integer', ['notnull' => false]);
         $locale->setPrimaryKey(['content_id', 'locale']);
         $locale->addUniqueIndex(['locale', 'slug'], 'uniq_content_locale_slug');
-        $locale->addForeignKeyConstraint($content, ['content_id'], ['id'], [], 'fk_content_locale_content');
+        $locale->addForeignKeyConstraint('symsvel_contents', ['content_id'], ['id'], [], 'fk_content_locale_content');
 
         $revision = $schema->createTable('symsvel_content_revisions');
         $revision->addColumn('content_id', 'string', ['length' => 32]);
@@ -39,7 +39,7 @@ final class Version20261207141000 extends AbstractMigration
         $revision->addColumn('seo_description', 'text');
         $revision->addColumn('created_at', 'datetime_immutable');
         $revision->setPrimaryKey(['content_id', 'locale', 'revision']);
-        $revision->addForeignKeyConstraint($locale, ['content_id', 'locale'], ['content_id', 'locale'], [], 'fk_content_revision_locale');
+        $revision->addForeignKeyConstraint('symsvel_content_locales', ['content_id', 'locale'], ['content_id', 'locale'], [], 'fk_content_revision_locale');
     }
 
     public function down(Schema $schema): void
