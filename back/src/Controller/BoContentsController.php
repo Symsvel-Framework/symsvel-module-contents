@@ -111,6 +111,7 @@ final readonly class BoContentsController
                 $row['body'] = $this->html->sanitize($row['body']);
                 $row['revision'] = (int) $row['revision'];
                 $row['faq_items'] = FaqItems::decode($row['faq_items']);
+                $row['attachments'] = $this->repository->attachments($id, $locale, $revision);
             }
             return $row;
         });
@@ -123,7 +124,7 @@ final readonly class BoContentsController
             if (($this->repository->find($id)['kind'] ?? null) === 'faq') {
                 throw new \InvalidArgumentException('contents.faq.invalid');
             }
-            $body = self::body($request, ['generation', 'title', 'body', 'seo_title', 'seo_description']);
+            $body = self::body($request, ['generation', 'title', 'body', 'seo_title', 'seo_description'], ['attachments']);
             if (!is_int($body['generation'])) {
                 throw new \InvalidArgumentException();
             }
@@ -134,7 +135,7 @@ final readonly class BoContentsController
             }
             $this->assertEditorialLanguage($locale);
             $generation = $this->repository->saveDraft(
-                $id, $locale, $body['generation'], $body['title'], $this->html->sanitize($body['body']), $body['seo_title'], $body['seo_description'],
+                $id, $locale, $body['generation'], $body['title'], $this->html->sanitize($body['body']), $body['seo_title'], $body['seo_description'], null, self::attachments($body),
             );
             return ['generation' => $generation, 'draft_revision' => $generation];
         });
@@ -151,7 +152,7 @@ final readonly class BoContentsController
             if ($content['kind'] !== 'faq') {
                 throw new \InvalidArgumentException('contents.faq.invalid');
             }
-            $body = self::body($request, ['generation', 'title', 'items', 'seo_title', 'seo_description']);
+            $body = self::body($request, ['generation', 'title', 'items', 'seo_title', 'seo_description'], ['attachments']);
             if (!is_int($body['generation']) || !is_array($body['items'])) {
                 throw new \InvalidArgumentException('contents.faq.invalid');
             }
@@ -164,7 +165,7 @@ final readonly class BoContentsController
             $items = FaqItems::normalize($body['items']);
             $generation = $this->repository->saveDraft(
                 $id, $locale, $body['generation'], $body['title'], $this->html->sanitize(FaqItems::html($items)),
-                $body['seo_title'], $body['seo_description'], $items,
+                $body['seo_title'], $body['seo_description'], $items, self::attachments($body),
             );
             return ['generation' => $generation, 'draft_revision' => $generation];
         });
@@ -260,17 +261,28 @@ final readonly class BoContentsController
         }
     }
 
-    private static function body(Request $request, array $keys): array
+    private static function body(Request $request, array $keys, array $optional = []): array
     {
         if (strtolower(trim(explode(';', $request->headers->get('Content-Type', ''))[0])) !== 'application/json'
             || strlen($request->getContent()) > 150000) {
             throw new \InvalidArgumentException();
         }
         $data = json_decode($request->getContent(), true, 16, JSON_THROW_ON_ERROR);
-        if (!is_array($data) || array_is_list($data) || count($data) !== count($keys) || array_diff($keys, array_keys($data)) !== []) {
+        if (!is_array($data) || array_is_list($data) || array_diff($keys, array_keys($data)) !== [] || array_diff(array_keys($data), [...$keys, ...$optional]) !== []) {
             throw new \InvalidArgumentException();
         }
         return $data;
+    }
+
+    private static function attachments(array $body): ?array
+    {
+        if (!array_key_exists('attachments', $body)) {
+            return null;
+        }
+        if (!is_array($body['attachments']) || !array_is_list($body['attachments'])) {
+            throw new \InvalidArgumentException('contents.documents.invalid');
+        }
+        return $body['attachments'];
     }
 
     private static function fail(int $status): JsonResponse

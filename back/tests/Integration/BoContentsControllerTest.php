@@ -13,6 +13,16 @@ use Doctrine\ORM\Tools\SchemaTool;
 use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Psr\Log\NullLogger;
+use SymSvel\Module\Contents\Controller\ContentsDocumentsController;
+use SymSvel\Module\Contents\Editorial\EditorialDocuments;
+use SymSvel\Module\Documents\DocumentService;
+use SymSvel\Module\Documents\Persistence\DocumentRepository;
+use SymSvel\Module\Documents\Recovery\DocumentRecovery;
+use SymSvel\Module\Documents\Storage\LocalStorageOperator;
+use SymSvel\Module\Documents\Storage\StorageUrlResolver;
+use SymSvel\Module\Documents\Http\DocumentResponseFactory;
 use SymSvel\Module\Acls\Access\BoAccessGate;
 use SymSvel\Module\Acls\Access\BoAccessDecision;
 use SymSvel\Module\Contents\Controller\BoContentsController;
@@ -41,6 +51,7 @@ final class BoContentsControllerTest extends TestCase
     private ContentExposure $exposure;
     private LanguageCatalog $languages;
     private array $grants = [];
+    private BoAccessGate $gate;
 
     protected function setUp(): void
     {
@@ -54,6 +65,7 @@ final class BoContentsControllerTest extends TestCase
         $gate->method('check')->willReturnCallback(fn (Request $request, string $resource, string $action) =>
             $resource === 'contents' && in_array($action, $this->grants, true)
                 ? new BoAccessDecision(200, 1, 'ROLE_DEV') : new BoAccessDecision(403));
+        $this->gate = $gate;
         $this->languages = $languages;
         $this->exposure = new ContentExposure($this->connection, $this->repository, new ContentCatalogue([]), $languages, new EditorialHtml());
         $this->controller = new BoContentsController($gate, $this->repository, new ContentCatalogue([]), new EditorialHtml(), $languages, $this->exposure);
@@ -202,6 +214,64 @@ final class BoContentsControllerTest extends TestCase
         $page = $this->repository->create('page');
         $this->repository->addLocale($page,'fr','page');
         self::assertSame(400,$this->controller->faqDraft(self::request($payload),$page,'fr')->getStatusCode());
+    }
+
+    public function testDocumentApiUsesExactRevisionScopeAndLanguage(): void
+    {
+        $root = sys_get_temp_dir().'/symsvel-contents-http-'.bin2hex(random_bytes(12));
+        mkdir($root,0700);
+        try {
+            $storage = new LocalStorageOperator($root);
+            $repository = new DocumentRepository($this->connection);
+            $service = new DocumentService($repository,$storage,new StorageUrlResolver('https://cdn.example.test'));
+            $editorial = new EditorialDocuments($this->connection,$this->repository,$service,new DocumentRecovery($repository,$storage));
+            $api = new ContentsDocumentsController($this->gate,$editorial,$this->exposure,new DocumentResponseFactory($service),$this->languages,new NullLogger());
+            $id = $this->repository->create('page');
+            $this->repository->addLocale($id,'fr','documents');
+            $other = $this->repository->create('page');
+            $this->repository->addLocale($other,'fr','other-documents');
+            $path = $root.'/upload.txt';
+            file_put_contents($path,'Editorial attachment.');
+            $request = Request::create('/','POST',[],[],['file'=>new UploadedFile($path,'notice.txt','text/plain',UPLOAD_ERR_OK,true)]);
+            self::assertSame(403,$api->upload($request,$id,'fr')->getStatusCode());
+            $this->grants = ['edit','list','publish'];
+            $response = $api->upload($request,$id,'fr');
+            self::assertSame(201,$response->getStatusCode());
+            $item = json_decode($response->getContent(),true)['data'];
+            $upload = $item['id'];
+            self::assertSame(['id','originalName','mimeType','size','visibility'],array_keys($item));
+            self::assertSame([$item],json_decode($api->index(Request::create('/'),$id,'fr')->getContent(),true)['data']);
+            self::assertSame(404,$api->read(Request::create('/'),$other,'fr',$upload,'download')->getStatusCode());
+            self::assertSame(404,$api->published('front','fr',$id,1,$upload)->getStatusCode());
+            $draft = ['generation'=>0,'title'=>'Help','body'=>'<p>Text</p>','seo_title'=>'','seo_description'=>'','attachments'=>[$upload]];
+            self::assertSame(200,$this->controller->draft(self::request($draft),$id,'fr')->getStatusCode());
+            self::assertSame([$item],json_decode($this->controller->revision(Request::create('/'),$id,'fr',1)->getContent(),true)['data']['attachments']);
+            self::assertSame(200,$this->controller->publish(self::request(['generation'=>1,'draft_revision'=>1]),$id,'fr')->getStatusCode());
+            self::assertSame(404,$api->published('front','fr',$id,1,$upload)->getStatusCode());
+            $this->exposure->change($id,'front','public',0);
+            self::assertSame([$item],$this->exposure->byId('front','fr',$id)['attachments']);
+            self::assertSame(404,$api->published('app','fr',$id,1,$upload)->getStatusCode());
+            self::assertSame(404,$api->published('front','en',$id,1,$upload)->getStatusCode());
+            $download = $api->published('front','fr',$id,1,$upload);
+            self::assertSame(200,$download->getStatusCode());
+            self::assertSame('application/octet-stream',$download->headers->get('Content-Type'));
+            self::assertStringContainsString('no-store',$download->headers->get('Cache-Control'));
+            self::assertStringContainsString('attachment',$download->headers->get('Content-Disposition'));
+            ob_start();
+            try { $download->sendContent(); self::assertSame('Editorial attachment.',ob_get_contents()); }
+            finally { ob_end_clean(); }
+            self::assertSame(200,$this->controller->draft(self::request(array_replace($draft,['generation'=>2,'attachments'=>[]])),$id,'fr')->getStatusCode());
+            self::assertSame(200,$this->controller->publish(self::request(['generation'=>3,'draft_revision'=>3]),$id,'fr')->getStatusCode());
+            self::assertSame(404,$api->published('front','fr',$id,1,$upload)->getStatusCode());
+            self::assertSame(404,$api->published('front','fr',$id,3,$upload)->getStatusCode());
+            self::assertSame([$item],$this->repository->attachments($id,'fr',1));
+            $this->grants = [];
+            self::assertSame(403,$api->read(Request::create('/'),$id,'fr',$upload,'download')->getStatusCode());
+        } finally {
+            $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST);
+            foreach ($iterator as $entry) { $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname()); }
+            rmdir($root);
+        }
     }
 
     private static function request(array $data): Request

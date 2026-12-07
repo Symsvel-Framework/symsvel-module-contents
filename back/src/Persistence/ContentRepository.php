@@ -151,6 +151,25 @@ final class ContentRepository
         );
     }
 
+    /** Immutable revision attachment presentation, never a public access grant. */
+    public function attachments(string $id, string $locale, int $revision): array
+    {
+        self::identity($id, $locale);
+        $rows = $this->connection->fetchAllAssociative(
+            'SELECT u.id, d.original_name, d.mime_type, d.size
+             FROM symsvel_content_revision_documents r
+             JOIN symsvel_content_uploads u ON u.id = r.upload_id AND u.content_id = r.content_id AND u.locale = r.locale
+             JOIN symsvel_documents d ON d.id = u.document_id
+             WHERE r.content_id = ? AND r.locale = ? AND r.revision = ? AND d.visibility = ? AND d.state = ?
+             ORDER BY r.sort_order',
+            [$id, $locale, $revision, 'private', 'ready'],
+        );
+        return array_map(static fn (array $row): array => [
+            'id'=>$row['id'], 'originalName'=>$row['original_name'], 'mimeType'=>$row['mime_type'],
+            'size'=>(int) $row['size'], 'visibility'=>'private',
+        ], $rows);
+    }
+
     private function insertAttachments(string $id, string $locale, int $revision, array $attachments): void
     {
         if (!array_is_list($attachments) || count($attachments) > 50) {

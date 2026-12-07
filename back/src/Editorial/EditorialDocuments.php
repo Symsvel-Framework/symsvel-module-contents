@@ -45,6 +45,53 @@ final readonly class EditorialDocuments
         return $id;
     }
 
+    /** Scoped ready upload inventory; no storage key or underlying document identity. */
+    public function available(string $contentId, string $locale, ?string $after = null): array
+    {
+        $this->contents->state($contentId, $locale);
+        if ($after !== null) {
+            self::folder($after);
+        }
+        $query = $this->connection->createQueryBuilder()
+            ->select('u.id', 'd.original_name', 'd.mime_type', 'd.size')
+            ->from('symsvel_content_uploads', 'u')
+            ->innerJoin('u', 'symsvel_documents', 'd', 'd.id = u.document_id')
+            ->where('u.content_id = :content AND u.locale = :locale AND d.visibility = :visibility AND d.state = :state')
+            ->setParameters(['content'=>$contentId,'locale'=>$locale,'visibility'=>'private','state'=>'ready'])
+            ->orderBy('u.id', 'ASC')->setMaxResults(100);
+        if ($after !== null) {
+            $query->andWhere('u.id > :after')->setParameter('after', $after);
+        }
+        return array_map(self::presentation(...), $query->executeQuery()->fetchAllAssociative());
+    }
+
+    /** Access must be authorized by the caller, including revision membership for public reads. */
+    public function ownedDocument(string $contentId, string $locale, string $upload): ?Document
+    {
+        self::folder($upload);
+        $row = $this->connection->fetchAssociative(
+            'SELECT document_id FROM symsvel_content_uploads WHERE id = ? AND content_id = ? AND locale = ?',
+            [$upload, $contentId, $locale],
+        );
+        if ($row === false || $row['document_id'] === null) {
+            return null;
+        }
+        $document = $this->documents->find($row['document_id']);
+        if ($document === null || $document->visibility !== DocumentVisibility::PRIVATE
+            || $document->size > self::policy()->maxBytes
+            || !isset(self::policy()->allowedTypes[$document->mimeType])
+            || $document->storageKey !== self::folder($upload).'/'.$document->id.'.'.self::policy()->extensionFor($document->mimeType)) {
+            return null;
+        }
+        return $document;
+    }
+
+    private static function presentation(array $row): array
+    {
+        return ['id'=>$row['id'], 'originalName'=>$row['original_name'], 'mimeType'=>$row['mime_type'],
+            'size'=>(int) $row['size'], 'visibility'=>'private'];
+    }
+
     /** Maintenance only, with writers quiesced and the correct volume mounted. */
     public function inspect(string $id): ?array
     {
