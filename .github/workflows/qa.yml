@@ -72,3 +72,33 @@ jobs:
           SYMSVEL_CONTENTS_TEST_ENGINE: ${{ matrix.engine }}
           SYMSVEL_CONTENTS_TEST_PASSWORD: symsvel_ci_only
         run: vendor/bin/phpunit -c back/phpunit.xml.dist --testsuite Integration
+
+  bo-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Symsvel-Framework/symsvel-bo
+          ref: dev
+          path: assembled
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: assembled/package-lock.json
+      - name: Assemble BO sources using native module paths
+        run: |
+          mkdir -p assembled/src/lib/modules/contents/routes assembled/src/lib/translations/contents assembled/src/routes/contents
+          cp bo/src/lib/modules/contents/*.ts assembled/src/lib/modules/contents/
+          cp bo/src/lib/translations/*.ts assembled/src/lib/translations/contents/
+          cp -R bo/src/routes/contents assembled/src/lib/modules/contents/routes/
+          printf '<script lang="ts">import Page from "$lib/modules/contents/routes/contents/+page.svelte";</script>\n<Page />\n' > assembled/src/routes/contents/+page.svelte
+      - run: npm ci --no-audit --no-fund
+        working-directory: assembled
+      - run: npm run check
+        working-directory: assembled
+      - run: npm run build
+        working-directory: assembled
+        env:
+          PUBLIC_API_URL: https://api.example.test

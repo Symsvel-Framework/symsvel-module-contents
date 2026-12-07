@@ -1,0 +1,169 @@
+<script lang="ts">
+  import { onMount } from 'svelte';
+  import { boApi } from '../../../../api/session';
+  import { uiLanguage } from '../../../../api/locales';
+  import Button from '../../../../components/Button.svelte';
+  import Alert from '../../../../components/Alert.svelte';
+  import { kinds, scopes, label, errorKey, type Kind, type Scope, type ContentIdentity, type Detail, type LocaleRow, type Revision, type Language } from '../../presentation';
+
+  let rows = $state<ContentIdentity[]>([]);
+  let languages = $state<Language[]>([]);
+  let detail = $state<Detail | null>(null);
+  let current = $state<LocaleRow | null>(null);
+  let saved = $state<Revision | null>(null);
+  let form = $state({ title: '', body: '', seo_title: '', seo_description: '' });
+  let exposureChoice = $state<Record<Scope, 'hidden' | 'public'>>({app:'hidden',front:'hidden'});
+  let kind = $state<Kind>('page');
+  let newLocale = $state('');
+  let slug = $state('');
+  let cursor = $state<string | null>(null);
+  let busy = $state(false);
+  let error = $state('');
+  let notice = $state(false);
+  const t = $derived((key: string) => label($uiLanguage, key));
+  const dirty = $derived(form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? ''));
+
+  async function run(operation: () => Promise<void>): Promise<void> {
+    if (busy) return;
+    busy = true; error = ''; notice = false;
+    try { await operation(); } catch (cause) { error = errorKey(cause); }
+    finally { busy = false; }
+  }
+  async function list(after: string | null = null) {
+    const response = await boApi<{data: ContentIdentity[]}>('/apibo/contents' + (after ? '?after=' + encodeURIComponent(after) : ''));
+    rows = response.data;
+    cursor = rows.length === 100 ? rows[99].id : null;
+  }
+  async function loadDetail(id: string) {
+    const response = await boApi<{data: Detail}>('/apibo/contents/' + id);
+    detail = response.data;
+    exposureChoice = {app: detail.exposure.app.visibility, front: detail.exposure.front.visibility};
+    return detail;
+  }
+  async function selectLocale(row: LocaleRow) {
+    // Clear the previous locale before awaiting: a failed load must not expose stale editable state.
+    current = null; saved = null;
+    form = { title:'', body:'', seo_title:'', seo_description:'' };
+    const revision = row.draft_revision ?? row.published_revision;
+    if (revision !== null && detail) {
+      saved = (await boApi<{data: Revision}>(`/apibo/contents/${detail.id}/${row.locale}/revisions/${revision}`)).data;
+      form = { title:saved.title, body:saved.body, seo_title:saved.seo_title, seo_description:saved.seo_description };
+    }
+    current = row;
+  }
+  async function open(id: string) {
+    current = null; saved = null; detail = null;
+    const loaded = await loadDetail(id);
+    if (loaded.locales[0]) await selectLocale(loaded.locales[0]);
+  }
+  async function reload() {
+    if (!detail) return;
+    const locale = current?.locale;
+    current = null;
+    const loaded = await loadDetail(detail.id);
+    const row = loaded.locales.find(item => item.locale === locale) ?? loaded.locales[0];
+    if (row) await selectLocale(row);
+  }
+  async function create() {
+    const result = await boApi<{data:{id:string}}>('/apibo/contents', { method:'POST', body:JSON.stringify({kind}) });
+    await open(result.data.id); notice = true;
+  }
+  async function addLocale() {
+    if (!detail || !newLocale) return;
+    await boApi('/apibo/contents/' + detail.id + '/locales', { method:'POST', body:JSON.stringify({locale:newLocale, slug}) });
+    const target = newLocale;
+    const loaded = await loadDetail(detail.id);
+    newLocale = ''; slug = '';
+    const row = loaded.locales.find(item => item.locale === target);
+    if (row) await selectLocale(row);
+    notice = true;
+  }
+  async function save() {
+    if (!detail || !current) return;
+    await boApi(`/apibo/contents/${detail.id}/${current.locale}/draft`, { method:'PUT', body:JSON.stringify({generation:current.generation,...form}) });
+    await reload(); notice = true;
+  }
+  async function publish() {
+    if (!detail || !current || current.draft_revision === null || dirty) return;
+    await boApi(`/apibo/contents/${detail.id}/${current.locale}/publish`, { method:'POST', body:JSON.stringify({generation:current.generation,draft_revision:current.draft_revision}) });
+    await reload(); notice = true;
+  }
+  async function changeExposure(scope: Scope) {
+    if (!detail) return;
+    await boApi(`/apibo/contents/${detail.id}/exposure/${scope}`, {method:'PUT',body:JSON.stringify({generation:detail.exposure[scope].generation,visibility:exposureChoice[scope]})});
+    await loadDetail(detail.id); notice = true;
+  }
+  onMount(() => { void run(async () => { await list(); languages = (await boApi<{data:Language[]}>('/apibo/contents/languages')).data; }); });
+</script>
+
+<svelte:head><title>{t('title')}</title></svelte:head>
+<div class="page">
+  <header><h1>{t('title')}</h1><p>{t('intro')}</p></header>
+  {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
+  {#if notice}<Alert kind="success">{t('saved')}</Alert>{/if}
+  {#if !detail}
+    <section class="panel">
+      <div class="actions">
+        <label>{t('kind')} <select bind:value={kind} disabled={busy}>{#each kinds as value}<option {value}>{t('kinds.'+value)}</option>{/each}</select></label>
+        <Button disabled={busy} onclick={() => run(create)}>{t('create')}</Button>
+        <Button variant="secondary" disabled={busy} onclick={() => run(() => list())}>{t('refresh')}</Button>
+      </div>
+      {#if rows.length === 0}<p>{t(busy ? 'loading' : 'none')}</p>{/if}
+      {#each rows as row (row.id)}
+        <div class="entry"><span>{t('kinds.'+row.kind)} · {row.content_key ?? row.id}</span><Button variant="secondary" disabled={busy} onclick={() => run(() => open(row.id))}>{t('open')}</Button></div>
+      {/each}
+      {#if cursor}<Button variant="secondary" disabled={busy} onclick={() => run(() => list(cursor))}>{t('more')}</Button>{/if}
+    </section>
+  {:else}
+    <section class="panel">
+      <div class="actions"><Button variant="secondary" disabled={busy || dirty} onclick={() => run(async () => { detail=null; current=null; saved=null; await list(); })}>{t('back')}</Button><strong>{t('kinds.'+detail.kind)} · {detail.content_key ?? detail.id}</strong></div>
+      <div class="actions">
+        {#each detail.locales as row (row.locale)}
+          <Button variant={current?.locale === row.locale ? 'primary' : 'secondary'} disabled={busy || dirty} onclick={() => run(() => selectLocale(row))}>{row.locale} · {row.slug}</Button>
+        {/each}
+      </div>
+      <div class="actions">
+        <label>{t('locale')} <select bind:value={newLocale} disabled={busy || dirty}><option value="">{t('selectLocale')}</option>{#each languages.filter(lang => !detail?.locales.some(row => row.locale === lang.iso_code)) as lang (lang.iso_code)}<option value={lang.iso_code}>{lang.name}</option>{/each}</select></label>
+        <label>{t('slug')} <input bind:value={slug} maxlength="160" disabled={busy || dirty}/></label>
+        <Button disabled={busy || dirty || !newLocale || !slug} onclick={() => run(addLocale)}>{t('addLocale')}</Button>
+      </div>
+    </section>
+    {#if current}
+      <section class="panel">
+        <div class="actions"><strong>{t('draft')}: {current.draft_revision ?? '–'} · {t('published')}: {current.published_revision ?? t('notPublished')}</strong><Button variant="secondary" disabled={busy} onclick={() => run(reload)}>{t('reload')}</Button></div>
+        <label>{t('titleField')} <input bind:value={form.title} disabled={busy} maxlength="255"/></label>
+        <label>{t('body')} <textarea bind:value={form.body} rows="12" maxlength="20000" disabled={busy}></textarea></label>
+        <small>{t('bodyHint')}</small>
+        <label>{t('seoTitle')} <input bind:value={form.seo_title} maxlength="255" disabled={busy}/></label>
+        <label>{t('seoDescription')} <textarea bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy}></textarea></label>
+        {#if dirty}<p>{t('unsaved')}</p>{/if}
+        <div class="actions"><Button disabled={busy || !form.title.trim() || !dirty} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || dirty || current.draft_revision === null} onclick={() => run(publish)}>{t('publish')}</Button></div>
+        <h2>{t('preview')}</h2>
+        {#if saved}
+          <article class="preview"><h3>{saved.title}</h3><!-- Server-sanitized saved revision only. -->{@html saved.body}</article>
+        {:else}<p>{t('emptyRevision')}</p>{/if}
+      </section>
+    {/if}
+    <section class="panel">
+      <h2>{t('exposure')}</h2>
+      {#each scopes as scope}
+        <div class="actions">
+          <label>{t('scopes.'+scope)} <select bind:value={exposureChoice[scope]} disabled={busy || dirty}><option value="hidden">{t('hidden')}</option><option value="public" disabled={!detail.exposure[scope].eligible}>{t('public')}</option></select></label>
+          {#if !detail.exposure[scope].eligible}<small>{t('ineligible')}</small>{/if}
+          <Button disabled={busy || dirty || exposureChoice[scope] === detail.exposure[scope].visibility} onclick={() => run(() => changeExposure(scope))}>{t('apply')}</Button>
+        </div>
+      {/each}
+    </section>
+  {/if}
+</div>
+
+<style>
+  .page { display:grid; gap:1rem; max-width:1100px; margin:auto; }
+  .panel { display:grid; gap:1rem; padding:1.25rem; border:1px solid var(--bo-border); border-radius:14px; background:var(--bo-surface); }
+  .actions,.entry { display:flex; flex-wrap:wrap; align-items:center; gap:0.75rem; }
+  .entry { justify-content:space-between; border-top:1px solid var(--bo-border); padding-top:0.75rem; overflow-wrap:anywhere; }
+  label { display:grid; gap:0.3rem; }
+  input,select,textarea { padding:0.5rem; border:1px solid var(--bo-border); border-radius:6px; background:var(--bo-surface); color:var(--bo-text); min-width:0; }
+  textarea { width:100%; box-sizing:border-box; }
+  .preview { overflow-wrap:anywhere; border:1px solid var(--bo-border); padding:1rem; }
+</style>
