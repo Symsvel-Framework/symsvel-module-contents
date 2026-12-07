@@ -10,6 +10,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Attribute\Route;
 use SymSvel\Module\Acls\Access\BoAccessGate;
 use SymSvel\Module\Contents\Declaration\ContentCatalogue;
+use SymSvel\Module\Contents\Declaration\DeclaredContentSynchronizer;
 use SymSvel\Module\Contents\Editorial\EditorialHtml;
 use SymSvel\Module\Contents\Editorial\FaqItems;
 use SymSvel\Module\Contents\Publication\ContentExposure;
@@ -43,7 +44,26 @@ final readonly class BoContentsController
     #[Route('/definitions', name: 'definitions', methods: ['GET'])]
     public function definitions(Request $request): JsonResponse
     {
-        return $this->run($request, 'list', fn () => array_values($this->catalogue->all()));
+        return $this->run($request, 'list', function (): array {
+            $definitions = [];
+            foreach ($this->catalogue->all() as $definition) {
+                $existing = $this->repository->findByKey($definition->key);
+                $definitions[] = [
+                    'key'=>$definition->key,'kind'=>$definition->kind,'scopes'=>$definition->scopes,
+                    'labelKey'=>$definition->labelKey,'id'=>$existing['id'] ?? null,
+                ];
+            }
+            return $definitions;
+        });
+    }
+
+    #[Route('/definitions/{key<[a-z][a-z0-9_.-]*>}/provision', name: 'provision', methods: ['POST'])]
+    public function provision(Request $request, string $key, DeclaredContentSynchronizer $synchronizer): JsonResponse
+    {
+        return $this->run($request, 'edit', function () use ($key, $synchronizer): ?array {
+            $id = $synchronizer->provision($key);
+            return $id === null ? null : ['id'=>$id];
+        });
     }
 
     #[Route('/languages', name: 'languages', methods: ['GET'])]

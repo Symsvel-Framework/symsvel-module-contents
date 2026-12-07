@@ -99,5 +99,8 @@ export default {
   "viewDocument": "View document",
   "closeDocument": "Close preview",
   "moreDocuments": "Load more documents",
-  "noAttachments": "No attachments."
+  "noAttachments": "No attachments.",
+  "declared": "Module-declared contents",
+  "provision": "Initialize content",
+  "declaredHint": "Initialization reserves an identity without creating text or publishing content."
 } as const;

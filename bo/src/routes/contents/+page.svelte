@@ -9,9 +9,10 @@
   import Button from '../../../../components/Button.svelte';
   import Alert from '../../../../components/Alert.svelte';
   import VisualEditor from '../../VisualEditor.svelte';
-  import { kinds, scopes, label, errorKey, type Kind, type Scope, type ContentIdentity, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type Language } from '../../presentation';
+  import { kinds, scopes, label, definitionLabel, errorKey, type Kind, type Scope, type ContentIdentity, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type Language } from '../../presentation';
 
   let rows = $state<ContentIdentity[]>([]);
+  let definitions = $state<Definition[]>([]);
   let languages = $state<Language[]>([]);
   let detail = $state<Detail | null>(null);
   let current = $state<LocaleRow | null>(null);
@@ -52,6 +53,15 @@
     const response = await boApi<{data: ContentIdentity[]}>('/apibo/contents' + (after ? '?after=' + encodeURIComponent(after) : ''));
     rows = response.data;
     cursor = rows.length === 100 ? rows[99].id : null;
+  }
+  async function loadDefinitions() {
+    definitions=(await boApi<{data:Definition[]}>('/apibo/contents/definitions')).data;
+  }
+  async function provision(definition:Definition) {
+    const result=await boApi<{data:{id:string}}>('/apibo/contents/definitions/'+encodeURIComponent(definition.key)+'/provision',{method:'POST'});
+    await loadDefinitions();
+    await open(result.data.id);
+    notice=true;
   }
   async function loadDetail(id: string) {
     const response = await boApi<{data: Detail}>('/apibo/contents/' + id);
@@ -183,7 +193,7 @@
     await boApi(`/apibo/contents/${detail.id}/exposure/${scope}`, {method:'PUT',body:JSON.stringify({generation:detail.exposure[scope].generation,visibility:exposureChoice[scope]})});
     await loadDetail(detail.id); notice = true;
   }
-  onMount(() => { void run(async () => { await list(); languages = (await boApi<{data:Language[]}>('/apibo/contents/languages')).data; }); });
+  onMount(() => { void run(async () => { await list(); await loadDefinitions(); languages = (await boApi<{data:Language[]}>('/apibo/contents/languages')).data; }); });
 </script>
 
 <svelte:head><title>{t('title')}</title></svelte:head>
@@ -196,7 +206,7 @@
       <div class="actions">
         <label>{t('kind')} <select bind:value={kind} disabled={busy}>{#each kinds as value}<option {value}>{t('kinds.'+value)}</option>{/each}</select></label>
         <Button disabled={busy} onclick={() => run(create)}>{t('create')}</Button>
-        <Button variant="secondary" disabled={busy} onclick={() => run(() => list())}>{t('refresh')}</Button>
+        <Button variant="secondary" disabled={busy} onclick={() => run(async()=>{await list();await loadDefinitions();})}>{t('refresh')}</Button>
       </div>
       {#if rows.length === 0}<p>{t(busy ? 'loading' : 'none')}</p>{/if}
       {#each rows as row (row.id)}
@@ -204,6 +214,15 @@
       {/each}
       {#if cursor}<Button variant="secondary" disabled={busy} onclick={() => run(() => list(cursor))}>{t('more')}</Button>{/if}
     </section>
+    {#if definitions.length}
+      <section class="panel"><h2>{t('declared')}</h2><p>{t('declaredHint')}</p>
+        {#each definitions as definition (definition.key)}
+          <div class="entry"><span>{definitionLabel($uiLanguage,definition)} · {definition.key}</span>
+            <Button variant="secondary" disabled={busy} onclick={()=>run(()=>definition.id?open(definition.id):provision(definition))}>{t(definition.id?'open':'provision')}</Button>
+          </div>
+        {/each}
+      </section>
+    {/if}
   {:else}
     <section class="panel">
       <div class="actions"><Button variant="secondary" disabled={busy || dirty} onclick={() => run(async () => { detail=null; current=null; saved=null; await list(); })}>{t('back')}</Button><strong>{t('kinds.'+detail.kind)} · {detail.content_key ?? detail.id}</strong></div>

@@ -17,6 +17,25 @@ final readonly class DeclaredContentSynchronizer
     ) {
     }
 
+    /** Explicit single-definition provisioning, idempotent and non-destructive. */
+    public function provision(string $key): ?string
+    {
+        $definition = $this->catalogue->get($key);
+        if ($definition === null) {
+            return null;
+        }
+        return $this->connection->transactional(function () use ($key, $definition): string {
+            $existing = $this->repository->findByKey($key);
+            if ($existing === null) {
+                return $this->repository->create($definition->kind, $key);
+            }
+            if ($existing['kind'] !== $definition->kind) {
+                throw new \DomainException('contents.declaration.kind_conflict');
+            }
+            return $existing['id'];
+        });
+    }
+
     /** @return array<string, string> Declared key => stable content ID. */
     public function synchronize(): array
     {

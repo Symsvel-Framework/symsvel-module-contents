@@ -89,6 +89,16 @@ final readonly class ContentExposure
         return $this->resolve($scope, $locale, 'c.id', $id);
     }
 
+    /** Stable declared identity for module-owned presentation, independent of editorial slug. */
+    public function byKey(string $scope, string $locale, string $key): ?array
+    {
+        if (strlen($key) > 160 || !preg_match('/\A[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+\z/D', $key)
+            || $this->catalogue->get($key) === null) {
+            return null;
+        }
+        return $this->resolve($scope, $locale, 'c.content_key', $key);
+    }
+
     /** Safe menu metadata only. Never return unpublished titles, bodies or owner keys. */
     public function publicLinks(string $scope, string $locale, array $ids): array
     {

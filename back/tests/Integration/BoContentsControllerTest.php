@@ -32,6 +32,7 @@ use SymSvel\Module\Contents\Publication\ContentExposure;
 use SymSvel\Module\Contents\Controller\PublicContentsController;
 use SymSvel\Module\Contents\Declaration\ContentDefinition;
 use SymSvel\Module\Contents\Declaration\ContentDefinitionProvider;
+use SymSvel\Module\Contents\Declaration\DeclaredContentSynchronizer;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Languages\Service\LanguageCatalog;
 use SymSvel\Module\Languages\Service\LanguagesSettingDefinitionProvider;
@@ -272,6 +273,39 @@ final class BoContentsControllerTest extends TestCase
             foreach ($iterator as $entry) { $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname()); }
             rmdir($root);
         }
+    }
+
+    public function testDeclaredIdentityProvisionAndPublicResolutionNeverPublishImplicitly(): void
+    {
+        $provider = new class implements ContentDefinitionProvider {
+            public function definitions(): iterable
+            {
+                yield new ContentDefinition('gdpr.privacy_policy','legal',['app','front'],'bo.gdpr.privacyPolicy');
+            }
+        };
+        $catalogue = new ContentCatalogue([$provider]);
+        $synchronizer = new DeclaredContentSynchronizer($this->connection,$this->repository,$catalogue);
+        $key = 'gdpr.privacy_policy';
+        $id = $synchronizer->provision($key);
+        self::assertNotNull($id);
+        self::assertSame($id,$synchronizer->provision($key));
+        self::assertNull($synchronizer->provision('unknown.page'));
+        self::assertSame([], $this->repository->locales($id));
+        $exposure = new ContentExposure($this->connection,$this->repository,$catalogue,$this->languages,new EditorialHtml());
+        $controller = new PublicContentsController($exposure);
+        self::assertSame(404,$controller->declared('front','fr',$key)->getStatusCode());
+        $this->repository->addLocale($id,'fr','politique');
+        $this->repository->saveDraft($id,'fr',0,'Privacy','<p>Policy</p>');
+        $exposure->change($id,'front','public',0);
+        self::assertSame(404,$controller->declared('front','fr',$key)->getStatusCode());
+        $this->repository->publish($id,'fr',1,1);
+        self::assertSame(200,$controller->declared('front','fr',$key)->getStatusCode());
+        self::assertSame(404,$controller->declared('app','fr',$key)->getStatusCode());
+        self::assertSame(404,$controller->declared('front','en',$key)->getStatusCode());
+        self::assertSame(404,$controller->declared('front','fr','unknown.page')->getStatusCode());
+        self::assertNull($this->exposure->byKey('front','fr',$key));
+        self::assertSame($id,$synchronizer->provision($key));
+        self::assertSame('Privacy',$this->repository->published($id,'fr')['title']);
     }
 
     private static function request(array $data): Request

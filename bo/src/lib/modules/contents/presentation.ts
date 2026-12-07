@@ -8,6 +8,8 @@ export const scopes = ['app', 'front'] as const;
 export type Kind = typeof kinds[number];
 export type Scope = typeof scopes[number];
 export type ContentIdentity = { id: string; kind: Kind; content_key: string | null };
+export type Definition = {key:string;kind:Kind;scopes:string[];labelKey:string;id:string|null};
+export function definitionLabel(language:string|null,definition:Definition):string {return generatedTranslation(language,definition.labelKey)??definition.key;}
 export type LocaleRow = { locale: string; slug: string; generation: number; draft_revision: number | null; published_revision: number | null };
 export type Exposure = { visibility: 'hidden' | 'public'; generation: number; eligible: boolean };
 export type Detail = ContentIdentity & { locales: LocaleRow[]; exposure: Record<Scope, Exposure> };

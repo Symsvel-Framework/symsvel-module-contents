@@ -99,5 +99,8 @@ export default {
   "viewDocument": "Consulter le document",
   "closeDocument": "Fermer l’aperçu",
   "moreDocuments": "Charger plus de documents",
-  "noAttachments": "Aucune pièce jointe."
+  "noAttachments": "Aucune pièce jointe.",
+  "declared": "Contenus déclarés par les modules",
+  "provision": "Initialiser le contenu",
+  "declaredHint": "L’initialisation réserve une identité sans créer de texte ni publier de contenu."
 } as const;

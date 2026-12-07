@@ -24,6 +24,12 @@ final readonly class PublicContentsController
         return $this->reply($this->exposure->byId($scope, $locale, $id));
     }
 
+    #[Route('/apiopen/contents/{scope<app|front>}/{locale<[a-z]{2,4}>}/key/{key<[a-z][a-z0-9_.-]*>}', name: 'symsvel_contents_public_key', methods: ['GET'], format: 'json')]
+    public function declared(string $scope, string $locale, string $key): JsonResponse
+    {
+        return $this->reply($this->exposure->byKey($scope, $locale, $key));
+    }
+
     private function reply(?array $data): JsonResponse
     {
         $response = $data === null
