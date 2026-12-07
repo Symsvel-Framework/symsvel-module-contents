@@ -10,6 +10,7 @@ use Doctrine\DBAL\Platforms\SQLitePlatform;
 use Doctrine\DBAL\Schema\Schema;
 use DoctrineMigrations\Version20261207141000;
 use DoctrineMigrations\Version20261207154000;
+use DoctrineMigrations\Version20261207170000;
 use Psr\Log\NullLogger;
 
 /** Only test-owned SQLite or explicitly dedicated, local CI databases. */
@@ -60,9 +61,11 @@ final class DatabaseFixture
     {
         require_once dirname(__DIR__, 3).'/Migration/Version20261207141000.php';
         require_once dirname(__DIR__, 3).'/Migration/Version20261207154000.php';
+        require_once dirname(__DIR__, 3).'/Migration/Version20261207170000.php';
         $schema = new Schema();
         (new Version20261207141000($connection, new NullLogger()))->up($schema);
         (new Version20261207154000($connection, new NullLogger()))->up($schema);
+        (new Version20261207170000($connection, new NullLogger()))->up($schema);
         foreach ($schema->toSql($connection->getDatabasePlatform()) as $sql) {
             $connection->executeStatement($sql);
         }

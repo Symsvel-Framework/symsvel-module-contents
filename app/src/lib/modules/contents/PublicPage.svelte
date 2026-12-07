@@ -21,7 +21,7 @@
   {#if content}<title>{content.seo_title || content.title}</title><meta name="description" content={content.seo_description}/>{/if}
 </svelte:head>
 {#if status==='ready'&&content}
-  <article lang={content.locale} class="editorial-page"><h1>{content.title}</h1><div class="editorial-body">{@html content.body}</div></article>
+  <article lang={content.locale} class="editorial-page"><h1>{content.title}</h1>{#if content.kind==='faq' && Array.isArray(content.faq_items)}<div class="editorial-body">{#each content.faq_items as item}<details><summary>{item.question}</summary><p class="faq-answer">{item.answer}</p></details>{/each}</div>{:else}<div class="editorial-body">{@html content.body}</div>{/if}</article>
 {:else if status==='loading'}
   <p role="status">{t('loading')}</p>
 {:else}
@@ -30,5 +30,8 @@
 <style>
   .editorial-page{max-width:70rem;margin:auto;padding:1.5rem;overflow-wrap:anywhere}
   .editorial-body{line-height:1.65}
+  details{padding-block:0.75rem;border-bottom:1px solid currentColor}
+  summary{cursor:pointer;font-weight:600}
+  .faq-answer{white-space:pre-wrap}
   .editorial-body :global(pre){overflow:auto;max-width:100%}
 </style>

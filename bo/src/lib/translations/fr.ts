@@ -81,5 +81,13 @@ export default {
   "cancel": "Annuler",
   "older": "Révisions précédentes",
   "noHistory": "Aucune révision.",
-  "formatHint": "Sélectionnez le texte à mettre en forme. Les sélections traversant plusieurs blocs sont refusées."
+  "formatHint": "Sélectionnez le texte à mettre en forme. Les sélections traversant plusieurs blocs sont refusées.",
+  "faqQuestion": "Question",
+  "faqAnswer": "Réponse",
+  "faqAdd": "Ajouter une question",
+  "faqRemove": "Retirer",
+  "faqUp": "Monter",
+  "faqDown": "Descendre",
+  "faqHint": "Questions et réponses en texte simple, dans leur ordre d’affichage.",
+  "faqLegacy": "Cette ancienne révision ne possède pas de structure FAQ. Son contenu reste consultable dans l’historique ; saisissez les nouvelles questions pour créer un brouillon structuré."
 } as const;

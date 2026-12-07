@@ -81,5 +81,13 @@ export default {
   "cancel": "Cancel",
   "older": "Older revisions",
   "noHistory": "No revisions.",
-  "formatHint": "Select text to format. Selections spanning multiple blocks are rejected."
+  "formatHint": "Select text to format. Selections spanning multiple blocks are rejected.",
+  "faqQuestion": "Question",
+  "faqAnswer": "Answer",
+  "faqAdd": "Add a question",
+  "faqRemove": "Remove",
+  "faqUp": "Move up",
+  "faqDown": "Move down",
+  "faqHint": "Plain-text questions and answers in display order.",
+  "faqLegacy": "This older revision has no FAQ structure. Its content remains available in history; enter new questions to create a structured draft."
 } as const;

@@ -8,6 +8,7 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use SymSvel\Module\Contents\Declaration\ContentCatalogue;
 use SymSvel\Module\Contents\Editorial\EditorialHtml;
+use SymSvel\Module\Contents\Editorial\FaqItems;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Languages\Service\LanguageCatalog;
 
@@ -135,7 +136,7 @@ final readonly class ContentExposure
         }
         // Scope exposure and the published revision must be read in one SQL snapshot.
         $row = $this->connection->fetchAssociative(
-            'SELECT c.id, c.kind, c.content_key, l.slug, r.revision, r.title, r.body, r.seo_title, r.seo_description
+            'SELECT c.id, c.kind, c.content_key, l.slug, r.revision, r.title, r.body, r.seo_title, r.seo_description, r.faq_items
              FROM symsvel_contents c
              JOIN symsvel_content_exposure e ON e.content_id = c.id
              JOIN symsvel_content_locales l ON l.content_id = c.id
@@ -148,13 +149,14 @@ final readonly class ContentExposure
         }
         try {
             $body = $this->html->sanitize($row['body']);
-        } catch (\InvalidArgumentException) {
+            $faq = $row['kind'] === 'faq' ? FaqItems::decode($row['faq_items']) : null;
+        } catch (\InvalidArgumentException | \JsonException) {
             return null;
         }
         return [
             'id' => $row['id'], 'kind' => $row['kind'], 'locale' => $locale, 'slug' => $row['slug'],
             'revision' => (int) $row['revision'], 'title' => $row['title'], 'body' => $body,
-            'seo_title' => $row['seo_title'], 'seo_description' => $row['seo_description'],
+            'seo_title' => $row['seo_title'], 'seo_description' => $row['seo_description'], 'faq_items' => $faq,
         ];
     }
 

@@ -7,6 +7,7 @@ namespace SymSvel\Module\Contents\Persistence;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Types\Types;
 use SymSvel\Module\Contents\Publication\PublicationState;
+use SymSvel\Module\Contents\Editorial\FaqItems;
 
 /** @internal Persistence only. Does not grant access or sanitize editorial markup. */
 final class ContentRepository
@@ -104,16 +105,23 @@ final class ContentRepository
     }
 
     /** Save a new immutable revision. The current published pointer is never changed. */
-    public function saveDraft(string $id, string $locale, int $expectedGeneration, string $title, string $body, string $seoTitle = '', string $seoDescription = ''): int
+    public function saveDraft(string $id, string $locale, int $expectedGeneration, string $title, string $body, string $seoTitle = '', string $seoDescription = '', ?array $faqItems = null): int
     {
         self::identity($id, $locale);
         self::text($title, 255, true);
         self::text($body, 1000000);
         self::text($seoTitle, 255);
         self::text($seoDescription, 4096);
+        $faqJson = null;
+        if ($faqItems !== null) {
+            if (($this->find($id)['kind'] ?? null) !== 'faq') {
+                throw new \InvalidArgumentException('contents.faq.invalid');
+            }
+            $faqJson = json_encode(FaqItems::normalize($faqItems), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        }
         $next = self::next($expectedGeneration);
 
-        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $next, $title, $body, $seoTitle, $seoDescription): int {
+        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $next, $title, $body, $seoTitle, $seoDescription, $faqJson): int {
             // Reserve the next generation with a compare-and-swap before inserting the revision.
             $this->compareAndSwap($id, $locale, $expectedGeneration, [
                 'generation' => $next, 'draft_revision' => $next,
@@ -122,6 +130,7 @@ final class ContentRepository
                 'content_id' => $id, 'locale' => $locale, 'revision' => $next,
                 'title' => $title, 'body' => $body, 'seo_title' => $seoTitle, 'seo_description' => $seoDescription,
                 'created_at' => new \DateTimeImmutable('now', new \DateTimeZone('UTC')),
+                'faq_items' => $faqJson,
             ], ['created_at' => Types::DATETIME_IMMUTABLE]);
 
             return $next;

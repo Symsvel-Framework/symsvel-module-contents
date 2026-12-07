@@ -176,6 +176,34 @@ final class BoContentsControllerTest extends TestCase
         self::assertSame([4,2,1],array_column($this->repository->history($id,'fr'),'revision'));
     }
 
+    public function testStructuredFaqSharesPublicationAndHistoryWithoutRawHtml(): void
+    {
+        $id = $this->repository->create('faq');
+        $this->repository->addLocale($id, 'fr', 'faq');
+        $this->grants = ['edit', 'list', 'publish'];
+        $first = [['question'=>'Question <script>', 'answer'=>"Réponse\n<img src=x>"]];
+        $payload = ['generation'=>0, 'title'=>'FAQ', 'items'=>$first, 'seo_title'=>'', 'seo_description'=>''];
+        self::assertSame(400, $this->controller->faqDraft(self::request(array_replace($payload,['items'=>[]])), $id, 'fr')->getStatusCode());
+        self::assertSame(200, $this->controller->faqDraft(self::request($payload), $id, 'fr')->getStatusCode());
+        self::assertSame(400, $this->controller->draft(self::request(['generation'=>1,'title'=>'FAQ','body'=>'Raw','seo_title'=>'','seo_description'=>'']),$id,'fr')->getStatusCode());
+        $revision = json_decode($this->controller->revision(Request::create('/'),$id,'fr',1)->getContent(),true)['data'];
+        self::assertSame($first,$revision['faq_items']);
+        self::assertStringNotContainsString('<script>', $revision['body']);
+        self::assertStringNotContainsString('<img', $revision['body']);
+        self::assertSame(200,$this->controller->publish(self::request(['generation'=>1,'draft_revision'=>1]),$id,'fr')->getStatusCode());
+        $this->exposure->change($id,'front','public',0);
+        $second = [['question'=>'Second','answer'=>'Draft']];
+        self::assertSame(200,$this->controller->faqDraft(self::request(array_replace($payload,['generation'=>2,'items'=>$second])),$id,'fr')->getStatusCode());
+        self::assertSame($first,$this->exposure->byId('front','fr',$id)['faq_items']);
+        self::assertSame(409,$this->controller->faqDraft(self::request(array_replace($payload,['generation'=>2,'items'=>$second])),$id,'fr')->getStatusCode());
+        self::assertSame(200,$this->controller->restore(self::request(['generation'=>3,'revision'=>1]),$id,'fr')->getStatusCode());
+        self::assertSame($first,json_decode($this->controller->revision(Request::create('/'),$id,'fr',4)->getContent(),true)['data']['faq_items']);
+        self::assertSame(1,$this->exposure->byId('front','fr',$id)['revision']);
+        $page = $this->repository->create('page');
+        $this->repository->addLocale($page,'fr','page');
+        self::assertSame(400,$this->controller->faqDraft(self::request($payload),$page,'fr')->getStatusCode());
+    }
+
     private static function request(array $data): Request
     {
         return Request::create('/', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], json_encode($data, JSON_THROW_ON_ERROR));

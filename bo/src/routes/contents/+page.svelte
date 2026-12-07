@@ -5,7 +5,7 @@
   import Button from '../../../../components/Button.svelte';
   import Alert from '../../../../components/Alert.svelte';
   import VisualEditor from '../../VisualEditor.svelte';
-  import { kinds, scopes, label, errorKey, type Kind, type Scope, type ContentIdentity, type Detail, type LocaleRow, type Revision, type HistoryRow, type Language } from '../../presentation';
+  import { kinds, scopes, label, errorKey, type Kind, type Scope, type ContentIdentity, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Language } from '../../presentation';
 
   let rows = $state<ContentIdentity[]>([]);
   let languages = $state<Language[]>([]);
@@ -16,6 +16,8 @@
   let inspected = $state<Revision | null>(null);
   let restorePending = $state(false);
   let visualMode = $state(true);
+  let faqItems = $state<FaqItem[]>([]);
+  const faqValid = $derived(faqItems.length > 0 && faqItems.every(item => item.question.trim() && item.answer.trim()));
   let editor = $state<ReturnType<typeof VisualEditor>>();
   const formats = [['strong','bold'],['em','italic'],['u','underline'],['p','paragraph'],['h2','heading2'],['h3','heading3'],['h4','heading4'],['ul','bulletList'],['ol','numberedList'],['blockquote','quote'],['code','code']] as const;
   let form = $state({ title: '', body: '', seo_title: '', seo_description: '' });
@@ -28,7 +30,7 @@
   let error = $state('');
   let notice = $state(false);
   const t = $derived((key: string) => label($uiLanguage, key));
-  const dirty = $derived(current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '')));
+  const dirty = $derived(current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? []))));
 
   async function run(operation: () => Promise<void>): Promise<void> {
     if (busy) return;
@@ -49,12 +51,13 @@
   }
   async function selectLocale(row: LocaleRow) {
     // Clear the previous locale before awaiting: a failed load must not expose stale editable state.
-    current = null; saved = null; historyRows = []; inspected = null; restorePending = false;
+    current = null; saved = null; historyRows = []; inspected = null; restorePending = false; faqItems = [];
     form = { title:'', body:'', seo_title:'', seo_description:'' };
     const revision = row.draft_revision ?? row.published_revision;
     if (revision !== null && detail) {
       saved = (await boApi<{data: Revision}>(`/apibo/contents/${detail.id}/${row.locale}/revisions/${revision}`)).data;
       form = { title:saved.title, body:saved.body, seo_title:saved.seo_title, seo_description:saved.seo_description };
+      faqItems = (saved.faq_items ?? []).map(item=>({...item}));
     }
     current = row;
     await loadHistory();
@@ -102,9 +105,18 @@
     if (row) await selectLocale(row);
     notice = true;
   }
+  function moveFaq(index:number,direction:-1|1) {
+    const next=index+direction;
+    if(next<0||next>=faqItems.length)return;
+    const copy=[...faqItems];
+    [copy[index],copy[next]]=[copy[next],copy[index]];
+    faqItems=copy;
+  }
   async function save() {
     if (!detail || !current) return;
-    await boApi(`/apibo/contents/${detail.id}/${current.locale}/draft`, { method:'PUT', body:JSON.stringify({generation:current.generation,...form}) });
+    const faq=detail.kind==='faq';
+    const payload=faq?{generation:current.generation,title:form.title,items:faqItems,seo_title:form.seo_title,seo_description:form.seo_description}:{generation:current.generation,...form};
+    await boApi(`/apibo/contents/${detail.id}/${current.locale}/${faq?'faq-draft':'draft'}`, { method:'PUT', body:JSON.stringify(payload) });
     await reload(); notice = true;
   }
   async function publish() {
@@ -156,6 +168,22 @@
       <section class="panel">
         <div class="actions"><strong>{t('draft')}: {current.draft_revision ?? '–'} · {t('published')}: {current.published_revision ?? t('notPublished')}</strong><Button variant="secondary" disabled={busy} onclick={() => run(reload)}>{t('reload')}</Button></div>
         <label>{t('titleField')} <input bind:value={form.title} disabled={busy} maxlength="255"/></label>
+        {#if detail.kind==='faq'}
+          <p>{t('faqHint')}</p>
+          {#if saved && saved.faq_items===null}<Alert kind="error">{t('faqLegacy')}</Alert>{/if}
+          {#each faqItems as item,index}
+            <div class="panel">
+              <label>{t('faqQuestion')} <input bind:value={item.question} maxlength="500" disabled={busy}/></label>
+              <label>{t('faqAnswer')} <textarea bind:value={item.answer} maxlength="8000" rows="4" disabled={busy}></textarea></label>
+              <div class="actions">
+                <Button variant="secondary" disabled={busy||index===0} onclick={()=>moveFaq(index,-1)}>{t('faqUp')}</Button>
+                <Button variant="secondary" disabled={busy||index===faqItems.length-1} onclick={()=>moveFaq(index,1)}>{t('faqDown')}</Button>
+                <Button variant="secondary" disabled={busy} onclick={()=>faqItems=faqItems.filter((_,i)=>i!==index)}>{t('faqRemove')}</Button>
+              </div>
+            </div>
+          {/each}
+          <Button variant="secondary" disabled={busy||faqItems.length>=100} onclick={()=>faqItems=[...faqItems,{question:'',answer:''}]}>{t('faqAdd')}</Button>
+        {:else}
         <div class="actions">
           <Button variant={visualMode?'primary':'secondary'} disabled={busy} onclick={()=>visualMode=true}>{t('visual')}</Button>
           <Button variant={!visualMode?'primary':'secondary'} disabled={busy} onclick={()=>visualMode=false}>{t('source')}</Button>
@@ -172,10 +200,11 @@
           <label>{t('body')} <textarea bind:value={form.body} rows="12" maxlength="20000" disabled={busy}></textarea></label>
         {/if}
         <small>{t('bodyHint')}</small>
+        {/if}
         <label>{t('seoTitle')} <input bind:value={form.seo_title} maxlength="255" disabled={busy}/></label>
         <label>{t('seoDescription')} <textarea bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy}></textarea></label>
         {#if dirty}<p>{t('unsaved')}</p>{/if}
-        <div class="actions"><Button disabled={busy || !form.title.trim() || !dirty} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || dirty || current.draft_revision === null} onclick={() => run(publish)}>{t('publish')}</Button></div>
+        <div class="actions"><Button disabled={busy || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || dirty || current.draft_revision === null} onclick={() => run(publish)}>{t('publish')}</Button></div>
         <h2>{t('preview')}</h2>
         {#if saved}
           <article class="preview"><h3>{saved.title}</h3><!-- Server-sanitized saved revision only. -->{@html saved.body}</article>

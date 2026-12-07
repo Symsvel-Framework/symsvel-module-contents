@@ -11,7 +11,8 @@ export type ContentIdentity = { id: string; kind: Kind; content_key: string | nu
 export type LocaleRow = { locale: string; slug: string; generation: number; draft_revision: number | null; published_revision: number | null };
 export type Exposure = { visibility: 'hidden' | 'public'; generation: number; eligible: boolean };
 export type Detail = ContentIdentity & { locales: LocaleRow[]; exposure: Record<Scope, Exposure> };
-export type Revision = { revision: number; title: string; body: string; seo_title: string; seo_description: string };
+export type FaqItem = { question: string; answer: string };
+export type Revision = { faq_items: FaqItem[] | null; revision: number; title: string; body: string; seo_title: string; seo_description: string };
 export type HistoryRow = { revision: number; title: string; created_at: string };
 export type Language = { iso_code: string; name: string };
 

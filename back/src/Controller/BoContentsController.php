@@ -11,6 +11,7 @@ use Symfony\Component\Routing\Attribute\Route;
 use SymSvel\Module\Acls\Access\BoAccessGate;
 use SymSvel\Module\Contents\Declaration\ContentCatalogue;
 use SymSvel\Module\Contents\Editorial\EditorialHtml;
+use SymSvel\Module\Contents\Editorial\FaqItems;
 use SymSvel\Module\Contents\Publication\ContentExposure;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Languages\Service\LanguageCatalog;
@@ -109,6 +110,7 @@ final readonly class BoContentsController
                 // Older/imported content must also be safe when previewed.
                 $row['body'] = $this->html->sanitize($row['body']);
                 $row['revision'] = (int) $row['revision'];
+                $row['faq_items'] = FaqItems::decode($row['faq_items']);
             }
             return $row;
         });
@@ -118,6 +120,9 @@ final readonly class BoContentsController
     public function draft(Request $request, string $id, string $locale): JsonResponse
     {
         return $this->run($request, 'edit', function () use ($request, $id, $locale): array {
+            if (($this->repository->find($id)['kind'] ?? null) === 'faq') {
+                throw new \InvalidArgumentException('contents.faq.invalid');
+            }
             $body = self::body($request, ['generation', 'title', 'body', 'seo_title', 'seo_description']);
             if (!is_int($body['generation'])) {
                 throw new \InvalidArgumentException();
@@ -130,6 +135,36 @@ final readonly class BoContentsController
             $this->assertEditorialLanguage($locale);
             $generation = $this->repository->saveDraft(
                 $id, $locale, $body['generation'], $body['title'], $this->html->sanitize($body['body']), $body['seo_title'], $body['seo_description'],
+            );
+            return ['generation' => $generation, 'draft_revision' => $generation];
+        });
+    }
+
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,3}(?:-[a-z0-9]{2,8})*>}/faq-draft', name: 'faq_draft', methods: ['PUT'])]
+    public function faqDraft(Request $request, string $id, string $locale): JsonResponse
+    {
+        return $this->run($request, 'edit', function () use ($request, $id, $locale): ?array {
+            $content = $this->repository->find($id);
+            if ($content === null) {
+                return null;
+            }
+            if ($content['kind'] !== 'faq') {
+                throw new \InvalidArgumentException('contents.faq.invalid');
+            }
+            $body = self::body($request, ['generation', 'title', 'items', 'seo_title', 'seo_description']);
+            if (!is_int($body['generation']) || !is_array($body['items'])) {
+                throw new \InvalidArgumentException('contents.faq.invalid');
+            }
+            foreach (['title', 'seo_title', 'seo_description'] as $field) {
+                if (!is_string($body[$field])) {
+                    throw new \InvalidArgumentException('contents.faq.invalid');
+                }
+            }
+            $this->assertEditorialLanguage($locale);
+            $items = FaqItems::normalize($body['items']);
+            $generation = $this->repository->saveDraft(
+                $id, $locale, $body['generation'], $body['title'], $this->html->sanitize(FaqItems::html($items)),
+                $body['seo_title'], $body['seo_description'], $items,
             );
             return ['generation' => $generation, 'draft_revision' => $generation];
         });
@@ -192,7 +227,7 @@ final readonly class BoContentsController
             }
             $generation = $this->repository->saveDraft(
                 $id, $locale, $body['generation'], $row['title'],
-                $this->html->sanitize($row['body']), $row['seo_title'], $row['seo_description'],
+                $this->html->sanitize($row['body']), $row['seo_title'], $row['seo_description'], FaqItems::decode($row['faq_items']),
             );
             return ['generation' => $generation, 'draft_revision' => $generation];
         });
