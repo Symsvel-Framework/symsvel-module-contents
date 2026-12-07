@@ -1,11 +1,15 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { boApi } from '../../../../api/session';
+  import { boApi, boApiBlob } from '../../../../api/session';
+  import DocumentUploader from '../../../documents/DocumentUploader.svelte';
+  import DocumentSelector from '../../../documents/DocumentSelector.svelte';
+  import DocumentViewer from '../../../documents/DocumentViewer.svelte';
+  import type { DocumentItem } from '../../../documents/types';
   import { uiLanguage } from '../../../../api/locales';
   import Button from '../../../../components/Button.svelte';
   import Alert from '../../../../components/Alert.svelte';
   import VisualEditor from '../../VisualEditor.svelte';
-  import { kinds, scopes, label, errorKey, type Kind, type Scope, type ContentIdentity, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Language } from '../../presentation';
+  import { kinds, scopes, label, errorKey, type Kind, type Scope, type ContentIdentity, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type Language } from '../../presentation';
 
   let rows = $state<ContentIdentity[]>([]);
   let languages = $state<Language[]>([]);
@@ -17,6 +21,12 @@
   let restorePending = $state(false);
   let visualMode = $state(true);
   let faqItems = $state<FaqItem[]>([]);
+  let attached = $state<Attachment[]>([]);
+  let available = $state<Attachment[]>([]);
+  let documentCursor = $state<string|null>(null);
+  let previewDocument = $state<Attachment|null>(null);
+  const maxDocumentBytes = 10*1024*1024;
+  const documentAccept = 'image/jpeg,image/png,image/gif,image/webp,image/avif,application/pdf,text/plain';
   const faqValid = $derived(faqItems.length > 0 && faqItems.every(item => item.question.trim() && item.answer.trim()));
   let editor = $state<ReturnType<typeof VisualEditor>>();
   const formats = [['strong','bold'],['em','italic'],['u','underline'],['p','paragraph'],['h2','heading2'],['h3','heading3'],['h4','heading4'],['ul','bulletList'],['ol','numberedList'],['blockquote','quote'],['code','code']] as const;
@@ -30,7 +40,7 @@
   let error = $state('');
   let notice = $state(false);
   const t = $derived((key: string) => label($uiLanguage, key));
-  const dirty = $derived(current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? []))));
+  const dirty = $derived(current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? [])) || JSON.stringify(attached.map(item=>item.id)) !== JSON.stringify((saved?.attachments??[]).map(item=>item.id))));
 
   async function run(operation: () => Promise<void>): Promise<void> {
     if (busy) return;
@@ -51,16 +61,18 @@
   }
   async function selectLocale(row: LocaleRow) {
     // Clear the previous locale before awaiting: a failed load must not expose stale editable state.
-    current = null; saved = null; historyRows = []; inspected = null; restorePending = false; faqItems = [];
+    current = null; saved = null; historyRows = []; inspected = null; restorePending = false; faqItems = []; attached=[]; available=[]; documentCursor=null; previewDocument=null;
     form = { title:'', body:'', seo_title:'', seo_description:'' };
     const revision = row.draft_revision ?? row.published_revision;
     if (revision !== null && detail) {
       saved = (await boApi<{data: Revision}>(`/apibo/contents/${detail.id}/${row.locale}/revisions/${revision}`)).data;
       form = { title:saved.title, body:saved.body, seo_title:saved.seo_title, seo_description:saved.seo_description };
       faqItems = (saved.faq_items ?? []).map(item=>({...item}));
+      attached = (saved.attachments ?? []).map(item=>({...item}));
     }
     current = row;
     await loadHistory();
+    await loadDocuments();
   }
   async function open(id: string) {
     current = null; saved = null; detail = null;
@@ -75,6 +87,48 @@
     const loaded = await loadDetail(detail.id);
     const row = loaded.locales.find(item => item.locale === locale) ?? loaded.locales[0];
     if (row) await selectLocale(row);
+  }
+  function documentPath(id:string,locale:string) {
+    return `/apibo/contents/${id}/${locale}/documents`;
+  }
+  async function loadDocuments(after:string|null=null) {
+    if(!detail||!current)return;
+    const result=(await boApi<{data:Attachment[]}>(documentPath(detail.id,current.locale)+(after?'?after='+encodeURIComponent(after):''))).data;
+    available=after?[...available,...result]:result;
+    documentCursor=result.length===100?result[99].id:null;
+  }
+  function attach(item:DocumentItem) {
+    const candidate=available.find(doc=>doc.id===item.id);
+    if(candidate && attached.length<50 && !attached.some(doc=>doc.id===candidate.id))attached=[...attached,candidate];
+  }
+  async function uploadDocument(file:File) {
+    if(busy||!detail||!current)throw new Error('Unavailable');
+    busy=true;error='';notice=false;
+    try {
+      const data=new FormData();data.append('file',file);
+      const result=(await boApi<{data:Attachment}>(documentPath(detail.id,current.locale),{method:'POST',body:data})).data;
+      available=[result,...available.filter(item=>item.id!==result.id)];
+      attach(result);
+      // Refresh the first page to keep cursor ordering canonical.
+      await loadDocuments();
+    } catch(cause) {error=errorKey(cause);throw cause;}
+    finally {busy=false;}
+  }
+  function preview(item:Attachment) {previewDocument=item;}
+  async function loadPreview(item:DocumentItem,signal:AbortSignal) {
+    if(!detail||!current)throw new Error('Unavailable');
+    return boApiBlob(documentPath(detail.id,current.locale)+'/'+item.id+'/preview',{maxBytes:maxDocumentBytes,mimeType:item.mimeType},{signal,skipLocales:true});
+  }
+  async function downloadDocument(item:DocumentItem) {
+    if(!detail||!current)throw new Error('Unavailable');
+    const owner=detail.id,locale=current.locale;
+    const blob=await boApiBlob(documentPath(owner,locale)+'/'+item.id+'/download',{maxBytes:maxDocumentBytes,mimeType:'application/octet-stream'},{skipLocales:true});
+    if(detail?.id!==owner||current?.locale!==locale||blob.size!==item.size)throw new Error('Unavailable');
+    const url=URL.createObjectURL(blob);
+    const link=document.createElement('a');
+    link.href=url;link.download=item.originalName;
+    document.body.append(link);
+    try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   }
   async function loadHistory(before: number | null = null) {
     if (!detail || !current) return;
@@ -116,7 +170,7 @@
     if (!detail || !current) return;
     const faq=detail.kind==='faq';
     const payload=faq?{generation:current.generation,title:form.title,items:faqItems,seo_title:form.seo_title,seo_description:form.seo_description}:{generation:current.generation,...form};
-    await boApi(`/apibo/contents/${detail.id}/${current.locale}/${faq?'faq-draft':'draft'}`, { method:'PUT', body:JSON.stringify(payload) });
+    await boApi(`/apibo/contents/${detail.id}/${current.locale}/${faq?'faq-draft':'draft'}`, { method:'PUT', body:JSON.stringify({...payload,attachments:attached.map(item=>item.id)}) });
     await reload(); notice = true;
   }
   async function publish() {
@@ -203,6 +257,29 @@
         {/if}
         <label>{t('seoTitle')} <input bind:value={form.seo_title} maxlength="255" disabled={busy}/></label>
         <label>{t('seoDescription')} <textarea bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy}></textarea></label>
+        <h2>{t('attachments')}</h2>
+        <p>{t('attachHint')}</p>
+        <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={documentAccept} disabled={busy||attached.length>=50} onUpload={uploadDocument}/>
+        <h3>{t('availableDocuments')}</h3>
+        <DocumentSelector documents={available.filter(item=>!attached.some(doc=>doc.id===item.id))} language={$uiLanguage} disabled={busy||attached.length>=50} onSelect={attach}/>
+        {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
+        <h3>{t('attachedDocuments')}</h3>
+        {#if attached.length===0}<p>{t('noAttachments')}</p>{/if}
+        {#each attached as item (item.id)}
+          <div class="entry">
+            <span>{item.originalName}</span>
+            <div class="actions">
+              <Button variant="secondary" disabled={busy} onclick={()=>preview(item)}>{t('viewDocument')}</Button>
+              <Button variant="secondary" disabled={busy} onclick={()=>{attached=attached.filter(doc=>doc.id!==item.id);if(previewDocument?.id===item.id)previewDocument=null;}}>{t('detach')}</Button>
+            </div>
+          </div>
+        {/each}
+        {#if previewDocument}
+          {#key previewDocument.id}
+            <DocumentViewer document={previewDocument} language={$uiLanguage} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onDownload={downloadDocument}/>
+          {/key}
+          <Button variant="secondary" onclick={()=>previewDocument=null}>{t('closeDocument')}</Button>
+        {/if}
         {#if dirty}<p>{t('unsaved')}</p>{/if}
         <div class="actions"><Button disabled={busy || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || dirty || current.draft_revision === null} onclick={() => run(publish)}>{t('publish')}</Button></div>
         <h2>{t('preview')}</h2>
@@ -219,7 +296,9 @@
         {/each}
         {#if historyRows.length===50}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadHistory(historyRows[49].revision))}>{t('older')}</Button>{/if}
         {#if inspected}
-          <article class="preview"><h3>{inspected.title}</h3>{@html inspected.body}</article>
+          <article class="preview"><h3>{inspected.title}</h3>{@html inspected.body}
+            {#if inspected.attachments.length}<h4>{t('attachments')}</h4><ul>{#each inspected.attachments as item (item.id)}<li>{item.originalName}</li>{/each}</ul>{/if}
+          </article>
           {#if restorePending}
             <p>{t('restoreHint')}</p>
             <div class="actions"><Button disabled={busy||dirty} onclick={()=>run(restore)}>{t('confirmRestore')}</Button><Button variant="secondary" disabled={busy} onclick={()=>restorePending=false}>{t('cancel')}</Button></div>

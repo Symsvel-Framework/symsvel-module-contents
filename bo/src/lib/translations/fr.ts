@@ -89,5 +89,15 @@ export default {
   "faqUp": "Monter",
   "faqDown": "Descendre",
   "faqHint": "Questions et réponses en texte simple, dans leur ordre d’affichage.",
-  "faqLegacy": "Cette ancienne révision ne possède pas de structure FAQ. Son contenu reste consultable dans l’historique ; saisissez les nouvelles questions pour créer un brouillon structuré."
+  "faqLegacy": "Cette ancienne révision ne possède pas de structure FAQ. Son contenu reste consultable dans l’historique ; saisissez les nouvelles questions pour créer un brouillon structuré.",
+  "attachments": "Pièces jointes",
+  "availableDocuments": "Documents de cette langue",
+  "attachedDocuments": "Documents de la révision",
+  "attachHint": "Les documents restent privés jusqu’à la publication de la révision et l’autorisation de diffusion. Le retrait d’une pièce jointe ne supprime pas le fichier.",
+  "attach": "Joindre",
+  "detach": "Retirer de la révision",
+  "viewDocument": "Consulter le document",
+  "closeDocument": "Fermer l’aperçu",
+  "moreDocuments": "Charger plus de documents",
+  "noAttachments": "Aucune pièce jointe."
 } as const;

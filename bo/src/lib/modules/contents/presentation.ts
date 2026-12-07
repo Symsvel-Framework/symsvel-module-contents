@@ -12,7 +12,8 @@ export type LocaleRow = { locale: string; slug: string; generation: number; draf
 export type Exposure = { visibility: 'hidden' | 'public'; generation: number; eligible: boolean };
 export type Detail = ContentIdentity & { locales: LocaleRow[]; exposure: Record<Scope, Exposure> };
 export type FaqItem = { question: string; answer: string };
-export type Revision = { faq_items: FaqItem[] | null; revision: number; title: string; body: string; seo_title: string; seo_description: string };
+export type Attachment = { id:string; originalName:string; mimeType:string; size:number; visibility:'private' };
+export type Revision = { attachments: Attachment[]; faq_items: FaqItem[] | null; revision: number; title: string; body: string; seo_title: string; seo_description: string };
 export type HistoryRow = { revision: number; title: string; created_at: string };
 export type Language = { iso_code: string; name: string };
 

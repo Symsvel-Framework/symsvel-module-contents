@@ -82,6 +82,11 @@ jobs:
           repository: Symsvel-Framework/symsvel-bo
           ref: dev
           path: assembled
+      - uses: actions/checkout@v4
+        with:
+          repository: Symsvel-Framework/symsvel-module-documents
+          ref: v1.0.0
+          path: documents-native
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -90,6 +95,9 @@ jobs:
       - name: Assemble BO sources using native module paths
         run: |
           mkdir -p assembled/src/lib/modules/contents/routes assembled/src/lib/translations/contents assembled/src/routes/contents
+          mkdir -p assembled/src/lib/modules/documents assembled/src/lib/translations/documents
+          cp -R documents-native/bo/src/lib/modules/documents/. assembled/src/lib/modules/documents/
+          cp -R documents-native/bo/src/lib/translations/. assembled/src/lib/translations/documents/
           cp bo/src/lib/modules/contents/*.ts bo/src/lib/modules/contents/*.svelte assembled/src/lib/modules/contents/
           cp tests/svelte/editor.svelte.spec.ts assembled/src/lib/modules/contents/
           cp bo/src/lib/translations/*.ts assembled/src/lib/translations/contents/

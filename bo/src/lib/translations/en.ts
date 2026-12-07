@@ -89,5 +89,15 @@ export default {
   "faqUp": "Move up",
   "faqDown": "Move down",
   "faqHint": "Plain-text questions and answers in display order.",
-  "faqLegacy": "This older revision has no FAQ structure. Its content remains available in history; enter new questions to create a structured draft."
+  "faqLegacy": "This older revision has no FAQ structure. Its content remains available in history; enter new questions to create a structured draft.",
+  "attachments": "Attachments",
+  "availableDocuments": "Documents for this language",
+  "attachedDocuments": "Revision documents",
+  "attachHint": "Documents remain private until the revision is published and public exposure is allowed. Removing an attachment does not delete the file.",
+  "attach": "Attach",
+  "detach": "Remove from revision",
+  "viewDocument": "View document",
+  "closeDocument": "Close preview",
+  "moreDocuments": "Load more documents",
+  "noAttachments": "No attachments."
 } as const;

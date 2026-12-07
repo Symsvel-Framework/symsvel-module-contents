@@ -1,11 +1,13 @@
 <script lang="ts">
   import { generatedTranslation } from '../../i18n/generated-translations';
-  import { fetchPage, type EditorialPage } from './public-page';
+  import { fetchPage, attachmentUrl, type EditorialPage } from './public-page';
+  import fr from '../../translations/contents/fr';
+  import en from '../../translations/contents/en';
   let {locale,slug}: {locale:string;slug:string}=$props();
   let status=$state<'loading'|'ready'|'unavailable'>('loading');
   let content=$state<EditorialPage|null>(null);
   let retry=$state(0);
-  const t=(key:string)=>generatedTranslation(locale,'app.contents.'+key)??'';
+  const t=(key:keyof typeof en)=>generatedTranslation(locale,'app.contents.'+key)??(locale.toLowerCase().split(/[-_]/)[0]==='fr'?fr[key]:en[key]);
   $effect(()=>{
     const requestedLocale=locale,requestedSlug=slug;
     void retry;
@@ -21,7 +23,11 @@
   {#if content}<title>{content.seo_title || content.title}</title><meta name="description" content={content.seo_description}/>{/if}
 </svelte:head>
 {#if status==='ready'&&content}
-  <article lang={content.locale} class="editorial-page"><h1>{content.title}</h1>{#if content.kind==='faq' && Array.isArray(content.faq_items)}<div class="editorial-body">{#each content.faq_items as item}<details><summary>{item.question}</summary><p class="faq-answer">{item.answer}</p></details>{/each}</div>{:else}<div class="editorial-body">{@html content.body}</div>{/if}</article>
+  <article lang={content.locale} class="editorial-page"><h1>{content.title}</h1>{#if content.kind==='faq' && Array.isArray(content.faq_items)}<div class="editorial-body">{#each content.faq_items as item}<details><summary>{item.question}</summary><p class="faq-answer">{item.answer}</p></details>{/each}</div>{:else}<div class="editorial-body">{@html content.body}</div>{/if}
+    {#if content.attachments?.length}
+      <section><h2>{t('attachments')}</h2><ul>{#each content.attachments as item (item.id)}{@const href=attachmentUrl(content,item)}{#if href}<li><a {href} rel="noreferrer" referrerpolicy="no-referrer">{item.originalName}</a></li>{/if}{/each}</ul></section>
+    {/if}
+  </article>
 {:else if status==='loading'}
   <p role="status">{t('loading')}</p>
 {:else}
