@@ -11,6 +11,7 @@ use Symfony\Component\HttpFoundation\File\UploadedFile;
 use SymSvel\Module\Contents\Editorial\EditorialDocuments;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Documents\DocumentService;
+use SymSvel\Module\Documents\Document;
 use SymSvel\Module\Documents\DocumentVisibility;
 use SymSvel\Module\Documents\DocumentDeletionException;
 use SymSvel\Module\Documents\Persistence\DocumentRepository;
@@ -99,6 +100,49 @@ final class EditorialDocumentsTest extends TestCase
         } catch (DocumentDeletionException) {
             self::assertNotNull($this->documents->find($documentId));
         }
+    }
+
+    public function testInvalidUploadAndPendingEvidenceNeverBecomeRevisionAttachments(): void
+    {
+        $id = $this->page();
+        $path = tempnam($this->root, 'upload-');
+        file_put_contents($path, '<html><body>Not an allowed document</body></html>');
+        try {
+            $this->editorial->upload($id, 'fr', new UploadedFile($path, 'unsafe.html', 'text/html', UPLOAD_ERR_OK, true));
+            self::fail('Unexpected HTML upload');
+        } catch (\InvalidArgumentException) {
+            $reservations = $this->editorial->reservations();
+            self::assertCount(1, $reservations);
+            self::assertNull($reservations[0]['document_id']);
+            self::assertNull($this->editorial->inspect($reservations[0]['id'])['evidence']);
+        }
+
+        $upload = str_repeat('b', 32);
+        $documentId = str_repeat('c', 32);
+        $this->connection->insert('symsvel_content_uploads',[
+            'id'=>$upload,'content_id'=>$id,'locale'=>'fr','created_at'=>new \DateTimeImmutable('now',new \DateTimeZone('UTC')),
+        ],['created_at'=>Types::DATETIME_IMMUTABLE]);
+        $document = new Document(
+            $documentId, 'pending.txt', 'contents/uploads/'.$upload.'/'.$documentId.'.txt',
+            'text/plain', 10, hash('sha256','0123456789'), DocumentVisibility::PRIVATE,
+            new \DateTimeImmutable('now', new \DateTimeZone('UTC')),
+        );
+        (new DocumentRepository($this->connection))->reserve($document);
+        self::assertSame('pending', $this->editorial->inspect($upload)['evidence']['phase']);
+        try {
+            $this->editorial->recoverReady($upload);
+            self::fail('Pending document must not be adopted');
+        } catch (\DomainException) {
+            self::assertNull($this->documents->find($documentId));
+            self::assertNull($this->editorial->inspect($upload)['reservation']['document_id']);
+        }
+        try {
+            $this->contents->saveDraft($id,'fr',0,'Not ready','Body',attachments:[$upload]);
+            self::fail('Pending upload must not be attached');
+        } catch (\InvalidArgumentException) {
+            self::assertSame(0,$this->contents->state($id,'fr')['generation']);
+        }
+        self::assertNull($this->contents->published($id,'fr'));
     }
 
     public function testInterruptedReadyUploadCanBeExplicitlyAdoptedWithoutPublishing(): void
