@@ -69,3 +69,46 @@ describe('rendered editorial collection',()=>{
     await expect.element(screen.getByRole('button',{name:'Open'}).first()).toBeEnabled();
   });
 });
+
+import EditorialDestination from './EditorialDestination.svelte';
+import {boApi} from '../../api/session';
+vi.mock('../../api/session',()=>({boApi:vi.fn()}));
+
+describe('rendered editorial destination',()=>{
+  const row=(id:string,title:string,parent_id:string|null=null):StructureEntry=>({id,kind:'section',content_key:null,parent_id,sort_order:0,titles:{de:title}});
+  const props={source:'source',sourceParent:null,generation:12,language:'en',locale:'de',busy:false,onMove:vi.fn(),onCancel:vi.fn()};
+  it('excludes the source branch, navigates into a section and moves with the observed generation',async()=>{
+    const api=vi.mocked(boApi);
+    api.mockReset();
+    api.mockResolvedValueOnce({data:{generation:12,items:[row('source','Quelle'),row('target','Ziel')],next:null}});
+    api.mockResolvedValueOnce({data:{generation:12,items:[row('child','Kind','target')],next:null}});
+    const onMove=vi.fn();
+    const screen=render(EditorialDestination,{...props,onMove});
+    await expect.element(screen.getByText('Ziel',{exact:true})).toBeVisible();
+    expect(screen.getByText('Quelle',{exact:true}).query()).toBeNull();
+    await expect.element(screen.getByRole('button',{name:'Move here'})).toBeDisabled();
+    await screen.getByRole('button',{name:'Open'}).click();
+    await expect.element(screen.getByText('Kind',{exact:true})).toBeVisible();
+    expect(api.mock.calls[1][0]).toContain('parent_id=target');
+    await screen.getByRole('button',{name:'Move here'}).click();
+    expect(onMove).toHaveBeenCalledExactlyOnceWith('target',12);
+  });
+  it('refuses a stale destination snapshot',async()=>{
+    const api=vi.mocked(boApi);api.mockReset();
+    api.mockResolvedValueOnce({data:{generation:13,items:[row('target','Ziel')],next:null}});
+    const onMove=vi.fn();
+    const screen=render(EditorialDestination,{...props,sourceParent:'old',onMove});
+    await expect.element(screen.getByText('Content has changed or a value already exists.')).toBeVisible();
+    await expect.element(screen.getByRole('button',{name:'Move here'})).toBeDisabled();
+    expect(onMove).not.toHaveBeenCalled();
+  });
+  it('can return a nested article or section to root',async()=>{
+    const api=vi.mocked(boApi);api.mockReset();
+    api.mockResolvedValueOnce({data:{generation:12,items:[],next:null}});
+    const onMove=vi.fn();
+    const screen=render(EditorialDestination,{...props,sourceParent:'old',onMove});
+    await expect.element(screen.getByRole('button',{name:'Move here'})).toBeEnabled();
+    await screen.getByRole('button',{name:'Move here'}).click();
+    expect(onMove).toHaveBeenCalledExactlyOnceWith(null,12);
+  });
+});
