@@ -91,12 +91,8 @@ final class DatabaseFixture
                 $connection->rollBack();
             }
             $schema = $connection->createSchemaManager();
-            foreach (['symsvel_content_structure', 'symsvel_content_revision_documents', 'symsvel_content_uploads', 'symsvel_content_exposure', 'symsvel_content_revisions', 'symsvel_content_locales', 'symsvel_contents', 'symsvel_document_deletions', 'symsvel_documents'] as $table) {
+            foreach (['symsvel_content_positions', 'symsvel_content_structure', 'symsvel_content_revision_documents', 'symsvel_content_uploads', 'symsvel_content_exposure', 'symsvel_content_revisions', 'symsvel_content_locales', 'symsvel_contents', 'symsvel_document_deletions', 'symsvel_documents'] as $table) {
                 if ($schema->tablesExist([$table])) {
-                    if ($table === 'symsvel_contents') {
-                        // A self-reference must be emptied leaf first (SQLite RESTRICT).
-                        while ($connection->executeStatement('DELETE FROM symsvel_contents WHERE id NOT IN (SELECT parent_id FROM (SELECT parent_id FROM symsvel_contents WHERE parent_id IS NOT NULL) AS parents)') > 0) {}
-                    }
                     $schema->dropTable($table);
                 }
             }

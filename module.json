@@ -13,6 +13,7 @@
         "symsvel_content_exposure",
         "symsvel_content_uploads",
         "symsvel_content_revision_documents",
+        "symsvel_content_positions",
         "symsvel_content_structure"
     ],
     "components": {
@@ -34,6 +35,7 @@
         "symsvel_content_exposure",
         "symsvel_content_uploads",
         "symsvel_content_revision_documents",
+        "symsvel_content_positions",
         "symsvel_content_structure"
     ]
 }

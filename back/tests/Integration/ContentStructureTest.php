@@ -120,10 +120,14 @@ final class ContentStructureTest extends TestCase
             }
         }
         self::assertSame(0,$r->structureGeneration());
+        self::assertSame(0,(int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_positions'));
         self::assertSame([$id],array_column($r->structure('page',null)['items'],'id'));
+        self::assertNull($r->structureEntry($id)['parent_id']);
         self::assertSame('Existing',$r->published($id,'en')['title']);
         self::assertSame(2,$r->state($id,'en')['generation']);
         $next = $r->create('page');
         self::assertSame([$id,$next],array_column($r->structure('page',null)['items'],'id'));
+        self::assertSame(2,(int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_positions'));
+        self::assertSame('Existing',$r->published($id,'en')['title']);
     }
 }

@@ -36,8 +36,7 @@ final class ContentRepository
             $this->assertParent($kind, $parent, $id);
             $siblings = $this->siblings($kind, $parent);
             $this->connection->insert('symsvel_contents', [
-                'id' => $id, 'kind' => $kind, 'content_key' => null, 'parent_id' => $parent,
-                'sort_order' => count($siblings),
+                'id' => $id, 'kind' => $kind, 'content_key' => null,
             ]);
             $this->writePositions([...$siblings, $id], $parent);
             return $id;
@@ -72,7 +71,9 @@ final class ContentRepository
     {
         if (!preg_match('/\A[0-9a-f]{32}\z/D', $id)) throw new \InvalidArgumentException('contents.identity.invalid');
         $row = $this->connection->fetchAssociative(
-            'SELECT id, kind, content_key, parent_id, sort_order FROM symsvel_contents WHERE id = ?', [$id],
+            'SELECT c.id, c.kind, c.content_key, p.parent_id, COALESCE(p.sort_order, 0) AS sort_order
+             FROM symsvel_contents c LEFT JOIN symsvel_content_positions p ON p.content_id = c.id
+             WHERE c.id = ?', [$id],
         );
         if ($row === false) return null;
         $row['sort_order'] = (int) $row['sort_order'];
@@ -97,24 +98,33 @@ final class ContentRepository
 
     private function siblingQuery(string $kind, ?string $parent): \Doctrine\DBAL\Query\QueryBuilder
     {
-        $query = $this->connection->createQueryBuilder()->from('symsvel_contents')
-            ->where('kind = :kind AND content_key IS NULL')->setParameter('kind', $kind)
-            ->orderBy('sort_order', 'ASC')->addOrderBy('id', 'ASC');
-        if ($parent === null) $query->andWhere('parent_id IS NULL');
-        else $query->andWhere('parent_id = :parent')->setParameter('parent', $parent);
+        $query = $this->connection->createQueryBuilder()->from('symsvel_contents', 'c')
+            ->leftJoin('c', 'symsvel_content_positions', 'p', 'p.content_id = c.id')
+            ->where('c.kind = :kind AND c.content_key IS NULL')->setParameter('kind', $kind)
+            ->orderBy('COALESCE(p.sort_order, 0)', 'ASC')->addOrderBy('c.id', 'ASC');
+        if ($parent === null) $query->andWhere('p.parent_id IS NULL');
+        else $query->andWhere('p.parent_id = :parent')->setParameter('parent', $parent);
         return $query;
     }
 
     /** @return list<string> */
     private function siblings(string $kind, ?string $parent): array
     {
-        return $this->siblingQuery($kind, $parent)->select('id')->executeQuery()->fetchFirstColumn();
+        return $this->siblingQuery($kind, $parent)->select('c.id')->executeQuery()->fetchFirstColumn();
     }
 
     private function writePositions(array $ids, ?string $parent): void
     {
         foreach ($ids as $position => $id) {
-            $this->connection->update('symsvel_contents', ['parent_id'=>$parent, 'sort_order'=>$position], ['id'=>$id]);
+            $values = ['parent_id'=>$parent, 'sort_order'=>$position];
+            // Existing pre-migration identities are implicit roots until first ordered.
+            // Writes are serialized by the structure generation; do not infer existence
+            // from UPDATE row counts (MySQL may report zero for unchanged values).
+            if ($this->connection->fetchOne('SELECT content_id FROM symsvel_content_positions WHERE content_id = ?', [$id]) === false) {
+                $this->connection->insert('symsvel_content_positions', ['content_id'=>$id] + $values);
+            } else {
+                $this->connection->update('symsvel_content_positions', $values, ['content_id'=>$id]);
+            }
         }
     }
 
@@ -147,13 +157,13 @@ final class ContentRepository
         if (!in_array($kind, ['section','page','faq','legal'], true)) throw new \InvalidArgumentException('contents.structure.invalid');
         $this->assertParent($kind, $parent, '');
         $generation = $this->structureGeneration();
-        $query = $this->siblingQuery($kind, $parent)->select('id','kind','content_key','parent_id','sort_order')->setMaxResults(101);
+        $query = $this->siblingQuery($kind, $parent)->select('c.id','c.kind','c.content_key','p.parent_id','COALESCE(p.sort_order, 0) AS sort_order')->setMaxResults(101);
         if ($after !== null) {
             $cursor = $this->structureEntry($after);
             if ($cursor === null || $cursor['content_key'] !== null || $cursor['kind'] !== $kind || $cursor['parent_id'] !== $parent) {
                 throw new \InvalidArgumentException('contents.structure.invalid');
             }
-            $query->andWhere('(sort_order > :position OR (sort_order = :position AND id > :after))')
+            $query->andWhere('(COALESCE(p.sort_order, 0) > :position OR (COALESCE(p.sort_order, 0) = :position AND c.id > :after))')
                 ->setParameter('position', $cursor['sort_order'])->setParameter('after', $after);
         }
         $rows = $query->executeQuery()->fetchAllAssociative();
