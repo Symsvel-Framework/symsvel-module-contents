@@ -1,0 +1,375 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SymSvel\Module\Contents\Tests\Integration;
+
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\DriverManager;
+use Doctrine\DBAL\Schema\Schema;
+use Doctrine\ORM\EntityManager;
+use Doctrine\ORM\ORMSetup;
+use Doctrine\ORM\Tools\SchemaTool;
+use Doctrine\Persistence\ManagerRegistry;
+use PHPUnit\Framework\TestCase;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
+use Psr\Log\NullLogger;
+use SymSvel\Module\Contents\Controller\ContentsDocumentsController;
+use SymSvel\Module\Contents\Editorial\EditorialDocuments;
+use SymSvel\Module\Documents\DocumentService;
+use SymSvel\Module\Documents\Persistence\DocumentRepository;
+use SymSvel\Module\Documents\Recovery\DocumentRecovery;
+use SymSvel\Module\Documents\Storage\LocalStorageOperator;
+use SymSvel\Module\Documents\Storage\StorageUrlResolver;
+use SymSvel\Module\Documents\Http\DocumentResponseFactory;
+use SymSvel\Module\Acls\Access\BoAccessGate;
+use SymSvel\Module\Acls\Access\BoAccessDecision;
+use SymSvel\Module\Contents\Controller\BoContentsController;
+use SymSvel\Module\Contents\Declaration\ContentCatalogue;
+use SymSvel\Module\Contents\Editorial\EditorialHtml;
+use SymSvel\Module\Contents\Publication\ContentExposure;
+use SymSvel\Module\Contents\Controller\PublicContentsController;
+use SymSvel\Module\Contents\Declaration\ContentDefinition;
+use SymSvel\Module\Contents\Declaration\ContentDefinitionProvider;
+use SymSvel\Module\Contents\Declaration\DeclaredContentSynchronizer;
+use SymSvel\Module\Contents\Persistence\ContentRepository;
+use SymSvel\Module\Languages\Service\LanguageCatalog;
+use SymSvel\Module\Languages\Service\LanguagesSettingDefinitionProvider;
+use SymSvel\Module\Settings\Entity\Setting;
+use SymSvel\Module\Settings\Repository\SettingRepository;
+use SymSvel\Module\Settings\Service\SettingKeyQualifier;
+use SymSvel\Module\Settings\Service\SettingManager;
+use SymSvel\Module\Settings\Service\SettingRegistry;
+use SymSvel\Module\Settings\Service\SettingSecretCipher;
+
+final class BoContentsControllerTest extends TestCase
+{
+    private Connection $connection;
+    private Connection $languageDb;
+    private ContentRepository $repository;
+    private BoContentsController $controller;
+    private ContentExposure $exposure;
+    private LanguageCatalog $languages;
+    private array $grants = [];
+    private BoAccessGate $gate;
+
+    protected function setUp(): void
+    {
+        $this->connection = DatabaseFixture::connect();
+        DatabaseFixture::migrate($this->connection);
+        $this->repository = new ContentRepository($this->connection);
+        [$languages, , $this->languageDb] = $this->services();
+        $languages->initializePrimary('fr');
+        $languages->update('en', false, true);
+        $gate = $this->createStub(BoAccessGate::class);
+        $gate->method('check')->willReturnCallback(fn (Request $request, string $resource, string $action) =>
+            $resource === 'contents' && in_array($action, $this->grants, true)
+                ? new BoAccessDecision(200, 1, 'ROLE_DEV') : new BoAccessDecision(403));
+        $this->gate = $gate;
+        $this->languages = $languages;
+        $this->exposure = new ContentExposure($this->connection, $this->repository, new ContentCatalogue([]), $languages, new EditorialHtml());
+        $this->controller = new BoContentsController($gate, $this->repository, new ContentCatalogue([]), new EditorialHtml(), $languages, $this->exposure);
+    }
+
+    protected function tearDown(): void
+    {
+        if (isset($this->languageDb)) $this->languageDb->close();
+        if (isset($this->connection)) DatabaseFixture::close($this->connection);
+    }
+
+    public function testAuthorizationLanguageAndSanitizedPublication(): void
+    {
+        $request = self::request(['kind' => 'page']);
+        self::assertSame(403, $this->controller->create($request)->getStatusCode());
+        $this->grants = ['edit', 'list'];
+        self::assertSame(400, $this->controller->create(self::request(['kind' => 'page', 'key' => 'project.page']))->getStatusCode());
+        $created = $this->controller->create($request);
+        self::assertSame(201, $created->getStatusCode());
+        $id = json_decode($created->getContent(), true)['data']['id'];
+        self::assertSame(400, $this->controller->addLocale(self::request(['locale' => 'de', 'slug' => 'hilfe']), $id)->getStatusCode());
+        self::assertSame(201, $this->controller->addLocale(self::request(['locale' => 'en', 'slug' => 'help']), $id)->getStatusCode());
+        $draft = self::request(['generation' => 0, 'title' => 'Help', 'body' => '<p onclick="alert(1)">Hello <strong>world</strong></p>', 'seo_title' => '', 'seo_description' => '']);
+        self::assertSame(200, $this->controller->draft($draft, $id, 'en')->getStatusCode());
+        self::assertStringNotContainsString('onclick', $this->repository->revision($id, 'en', 1)['body']);
+        self::assertNull($this->repository->published($id, 'en'));
+        $publish = self::request(['generation' => 1, 'draft_revision' => 1]);
+        self::assertSame(403, $this->controller->publish($publish, $id, 'en')->getStatusCode());
+        $this->grants = ['publish'];
+        self::assertSame(403, $this->controller->revision(Request::create('/'), $id, 'en', 1)->getStatusCode());
+        self::assertSame(200, $this->controller->publish($publish, $id, 'en')->getStatusCode());
+        self::assertSame(409, $this->controller->publish($publish, $id, 'en')->getStatusCode());
+        self::assertStringContainsString('<strong>world</strong>', $this->repository->published($id, 'en')['body']);
+    }
+
+    public function testExplicitExposureExactLanguageAndRevocation(): void
+    {
+        $id = $this->repository->create('page');
+        $this->repository->addLocale($id, 'fr', 'aide');
+        $this->repository->addLocale($id, 'en', 'help');
+        $this->repository->saveDraft($id, 'fr', 0, 'Aide', '<p>Version publique</p>');
+        $this->repository->publish($id, 'fr', 1, 1);
+        $this->repository->saveDraft($id, 'fr', 2, 'Secret', '<p>Brouillon</p>');
+        $this->repository->saveDraft($id, 'en', 0, 'Help', '<p>English</p>');
+        $this->repository->publish($id, 'en', 1, 1);
+        $public = new PublicContentsController($this->exposure);
+        self::assertSame(404, $public->page('front', 'fr', 'aide')->getStatusCode());
+        $this->grants = ['edit'];
+        $request = self::request(['visibility' => 'public', 'generation' => 0]);
+        self::assertSame(403, $this->controller->exposure($request, $id, 'front')->getStatusCode());
+        $this->grants = ['publish'];
+        self::assertSame(200, $this->controller->exposure($request, $id, 'front')->getStatusCode());
+        self::assertSame(409, $this->controller->exposure($request, $id, 'front')->getStatusCode());
+        $response = $public->page('front', 'fr', 'aide');
+        self::assertSame(200, $response->getStatusCode());
+        self::assertStringContainsString('no-store', $response->headers->get('Cache-Control'));
+        self::assertSame('Aide', json_decode($response->getContent(), true)['data']['title']);
+        self::assertSame([$id => ['title' => 'Aide', 'slug' => 'aide']], $this->exposure->publicLinks('front', 'fr', [$id, str_repeat('f', 32)]));
+        self::assertSame([], $this->exposure->publicLinks('front', 'en', [$id]));
+        self::assertSame([], $this->exposure->publicLinks('app', 'fr', [$id]));
+        self::assertStringNotContainsString('Brouillon', $response->getContent());
+        self::assertSame(404, $public->identity('app', 'fr', $id)->getStatusCode());
+        self::assertSame(404, $public->identity('front', 'en', $id)->getStatusCode());
+        self::assertSame(404, $public->page('front', 'fr', 'help')->getStatusCode());
+        self::assertSame(200, $this->controller->exposure(self::request(['visibility' => 'hidden', 'generation' => 1]), $id, 'front')->getStatusCode());
+        self::assertSame(404, $public->identity('front', 'fr', $id)->getStatusCode());
+        self::assertNotNull($this->repository->published($id, 'fr'));
+        self::assertSame([], $this->exposure->publicLinks('front', 'fr', [$id]));
+    }
+
+    public function testDeclaredScopeAndProviderRemovalFailClosed(): void
+    {
+        $id = $this->repository->create('legal', 'project.terms');
+        $this->repository->addLocale($id, 'fr', 'cgu');
+        $this->repository->saveDraft($id, 'fr', 0, 'CGU', '<p>Texte</p>');
+        $this->repository->publish($id, 'fr', 1, 1);
+        $provider = new class implements ContentDefinitionProvider {
+            public function definitions(): iterable
+            {
+                yield new ContentDefinition('project.terms', 'legal', ['front'], 'bo.project.terms');
+            }
+        };
+        $exposure = new ContentExposure($this->connection, $this->repository, new ContentCatalogue([$provider]), $this->languages, new EditorialHtml());
+        self::assertSame(1, $exposure->change($id, 'front', 'public', 0));
+        self::assertNotNull($exposure->byId('front', 'fr', $id));
+        self::assertNull($this->exposure->byId('front', 'fr', $id));
+        self::assertNull($exposure->byId('app', 'fr', $id));
+        $this->expectException(\DomainException::class);
+        $exposure->change($id, 'app', 'public', 0);
+    }
+
+    public function testHistoryAndRestoreKeepPublishedRevisionAndRespectPermissions(): void
+    {
+        $id = $this->repository->create('page');
+        $this->repository->addLocale($id, 'fr', 'history');
+        $this->repository->addLocale($id, 'en', 'history');
+        $this->repository->saveDraft($id, 'fr', 0, 'First', '<p onclick="alert(1)">Old</p>', 'SEO', 'Description');
+        $this->repository->saveDraft($id, 'fr', 1, 'Second', '<p>Live</p>');
+        $this->repository->publish($id, 'fr', 2, 2);
+        $this->repository->saveDraft($id, 'en', 0, 'English', 'Different');
+        $restore = self::request(['generation' => 3, 'revision' => 1]);
+        self::assertSame(403, $this->controller->history(Request::create('/'), $id, 'fr')->getStatusCode());
+        $this->grants = ['list'];
+        $history = $this->controller->history(Request::create('/'), $id, 'fr');
+        self::assertSame([2,1], array_column(json_decode($history->getContent(),true)['data'],'revision'));
+        self::assertStringNotContainsString('onclick', $history->getContent());
+        self::assertSame([1], array_column(json_decode($this->controller->history(Request::create('/?before=2'),$id,'fr')->getContent(),true)['data'],'revision'));
+        self::assertSame(400,$this->controller->history(Request::create('/?before=-1'),$id,'fr')->getStatusCode());
+        self::assertSame(403,$this->controller->restore($restore,$id,'fr')->getStatusCode());
+        $this->grants = ['edit'];
+        self::assertSame(404,$this->controller->restore(self::request(['generation'=>3,'revision'=>99]),$id,'fr')->getStatusCode());
+        self::assertSame(200,$this->controller->restore($restore,$id,'fr')->getStatusCode());
+        self::assertSame(409,$this->controller->restore($restore,$id,'fr')->getStatusCode());
+        self::assertSame('Second',$this->repository->published($id,'fr')['title']);
+        self::assertSame('First',$this->repository->revision($id,'fr',4)['title']);
+        self::assertSame('SEO',$this->repository->revision($id,'fr',4)['seo_title']);
+        self::assertStringNotContainsString('onclick',$this->repository->revision($id,'fr',4)['body']);
+        self::assertStringContainsString('onclick',$this->repository->revision($id,'fr',1)['body']);
+        self::assertSame(1,$this->repository->state($id,'en')['generation']);
+        self::assertSame([4,2,1],array_column($this->repository->history($id,'fr'),'revision'));
+    }
+
+    public function testStructuredFaqSharesPublicationAndHistoryWithoutRawHtml(): void
+    {
+        $id = $this->repository->create('faq');
+        $this->repository->addLocale($id, 'fr', 'faq');
+        $this->grants = ['edit', 'list', 'publish'];
+        $first = [['question'=>'Question <script>', 'answer'=>"Réponse\n<img src=x>"]];
+        $payload = ['generation'=>0, 'title'=>'FAQ', 'items'=>$first, 'seo_title'=>'', 'seo_description'=>''];
+        self::assertSame(400, $this->controller->faqDraft(self::request(array_replace($payload,['items'=>[]])), $id, 'fr')->getStatusCode());
+        self::assertSame(200, $this->controller->faqDraft(self::request($payload), $id, 'fr')->getStatusCode());
+        self::assertSame(400, $this->controller->draft(self::request(['generation'=>1,'title'=>'FAQ','body'=>'Raw','seo_title'=>'','seo_description'=>'']),$id,'fr')->getStatusCode());
+        $revision = json_decode($this->controller->revision(Request::create('/'),$id,'fr',1)->getContent(),true)['data'];
+        self::assertSame($first,$revision['faq_items']);
+        self::assertStringNotContainsString('<script>', $revision['body']);
+        self::assertStringNotContainsString('<img', $revision['body']);
+        self::assertSame(200,$this->controller->publish(self::request(['generation'=>1,'draft_revision'=>1]),$id,'fr')->getStatusCode());
+        $this->exposure->change($id,'front','public',0);
+        $second = [['question'=>'Second','answer'=>'Draft']];
+        self::assertSame(200,$this->controller->faqDraft(self::request(array_replace($payload,['generation'=>2,'items'=>$second])),$id,'fr')->getStatusCode());
+        self::assertSame($first,$this->exposure->byId('front','fr',$id)['faq_items']);
+        self::assertSame(409,$this->controller->faqDraft(self::request(array_replace($payload,['generation'=>2,'items'=>$second])),$id,'fr')->getStatusCode());
+        self::assertSame(200,$this->controller->restore(self::request(['generation'=>3,'revision'=>1]),$id,'fr')->getStatusCode());
+        self::assertSame($first,json_decode($this->controller->revision(Request::create('/'),$id,'fr',4)->getContent(),true)['data']['faq_items']);
+        self::assertSame(1,$this->exposure->byId('front','fr',$id)['revision']);
+        $page = $this->repository->create('page');
+        $this->repository->addLocale($page,'fr','page');
+        self::assertSame(400,$this->controller->faqDraft(self::request($payload),$page,'fr')->getStatusCode());
+    }
+
+    public function testDocumentApiUsesExactRevisionScopeAndLanguage(): void
+    {
+        $root = sys_get_temp_dir().'/symsvel-contents-http-'.bin2hex(random_bytes(12));
+        mkdir($root,0700);
+        try {
+            $storage = new LocalStorageOperator($root);
+            $repository = new DocumentRepository($this->connection);
+            $service = new DocumentService($repository,$storage,new StorageUrlResolver('https://cdn.example.test'));
+            $editorial = new EditorialDocuments($this->connection,$this->repository,$service,new DocumentRecovery($repository,$storage));
+            $api = new ContentsDocumentsController($this->gate,$editorial,$this->exposure,new DocumentResponseFactory($service),$this->languages,new NullLogger());
+            $id = $this->repository->create('page');
+            $this->repository->addLocale($id,'fr','documents');
+            $other = $this->repository->create('page');
+            $this->repository->addLocale($other,'fr','other-documents');
+            $path = $root.'/upload.txt';
+            file_put_contents($path,'Editorial attachment.');
+            $request = Request::create('/','POST',[],[],['file'=>new UploadedFile($path,'notice.txt','text/plain',UPLOAD_ERR_OK,true)]);
+            self::assertSame(403,$api->upload($request,$id,'fr')->getStatusCode());
+            $this->grants = ['edit','list','publish'];
+            $response = $api->upload($request,$id,'fr');
+            self::assertSame(201,$response->getStatusCode());
+            $item = json_decode($response->getContent(),true)['data'];
+            $upload = $item['id'];
+            self::assertSame(['id','originalName','mimeType','size','visibility'],array_keys($item));
+            self::assertSame([$item],json_decode($api->index(Request::create('/'),$id,'fr')->getContent(),true)['data']);
+            self::assertSame(404,$api->read(Request::create('/'),$other,'fr',$upload,'download')->getStatusCode());
+            self::assertSame(404,$api->published('front','fr',$id,1,$upload)->getStatusCode());
+            $draft = ['generation'=>0,'title'=>'Help','body'=>'<p>Text</p>','seo_title'=>'','seo_description'=>'','attachments'=>[$upload]];
+            self::assertSame(200,$this->controller->draft(self::request($draft),$id,'fr')->getStatusCode());
+            self::assertSame([$item],json_decode($this->controller->revision(Request::create('/'),$id,'fr',1)->getContent(),true)['data']['attachments']);
+            self::assertSame(200,$this->controller->publish(self::request(['generation'=>1,'draft_revision'=>1]),$id,'fr')->getStatusCode());
+            self::assertSame(404,$api->published('front','fr',$id,1,$upload)->getStatusCode());
+            $this->exposure->change($id,'front','public',0);
+            self::assertSame([$item],$this->exposure->byId('front','fr',$id)['attachments']);
+            self::assertSame(404,$api->published('app','fr',$id,1,$upload)->getStatusCode());
+            self::assertSame(404,$api->published('front','en',$id,1,$upload)->getStatusCode());
+            $download = $api->published('front','fr',$id,1,$upload);
+            self::assertSame(200,$download->getStatusCode());
+            self::assertSame('application/octet-stream',$download->headers->get('Content-Type'));
+            self::assertStringContainsString('no-store',$download->headers->get('Cache-Control'));
+            self::assertStringContainsString('attachment',$download->headers->get('Content-Disposition'));
+            ob_start();
+            try { $download->sendContent(); self::assertSame('Editorial attachment.',ob_get_contents()); }
+            finally { ob_end_clean(); }
+            self::assertSame(200,$this->controller->draft(self::request(array_replace($draft,['generation'=>2,'attachments'=>[]])),$id,'fr')->getStatusCode());
+            self::assertSame(200,$this->controller->publish(self::request(['generation'=>3,'draft_revision'=>3]),$id,'fr')->getStatusCode());
+            self::assertSame(404,$api->published('front','fr',$id,1,$upload)->getStatusCode());
+            self::assertSame(404,$api->published('front','fr',$id,3,$upload)->getStatusCode());
+            self::assertSame([$item],$this->repository->attachments($id,'fr',1));
+            // Withdrawal revokes all public destinations for this locale,
+            // retaining the immutable revision and its historical documents.
+            $this->grants = ['list','edit'];
+            $withdraw = self::request(['generation'=>4,'published_revision'=>3]);
+            self::assertSame(403,$this->controller->unpublish($withdraw,$id,'fr')->getStatusCode());
+            $this->grants = ['list','edit','publish'];
+            self::assertSame(409,$this->controller->unpublish(self::request(['generation'=>3,'published_revision'=>3]),$id,'fr')->getStatusCode());
+            // Restore the document-bearing revision, then publish it.
+            self::assertSame(200,$this->controller->restore(self::request(['generation'=>4,'revision'=>1]),$id,'fr')->getStatusCode());
+            self::assertSame(200,$this->controller->publish(self::request(['generation'=>5,'draft_revision'=>5]),$id,'fr')->getStatusCode());
+            $this->exposure->change($id,'app','public',0);
+            self::assertSame(200,$api->published('front','fr',$id,5,$upload)->getStatusCode());
+            self::assertSame(200,$api->published('app','fr',$id,5,$upload)->getStatusCode());
+            self::assertSame(200,$this->controller->unpublish(self::request(['generation'=>6,'published_revision'=>5]),$id,'fr')->getStatusCode());
+            self::assertSame(404,$api->published('front','fr',$id,5,$upload)->getStatusCode());
+            self::assertSame(404,$api->published('app','fr',$id,5,$upload)->getStatusCode());
+            self::assertNull($this->exposure->bySlug('front','fr','documents'));
+            self::assertSame([],$this->exposure->publicLinks('front','fr',[$id]));
+            self::assertSame([$item],$this->repository->attachments($id,'fr',5));
+            self::assertSame(5,$this->repository->state($id,'fr')['state']->draftRevision);
+            $this->grants = [];
+            self::assertSame(403,$api->read(Request::create('/'),$id,'fr',$upload,'download')->getStatusCode());
+        } finally {
+            $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST);
+            foreach ($iterator as $entry) { $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname()); }
+            rmdir($root);
+        }
+    }
+
+    public function testDeclaredIdentityProvisionAndPublicResolutionNeverPublishImplicitly(): void
+    {
+        $provider = new class implements ContentDefinitionProvider {
+            public function definitions(): iterable
+            {
+                yield new ContentDefinition('gdpr.privacy_policy','legal',['app','front'],'bo.gdpr.privacyPolicy');
+            }
+        };
+        $catalogue = new ContentCatalogue([$provider]);
+        $synchronizer = new DeclaredContentSynchronizer($this->connection,$this->repository,$catalogue);
+        $key = 'gdpr.privacy_policy';
+        $id = $synchronizer->provision($key);
+        self::assertNotNull($id);
+        self::assertSame($id,$synchronizer->provision($key));
+        self::assertNull($synchronizer->provision('unknown.page'));
+        self::assertSame([], $this->repository->locales($id));
+        $exposure = new ContentExposure($this->connection,$this->repository,$catalogue,$this->languages,new EditorialHtml());
+        $controller = new PublicContentsController($exposure);
+        self::assertSame(404,$controller->declared('front','fr',$key)->getStatusCode());
+        $this->repository->addLocale($id,'fr','politique');
+        $this->repository->saveDraft($id,'fr',0,'Privacy','<p>Policy</p>');
+        $exposure->change($id,'front','public',0);
+        self::assertSame(404,$controller->declared('front','fr',$key)->getStatusCode());
+        $this->repository->publish($id,'fr',1,1);
+        self::assertSame(200,$controller->declared('front','fr',$key)->getStatusCode());
+        self::assertSame(404,$controller->declared('app','fr',$key)->getStatusCode());
+        self::assertSame(404,$controller->declared('front','en',$key)->getStatusCode());
+        self::assertSame(404,$controller->declared('front','fr','unknown.page')->getStatusCode());
+        self::assertNull($this->exposure->byKey('front','fr',$key));
+        self::assertSame($id,$synchronizer->provision($key));
+        self::assertSame('Privacy',$this->repository->published($id,'fr')['title']);
+    }
+
+    private static function request(array $data): Request
+    {
+        return Request::create('/', 'POST', [], [], [], ['CONTENT_TYPE' => 'application/json'], json_encode($data, JSON_THROW_ON_ERROR));
+    }
+
+    /** @return array{LanguageCatalog, SettingManager, Connection} */
+    private function services(): array
+    {
+        if (!extension_loaded('pdo_sqlite')) self::markTestSkipped('pdo_sqlite required.');
+        $config = ORMSetup::createAttributeMetadataConfiguration(
+            paths: [dirname((new \ReflectionClass(Setting::class))->getFileName())],
+            isDevMode: true,
+        );
+        $config->enableNativeLazyObjects(true);
+        $connection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
+        $em = new EntityManager($connection, $config);
+        (new SchemaTool($em))->createSchema([$em->getClassMetadata(Setting::class)]);
+
+        $schema = new Schema();
+        $table = $schema->createTable('symsvel_languages');
+        $table->addColumn('iso_code', 'string', ['length' => 20]);
+        $table->addColumn('name', 'string', ['length' => 150]);
+        $table->addColumn('active', 'boolean', ['default' => false]);
+        $table->addColumn('pre_open', 'boolean', ['default' => false]);
+        $table->setPrimaryKey(['iso_code']);
+        foreach ($schema->toSql($connection->getDatabasePlatform()) as $sql) {
+            $connection->executeStatement($sql);
+        }
+        foreach (['de' => 'Deutsch', 'en' => 'English', 'fr' => 'français'] as $code => $name) {
+            $connection->insert('symsvel_languages', [
+                'iso_code' => $code, 'name' => $name, 'active' => false, 'pre_open' => false,
+            ]);
+        }
+
+        $doctrineRegistry = $this->createMock(ManagerRegistry::class);
+        $doctrineRegistry->method('getManagerForClass')->with(Setting::class)->willReturn($em);
+        $registry = new SettingRegistry([]);
+        $registry->registerOwned(new LanguagesSettingDefinitionProvider(), 'languages', new SettingKeyQualifier());
+        $settings = new SettingManager($registry, new SettingRepository($doctrineRegistry), $em,
+            new SettingSecretCipher('test-secret'));
+        return [new LanguageCatalog($connection, $settings), $settings, $connection];
+    }
+
+
+}

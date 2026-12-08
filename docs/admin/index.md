@@ -1,3 +1,67 @@
-# Contents
+# Contents : administration / Administration
 
-Documentation admin.
+## FR
+
+### Autorisations
+
+Dans le BO, l'accès à Contenus dépend de `contents.list`. Les opérations d'édition exigent `contents.edit` ; publier, dépublier et modifier la diffusion exigent `contents.publish`. La présence d'un bouton ne constitue pas une autorisation : le serveur vérifie chaque action. Les langues actives ou en préouverture sont disponibles pour préparer un contenu ; seules les langues publiques peuvent être diffusées.
+
+### Créer et publier
+
+1. Dans Contenus, choisir Page, Rubrique, FAQ ou Contenu légal, puis Créer un contenu. Pour une identité fournie par un module, utiliser plutôt Contenus déclarés par les modules et Initialiser le contenu : cette action ne crée aucun texte.
+2. Ajouter la langue et son slug (lettres minuscules ASCII, chiffres, tirets séparant les mots ; unique par langue). Le slug identifie la page dans cette langue. Modifier le slug d'une langue existante n'est pas proposé dans cette version.
+3. Saisir le titre, le corps et, si nécessaire, le titre et la description SEO. L'éditeur visuel est adapté aux textes structurés simples ; le mode Source HTML reste disponible. Les éléments non autorisés sont assainis côté serveur. Les sélections visuelles traversant plusieurs blocs sont refusées.
+4. Enregistrer le brouillon. Vérifier l'aperçu de la révision enregistrée. Un brouillon non publié n'altère pas la version publique.
+5. Publier la version enregistrée.
+6. Dans Diffusion publique, choisir Public pour App et/ou Front lorsque la destination est autorisée, puis Appliquer. Une publication n'est pas une diffusion implicite. La page libre est accessible à `/pages/{locale}/{slug}` sur l'interface concernée. L'ajout d'un lien dans Menus est une opération distincte.
+
+Les réglages de diffusion concernent le contenu par interface, pas une langue particulière. Chaque langue possède cependant ses propres révisions et sa publication indépendante. Ne pas compter sur un texte d'une autre langue si la traduction exacte n'est pas publiée. Les métadonnées SEO sont rendues côté navigateur ; le référencement serveur et les véritables statuts HTTP de toutes les pages statiques ne sont pas garantis.
+
+### FAQ et documents
+
+Pour une FAQ, ajouter les questions et réponses en texte simple, les réordonner puis enregistrer. La limite est de 100 entrées, 500 octets par question et 8 000 par réponse, avec une limite globale du HTML généré de 20 000 octets. L'ancien HTML d'une FAQ non structurée reste consultable dans l'historique.
+
+Pour joindre un document, importer un fichier ou choisir un document déjà disponible pour ce contenu et cette langue. Les formats autorisés sont JPEG, PNG, GIF, WebP, AVIF, PDF et texte simple, au maximum 10 Mio par fichier et 50 pièces jointes par révision. Consulter l'aperçu ou télécharger depuis le visualiseur natif. Enregistrer ensuite le brouillon pour associer les documents à la révision. Le retrait d'un lien ne supprime pas le fichier ni ses liens historiques. La diffusion ne donne jamais une URL directe vers le stockage privé. Les images intégrées au corps et la purge des imports abandonnés ne sont pas proposées.
+
+### Historique et retrait
+
+Consulter une ancienne révision et choisir Restaurer comme nouveau brouillon, puis confirmer. Les données de la révision historique sont conservées et la publication reste inchangée. Enregistrer/publier selon le besoin. Une modification concurrente peut provoquer un conflit ; recharger la version enregistrée avant de reprendre (les modifications locales non enregistrées sont perdues).
+
+Dépublier puis Confirmer la dépublication retire uniquement la publication de la langue courante sur toutes les destinations. Les liens publics vers ses pièces jointes cessent de fonctionner, le brouillon existant ou la dernière publication reste disponible et l'historique n'est pas supprimé. Une republication explicite peut réactiver les anciens liens correspondants. Masqué retire au contraire la diffusion de toutes les langues dans une destination précise.
+
+### Politique de confidentialité
+
+Initialiser l'identité `gdpr.privacy_policy` fournie par GDPR, rédiger le texte approprié à chaque langue, publier et autoriser la destination. La route `/privacy` affiche le texte publié exact lorsqu'il est disponible et conserve les commandes de consentement et le contact GDPR. Sans publication disponible, elle conserve les textes historiques du module ; une indisponibilité technique est signalée. Ne pas utiliser la dépublication comme moyen de supprimer ces informations historiques. La lecture ou la publication ne vaut ni acceptation de CGU/CGV ni consentement aux traceurs. Le responsable du site reste responsable du texte légal.
+
+## EN
+
+### Permissions
+
+BO Contents requires `contents.list`. Editing requires `contents.edit`; publishing, withdrawing and changing exposure require `contents.publish`. A visible control is not an access grant: the server checks every operation. Active and pre-open languages can be prepared; only public languages can be exposed.
+
+### Create and publish
+
+1. In Contents, select Page, Section, FAQ or Legal content and create content. For a module-owned identity, use Module-declared contents and Initialize content instead; this creates no text.
+2. Add the language and slug (lowercase ASCII letters, digits and hyphens separating words; unique within the language). Changing an existing language's slug is not available in this version.
+3. Enter title, body and optional SEO title/description. Use the visual editor for simple structured text or switch to HTML source. Unsupported HTML is sanitized on the server. Visual selections spanning multiple blocks are rejected.
+4. Save the draft and inspect the saved revision preview. An unpublished draft never replaces the public version.
+5. Publish the saved revision.
+6. Under public exposure, choose Public for eligible App and/or Front destinations and apply. Publication does not imply exposure. A free page is accessible at `/pages/{locale}/{slug}` on the corresponding interface. Adding a Menus link is separate.
+
+Exposure applies to content per interface, not per language. Each language has independent revisions and publication. Do not rely on another language's text when the exact translation is unpublished. SEO metadata is rendered in the browser; server-side SEO and accurate HTTP statuses for all static pages are not guaranteed.
+
+### FAQ and documents
+
+For FAQ, add and reorder plain-text questions and answers before saving. Limits: 100 entries, 500 bytes per question and 8,000 per answer, with a 20,000-byte generated HTML limit. Legacy unstructured FAQ HTML remains inspectable in history.
+
+Upload or select a document already available for this content and language. JPEG, PNG, GIF, WebP, AVIF, PDF and plain text are allowed, up to 10 MiB per file and 50 attachments per revision. Inspect or download in the native viewer, then save the draft to associate documents with the revision. Detaching a link never deletes the file or historical links. Exposure never reveals a direct private storage URL. Inline body images and abandoned-upload cleanup are not available.
+
+### History and withdrawal
+
+Inspect an older revision and choose Restore as new draft, then confirm. The historical revision and current publication remain unchanged. Save/publish as appropriate. Concurrent editing may cause a conflict; reload the saved version before resuming (unsaved local edits will be lost).
+
+Unpublish and confirm to withdraw only the current language on every destination. Its public attachment links stop resolving, the existing draft or last publication remains available and history is retained. Explicit republication can reactivate corresponding old links. Hidden instead withdraws all languages from one destination.
+
+### Privacy policy
+
+Initialize GDPR's `gdpr.privacy_policy` identity, author the appropriate text for each language, publish and enable exposure. The `/privacy` route displays the exact available published text and retains GDPR consent controls and contact. Without an available publication, legacy module text remains; technical unavailability is signaled. Withdrawal does not remove this historical information. Reading or publishing does not constitute legal terms acceptance or tracking consent. The site operator remains responsible for legal wording.

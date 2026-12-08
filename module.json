@@ -1,8 +1,19 @@
 {
     "schema": 1,
     "name": "Contents",
-    "dependencies": {},
-    "tables": [],
+    "dependencies": {
+        "acls": "*",
+        "languages": "*",
+        "documents": "*"
+    },
+    "tables": [
+        "symsvel_contents",
+        "symsvel_content_locales",
+        "symsvel_content_revisions",
+        "symsvel_content_exposure",
+        "symsvel_content_uploads",
+        "symsvel_content_revision_documents"
+    ],
     "components": {
         "back": "back",
         "bo": "bo",
@@ -14,5 +25,13 @@
         "admin": "docs/admin",
         "user": "docs/user"
     },
-    "extensions": []
+    "extensions": [],
+    "manualTables": [
+        "symsvel_contents",
+        "symsvel_content_locales",
+        "symsvel_content_revisions",
+        "symsvel_content_exposure",
+        "symsvel_content_uploads",
+        "symsvel_content_revision_documents"
+    ]
 }

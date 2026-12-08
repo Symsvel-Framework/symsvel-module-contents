@@ -1,0 +1,345 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SymSvel\Module\Contents\Persistence;
+
+use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Types\Types;
+use SymSvel\Module\Contents\Publication\PublicationState;
+use SymSvel\Module\Contents\Editorial\FaqItems;
+
+/** @internal Persistence only. Does not grant access or sanitize editorial markup. */
+final class ContentRepository
+{
+    public function __construct(private readonly Connection $connection)
+    {
+    }
+
+    public function create(string $kind, ?string $key = null): string
+    {
+        if (!in_array($kind, ['page', 'section', 'faq', 'legal'], true)
+            || ($key !== null && (strlen($key) > 160 || !preg_match('/\A[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+\z/D', $key)))) {
+            throw new \InvalidArgumentException('contents.identity.invalid');
+        }
+        $id = bin2hex(random_bytes(16));
+        $this->connection->insert('symsvel_contents', ['id' => $id, 'kind' => $kind, 'content_key' => $key]);
+
+        return $id;
+    }
+
+    /** Bounded keyset listing; no body or draft data. */
+    public function list(?string $after = null): array
+    {
+        if ($after !== null && !preg_match('/\A[0-9a-f]{32}\z/D', $after)) {
+            throw new \InvalidArgumentException('contents.identity.invalid');
+        }
+        $query = $this->connection->createQueryBuilder()->select('id', 'kind', 'content_key')
+            ->from('symsvel_contents')->orderBy('id', 'ASC')->setMaxResults(100);
+        if ($after !== null) {
+            $query->where('id > :after')->setParameter('after', $after);
+        }
+        return $query->executeQuery()->fetchAllAssociative();
+    }
+
+    /** BO-only, bounded list metadata. No bodies, no public access grant. */
+    public function listWithTitles(?string $after = null): array
+    {
+        $contents = $this->list($after);
+        if ($contents === []) {
+            return [];
+        }
+        $titles = $this->connection->fetchAllAssociative(
+            'SELECT l.content_id, l.locale, r.title
+             FROM symsvel_content_locales l
+             JOIN symsvel_content_revisions r ON r.content_id = l.content_id AND r.locale = l.locale
+                AND r.revision = COALESCE(l.draft_revision, l.published_revision)
+             WHERE l.content_id IN (?) ORDER BY l.content_id, l.locale',
+            [array_column($contents, 'id')],
+            [\Doctrine\DBAL\ArrayParameterType::STRING],
+        );
+        $byId = [];
+        foreach ($titles as $row) {
+            $byId[$row['content_id']][$row['locale']] = $row['title'];
+        }
+        foreach ($contents as &$content) {
+            $content['titles'] = (object) ($byId[$content['id']] ?? []);
+        }
+        unset($content);
+        return $contents;
+    }
+
+    public function find(string $id): ?array
+    {
+        if (!preg_match('/\A[0-9a-f]{32}\z/D', $id)) {
+            throw new \InvalidArgumentException('contents.identity.invalid');
+        }
+        $row = $this->connection->fetchAssociative('SELECT id, kind, content_key FROM symsvel_contents WHERE id = ?', [$id]);
+        return $row === false ? null : $row;
+    }
+
+    public function locales(string $id): array
+    {
+        if (!preg_match('/\A[0-9a-f]{32}\z/D', $id)) {
+            throw new \InvalidArgumentException('contents.identity.invalid');
+        }
+        return $this->connection->fetchAllAssociative(
+            'SELECT locale, slug, generation, draft_revision, published_revision FROM symsvel_content_locales WHERE content_id = ? ORDER BY locale', [$id],
+        );
+    }
+
+    /** Internal lookup including retained definitions whose provider is no longer installed. */
+    public function findByKey(string $key): ?array
+    {
+        if (strlen($key) > 160 || !preg_match('/\A[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+\z/D', $key)) {
+            throw new \InvalidArgumentException('contents.identity.invalid');
+        }
+        $row = $this->connection->fetchAssociative(
+            'SELECT id, kind, content_key FROM symsvel_contents WHERE content_key = ?', [$key],
+        );
+        return $row === false ? null : $row;
+    }
+
+    public function addLocale(string $id, string $locale, string $slug): void
+    {
+        self::identity($id, $locale);
+        if (strlen($slug) > 160 || !preg_match('/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/D', $slug)) {
+            throw new \InvalidArgumentException('contents.slug.invalid');
+        }
+        $this->connection->insert('symsvel_content_locales', [
+            'content_id' => $id, 'locale' => $locale, 'slug' => $slug, 'generation' => 0,
+        ]);
+    }
+
+    /** @return array{generation: int, state: PublicationState} */
+    public function state(string $id, string $locale): array
+    {
+        self::identity($id, $locale);
+        $row = $this->connection->fetchAssociative(
+            'SELECT generation, published_revision, draft_revision FROM symsvel_content_locales WHERE content_id = ? AND locale = ?',
+            [$id, $locale],
+        );
+        if ($row === false) {
+            throw new \DomainException('contents.locale.not_found');
+        }
+        return [
+            'generation' => (int) $row['generation'],
+            'state' => new PublicationState(
+                $row['published_revision'] === null ? null : (int) $row['published_revision'],
+                $row['draft_revision'] === null ? null : (int) $row['draft_revision'],
+            ),
+        ];
+    }
+
+    /** Save a new immutable revision. The current published pointer is never changed. */
+    public function saveDraft(string $id, string $locale, int $expectedGeneration, string $title, string $body, string $seoTitle = '', string $seoDescription = '', ?array $faqItems = null, ?array $attachments = null): int
+    {
+        self::identity($id, $locale);
+        self::text($title, 255, true);
+        self::text($body, 1000000);
+        self::text($seoTitle, 255);
+        self::text($seoDescription, 4096);
+        $faqJson = null;
+        if ($faqItems !== null) {
+            if (($this->find($id)['kind'] ?? null) !== 'faq') {
+                throw new \InvalidArgumentException('contents.faq.invalid');
+            }
+            $faqJson = json_encode(FaqItems::normalize($faqItems), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+        }
+        $next = self::next($expectedGeneration);
+
+        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $next, $title, $body, $seoTitle, $seoDescription, $faqJson, $attachments): int {
+            $state = $this->state($id, $locale)['state'];
+            $source = $state->draftRevision ?? $state->publishedRevision;
+            $selected = $attachments ?? ($source === null ? [] : $this->attachmentIds($id, $locale, $source));
+            // Reserve the next generation with a compare-and-swap before inserting the revision.
+            $this->compareAndSwap($id, $locale, $expectedGeneration, [
+                'generation' => $next, 'draft_revision' => $next,
+            ]);
+            $this->connection->insert('symsvel_content_revisions', [
+                'content_id' => $id, 'locale' => $locale, 'revision' => $next,
+                'title' => $title, 'body' => $body, 'seo_title' => $seoTitle, 'seo_description' => $seoDescription,
+                'created_at' => new \DateTimeImmutable('now', new \DateTimeZone('UTC')),
+                'faq_items' => $faqJson,
+            ], ['created_at' => Types::DATETIME_IMMUTABLE]);
+
+            $this->insertAttachments($id, $locale, $next, $selected);
+            return $next;
+        });
+    }
+
+    /** Internal revision metadata only, never an access grant. */
+    public function attachmentIds(string $id, string $locale, int $revision): array
+    {
+        self::identity($id, $locale);
+        return $this->connection->fetchFirstColumn(
+            'SELECT upload_id FROM symsvel_content_revision_documents WHERE content_id = ? AND locale = ? AND revision = ? ORDER BY sort_order',
+            [$id, $locale, $revision],
+        );
+    }
+
+    /** Immutable revision attachment presentation, never a public access grant. */
+    public function attachments(string $id, string $locale, int $revision): array
+    {
+        self::identity($id, $locale);
+        $rows = $this->connection->fetchAllAssociative(
+            'SELECT u.id, d.original_name, d.mime_type, d.size
+             FROM symsvel_content_revision_documents r
+             JOIN symsvel_content_uploads u ON u.id = r.upload_id AND u.content_id = r.content_id AND u.locale = r.locale
+             JOIN symsvel_documents d ON d.id = u.document_id
+             WHERE r.content_id = ? AND r.locale = ? AND r.revision = ? AND d.visibility = ? AND d.state = ?
+             ORDER BY r.sort_order',
+            [$id, $locale, $revision, 'private', 'ready'],
+        );
+        return array_map(static fn (array $row): array => [
+            'id'=>$row['id'], 'originalName'=>$row['original_name'], 'mimeType'=>$row['mime_type'],
+            'size'=>(int) $row['size'], 'visibility'=>'private',
+        ], $rows);
+    }
+
+    private function insertAttachments(string $id, string $locale, int $revision, array $attachments): void
+    {
+        if (!array_is_list($attachments) || count($attachments) > 50) {
+            throw new \InvalidArgumentException('contents.documents.invalid');
+        }
+        $seen = [];
+        foreach ($attachments as $position => $upload) {
+            if (!is_string($upload) || !preg_match('/\A[0-9a-f]{32}\z/D', $upload) || isset($seen[$upload])) {
+                throw new \InvalidArgumentException('contents.documents.invalid');
+            }
+            $seen[$upload] = true;
+            if ($this->connection->fetchOne(
+                'SELECT u.id FROM symsvel_content_uploads u JOIN symsvel_documents d ON d.id = u.document_id
+                 WHERE u.id = ? AND u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ?',
+                [$upload, $id, $locale, 'private', 'ready'],
+            ) === false) {
+                throw new \InvalidArgumentException('contents.documents.invalid');
+            }
+            $this->connection->insert('symsvel_content_revision_documents', [
+                'content_id' => $id, 'locale' => $locale, 'revision' => $revision,
+                'upload_id' => $upload, 'sort_order' => $position,
+            ]);
+        }
+    }
+
+    public function publish(string $id, string $locale, int $expectedGeneration, int $expectedDraft): int
+    {
+        self::identity($id, $locale);
+        $next = self::next($expectedGeneration);
+
+        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $expectedDraft, $next): int {
+            $current = $this->state($id, $locale);
+            if ($current['generation'] !== $expectedGeneration) {
+                throw new \DomainException('contents.revision.conflict');
+            }
+            if ($current['state']->draftRevision !== $expectedDraft || $this->revision($id, $locale, $expectedDraft) === null) {
+                throw new \DomainException('contents.revision.conflict');
+            }
+            $published = $current['state']->publish($expectedDraft);
+            $this->compareAndSwap($id, $locale, $expectedGeneration, [
+                'generation' => $next, 'draft_revision' => null, 'published_revision' => $published->publishedRevision,
+            ]);
+
+            return $next;
+        });
+    }
+
+    public function unpublish(string $id, string $locale, int $expectedGeneration, int $expectedPublished): int
+    {
+        self::identity($id, $locale);
+        $next = self::next($expectedGeneration);
+        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $expectedPublished, $next): int {
+            $current = $this->state($id, $locale);
+            if ($current['generation'] !== $expectedGeneration
+                || $current['state']->publishedRevision !== $expectedPublished
+                || $this->revision($id, $locale, $expectedPublished) === null) {
+                throw new \DomainException('contents.revision.conflict');
+            }
+            $withdrawn = $current['state']->unpublish($expectedPublished);
+            $this->compareAndSwap($id, $locale, $expectedGeneration, [
+                'generation' => $next, 'published_revision' => null, 'draft_revision' => $withdrawn->draftRevision,
+            ]);
+            return $next;
+        });
+    }
+
+    /** Internal read; callers must enforce visibility and safe rendering. */
+    public function published(string $id, string $locale): ?array
+    {
+        self::identity($id, $locale);
+        $row = $this->connection->fetchAssociative(
+            'SELECT r.* FROM symsvel_content_locales l JOIN symsvel_content_revisions r ON r.content_id = l.content_id AND r.locale = l.locale AND r.revision = l.published_revision WHERE l.content_id = ? AND l.locale = ?',
+            [$id, $locale],
+        );
+        return $row === false ? null : $row;
+    }
+
+    /** Bounded history metadata, newest first; revision numbers may contain gaps. */
+    public function history(string $id, string $locale, ?int $before = null): array
+    {
+        $this->state($id, $locale);
+        if ($before !== null && ($before < 1 || $before > 2147483647)) {
+            throw new \InvalidArgumentException('contents.revision.invalid');
+        }
+        $query = $this->connection->createQueryBuilder()
+            ->select('revision', 'title', 'created_at')
+            ->from('symsvel_content_revisions')
+            ->where('content_id = :id AND locale = :locale')
+            ->setParameter('id', $id)->setParameter('locale', $locale)
+            ->orderBy('revision', 'DESC')->setMaxResults(50);
+        if ($before !== null) {
+            $query->andWhere('revision < :before')->setParameter('before', $before);
+        }
+        $rows = $query->executeQuery()->fetchAllAssociative();
+        foreach ($rows as &$row) {
+            $row['revision'] = (int) $row['revision'];
+        }
+        unset($row);
+        return $rows;
+    }
+
+    /** Internal history/preview read, not a public endpoint. */
+    public function revision(string $id, string $locale, int $revision): ?array
+    {
+        self::identity($id, $locale);
+        if ($revision < 1) {
+            throw new \InvalidArgumentException('contents.revision.invalid');
+        }
+        $row = $this->connection->fetchAssociative(
+            'SELECT * FROM symsvel_content_revisions WHERE content_id = ? AND locale = ? AND revision = ?',
+            [$id, $locale, $revision],
+        );
+        return $row === false ? null : $row;
+    }
+
+    private function compareAndSwap(string $id, string $locale, int $expected, array $values): void
+    {
+        if ($this->connection->update('symsvel_content_locales', $values, [
+            'content_id' => $id, 'locale' => $locale, 'generation' => $expected,
+        ]) !== 1) {
+            throw new \DomainException('contents.revision.conflict');
+        }
+    }
+
+    private static function next(int $generation): int
+    {
+        if ($generation < 0 || $generation >= 2147483647) {
+            throw new \InvalidArgumentException('contents.revision.invalid');
+        }
+        return $generation + 1;
+    }
+
+    private static function identity(string $id, string $locale): void
+    {
+        if (!preg_match('/\A[0-9a-f]{32}\z/D', $id) || !preg_match('/\A[a-z]{2,4}(?:-[a-z0-9]{2,8})*\z/D', $locale) || strlen($locale) > 20) {
+            throw new \InvalidArgumentException('contents.identity.invalid');
+        }
+    }
+
+    private static function text(string $value, int $maxBytes, bool $required = false): void
+    {
+        if (strlen($value) > $maxBytes || !preg_match('//u', $value) || str_contains($value, "\0") || ($required && trim($value) === '')) {
+            throw new \InvalidArgumentException('contents.text.invalid');
+        }
+    }
+}
