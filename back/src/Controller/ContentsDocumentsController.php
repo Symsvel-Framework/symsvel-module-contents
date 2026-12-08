@@ -28,7 +28,7 @@ final readonly class ContentsDocumentsController
         private LoggerInterface $logger,
     ) {}
 
-    #[Route('/apibo/contents/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,3}(?:-[a-z0-9]{2,8})*>}/documents', name: 'symsvel_contents_documents_list', methods: ['GET'])]
+    #[Route('/apibo/contents/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/documents', name: 'symsvel_contents_documents_list', methods: ['GET'])]
     public function index(Request $request, string $id, string $locale): Response
     {
         return $this->bo($request, 'list', function () use ($request, $id, $locale): Response {
@@ -40,7 +40,7 @@ final readonly class ContentsDocumentsController
         });
     }
 
-    #[Route('/apibo/contents/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,3}(?:-[a-z0-9]{2,8})*>}/documents', name: 'symsvel_contents_documents_upload', methods: ['POST'])]
+    #[Route('/apibo/contents/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/documents', name: 'symsvel_contents_documents_upload', methods: ['POST'])]
     public function upload(Request $request, string $id, string $locale): Response
     {
         return $this->bo($request, 'edit', function () use ($request, $id, $locale): Response {
@@ -61,7 +61,7 @@ final readonly class ContentsDocumentsController
         });
     }
 
-    #[Route('/apibo/contents/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,3}(?:-[a-z0-9]{2,8})*>}/documents/{upload<[a-f0-9]{32}>}/{mode<preview|download>}', name: 'symsvel_contents_documents_read', methods: ['GET'])]
+    #[Route('/apibo/contents/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/documents/{upload<[a-f0-9]{32}>}/{mode<preview|download>}', name: 'symsvel_contents_documents_read', methods: ['GET'])]
     public function read(Request $request,string $id,string $locale,string $upload,string $mode): Response
     {
         return $this->bo($request,'list',function () use ($id,$locale,$upload,$mode): Response {

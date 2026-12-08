@@ -37,7 +37,7 @@ final readonly class BoContentsController
             if ($after !== null && !is_string($after)) {
                 throw new \InvalidArgumentException();
             }
-            return $this->repository->list($after);
+            return $this->repository->listWithTitles($after);
         });
     }
 
@@ -121,7 +121,7 @@ final readonly class BoContentsController
         }, 201);
     }
 
-    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,3}(?:-[a-z0-9]{2,8})*>}/revisions/{revision<\d+>}', name: 'revision', methods: ['GET'])]
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/revisions/{revision<\d+>}', name: 'revision', methods: ['GET'])]
     public function revision(Request $request, string $id, string $locale, int $revision): JsonResponse
     {
         return $this->run($request, 'list', function () use ($id, $locale, $revision): ?array {
@@ -137,7 +137,7 @@ final readonly class BoContentsController
         });
     }
 
-    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,3}(?:-[a-z0-9]{2,8})*>}/draft', name: 'draft', methods: ['PUT'])]
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/draft', name: 'draft', methods: ['PUT'])]
     public function draft(Request $request, string $id, string $locale): JsonResponse
     {
         return $this->run($request, 'edit', function () use ($request, $id, $locale): array {
@@ -161,7 +161,7 @@ final readonly class BoContentsController
         });
     }
 
-    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,3}(?:-[a-z0-9]{2,8})*>}/faq-draft', name: 'faq_draft', methods: ['PUT'])]
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/faq-draft', name: 'faq_draft', methods: ['PUT'])]
     public function faqDraft(Request $request, string $id, string $locale): JsonResponse
     {
         return $this->run($request, 'edit', function () use ($request, $id, $locale): ?array {
@@ -191,7 +191,7 @@ final readonly class BoContentsController
         });
     }
 
-    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,3}(?:-[a-z0-9]{2,8})*>}/publish', name: 'publish', methods: ['POST'])]
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/publish', name: 'publish', methods: ['POST'])]
     public function publish(Request $request, string $id, string $locale): JsonResponse
     {
         return $this->run($request, 'publish', function () use ($request, $id, $locale): array {
@@ -209,6 +209,19 @@ final readonly class BoContentsController
         });
     }
 
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/unpublish', name: 'unpublish', methods: ['POST'])]
+    public function unpublish(Request $request, string $id, string $locale): JsonResponse
+    {
+        return $this->run($request, 'publish', function () use ($request, $id, $locale): array {
+            $body = self::body($request, ['generation', 'published_revision']);
+            if (!is_int($body['generation']) || !is_int($body['published_revision']) || $body['published_revision'] < 1) {
+                throw new \InvalidArgumentException();
+            }
+            // Withdrawal must remain possible for an inactive language.
+            return ['generation' => $this->repository->unpublish($id, $locale, $body['generation'], $body['published_revision'])];
+        });
+    }
+
     #[Route('/{id<[a-f0-9]{32}>}/exposure/{scope<app|front>}', name: 'exposure', methods: ['PUT'])]
     public function exposure(Request $request, string $id, string $scope): JsonResponse
     {
@@ -221,7 +234,7 @@ final readonly class BoContentsController
         });
     }
 
-    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,3}(?:-[a-z0-9]{2,8})*>}/history', name: 'history', methods: ['GET'])]
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/history', name: 'history', methods: ['GET'])]
     public function history(Request $request, string $id, string $locale): JsonResponse
     {
         return $this->run($request, 'list', function () use ($request, $id, $locale): array {
@@ -233,7 +246,7 @@ final readonly class BoContentsController
         });
     }
 
-    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,3}(?:-[a-z0-9]{2,8})*>}/restore', name: 'restore', methods: ['POST'])]
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/restore', name: 'restore', methods: ['POST'])]
     public function restore(Request $request, string $id, string $locale): JsonResponse
     {
         return $this->run($request, 'edit', function () use ($request, $id, $locale): ?array {

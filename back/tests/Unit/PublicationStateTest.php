@@ -24,6 +24,23 @@ final class PublicationStateTest extends TestCase
         self::assertSame(1, $draft->publishedRevision);
     }
 
+    public function testWithdrawalRetainsWorkingDraftOrPreviousPublication(): void
+    {
+        $state = new PublicationState(1, 3);
+        $withdrawn = $state->unpublish(1);
+        self::assertNull($withdrawn->publishedRevision);
+        self::assertSame(3, $withdrawn->draftRevision);
+        self::assertSame(1, $state->publishedRevision);
+        self::assertSame(1, (new PublicationState(1))->unpublish(1)->draftRevision);
+        self::assertSame(3, $withdrawn->publish(3)->publishedRevision);
+    }
+
+    public function testCannotWithdrawStalePublication(): void
+    {
+        $this->expectException(\DomainException::class);
+        (new PublicationState(3))->unpublish(1);
+    }
+
     public function testCannotPublishAStaleDraft(): void
     {
         $state = (new PublicationState(1))->withDraft(2)->withDraft(3);

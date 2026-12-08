@@ -52,6 +52,52 @@ final class ContentRepositoryTest extends TestCase
         self::assertNull($this->repository->published($id, 'en'));
     }
 
+    public function testWithdrawalIsAtomicAndDoesNotDiscardDraftOrAnotherLocale(): void
+    {
+        $id = $this->repository->create('page');
+        $this->repository->addLocale($id, 'fr', 'aide');
+        $this->repository->addLocale($id, 'en', 'help');
+        $this->repository->saveDraft($id, 'fr', 0, 'Publié', 'First');
+        $this->repository->publish($id, 'fr', 1, 1);
+        $this->repository->saveDraft($id, 'fr', 2, 'Brouillon', 'Second');
+        $this->repository->saveDraft($id, 'en', 0, 'Help', 'English');
+        $this->repository->publish($id, 'en', 1, 1);
+        foreach ([[2,1],[3,3]] as [$generation,$revision]) {
+            try {
+                $this->repository->unpublish($id,'fr',$generation,$revision);
+                self::fail('Expected publication conflict.');
+            } catch (\DomainException $error) {
+                self::assertSame('contents.revision.conflict',$error->getMessage());
+            }
+        }
+        self::assertSame(4,$this->repository->unpublish($id,'fr',3,1));
+        self::assertNull($this->repository->published($id,'fr'));
+        self::assertSame(3,$this->repository->state($id,'fr')['state']->draftRevision);
+        self::assertSame('First',$this->repository->revision($id,'fr',1)['body']);
+        self::assertSame('Help',$this->repository->published($id,'en')['title']);
+        self::assertSame(5,$this->repository->publish($id,'fr',4,3));
+        self::assertSame(6,$this->repository->unpublish($id,'fr',5,3));
+        self::assertSame(3,$this->repository->state($id,'fr')['state']->draftRevision);
+        self::assertCount(2,$this->repository->history($id,'fr'));
+    }
+
+    public function testListTitlesUsesWorkingRevisionAndSupportsFourLetterLanguage(): void
+    {
+        $id = $this->repository->create('page');
+        $this->repository->addLocale($id,'abcd','four');
+        $this->repository->addLocale($id,'fr','aide');
+        $this->repository->saveDraft($id,'fr',0,'Ancien','Body');
+        $this->repository->publish($id,'fr',1,1);
+        $this->repository->saveDraft($id,'fr',2,'Nouveau','Draft body');
+        $this->repository->saveDraft($id,'abcd',0,'Other','Body');
+        $row = $this->repository->listWithTitles()[0];
+        self::assertSame($id,$row['id']);
+        self::assertSame(['abcd'=>'Other','fr'=>'Nouveau'],(array)$row['titles']);
+        self::assertArrayNotHasKey('body',$row);
+        self::assertSame('Ancien',$this->repository->published($id,'fr')['title']);
+        self::assertSame([],$this->repository->listWithTitles($id));
+    }
+
     public function testStaleWritesAndWrongDraftCannotReplaceState(): void
     {
         $id = $this->repository->create('page');

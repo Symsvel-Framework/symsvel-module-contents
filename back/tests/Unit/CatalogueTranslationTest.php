@@ -21,7 +21,7 @@ final class CatalogueTranslationTest extends TestCase
             }
             self::assertSame(array_keys($catalogues['fr']), array_keys($catalogues['en']), $scope);
             if ($scope === 'bo') {
-                foreach (['faqQuestion','faqAnswer','faqAdd','faqRemove','faqUp','faqDown','faqHint','faqLegacy'] as $key) {
+                foreach (['faqQuestion','faqAnswer','faqAdd','faqRemove','faqUp','faqDown','faqHint','faqLegacy','unpublish','confirmUnpublish','unpublishHint'] as $key) {
                     self::assertArrayHasKey($key, $catalogues['en']);
                 }
             }

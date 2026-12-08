@@ -23,6 +23,15 @@ final readonly class PublicationState
         return new self($this->publishedRevision, $revision);
     }
 
+    /** Withdraw only the expected published pointer; retain an existing working draft. */
+    public function unpublish(int $expectedPublished): self
+    {
+        if ($this->publishedRevision === null || $this->publishedRevision !== $expectedPublished) {
+            throw new \DomainException('The expected published revision is not current.');
+        }
+        return new self(null, $this->draftRevision ?? $this->publishedRevision);
+    }
+
     public function publish(int $expectedDraft): self
     {
         if ($this->draftRevision === null || $expectedDraft !== $this->draftRevision) {

@@ -266,6 +266,26 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame(404,$api->published('front','fr',$id,1,$upload)->getStatusCode());
             self::assertSame(404,$api->published('front','fr',$id,3,$upload)->getStatusCode());
             self::assertSame([$item],$this->repository->attachments($id,'fr',1));
+            // Withdrawal revokes all public destinations for this locale,
+            // retaining the immutable revision and its historical documents.
+            $this->grants = ['list','edit'];
+            $withdraw = self::request(['generation'=>4,'published_revision'=>3]);
+            self::assertSame(403,$this->controller->unpublish($withdraw,$id,'fr')->getStatusCode());
+            $this->grants = ['list','edit','publish'];
+            self::assertSame(409,$this->controller->unpublish(self::request(['generation'=>3,'published_revision'=>3]),$id,'fr')->getStatusCode());
+            // Restore the document-bearing revision, then publish it.
+            self::assertSame(200,$this->controller->restore(self::request(['generation'=>4,'revision'=>1]),$id,'fr')->getStatusCode());
+            self::assertSame(200,$this->controller->publish(self::request(['generation'=>5,'draft_revision'=>5]),$id,'fr')->getStatusCode());
+            $this->exposure->change($id,'app','public',0);
+            self::assertSame(200,$api->published('front','fr',$id,5,$upload)->getStatusCode());
+            self::assertSame(200,$api->published('app','fr',$id,5,$upload)->getStatusCode());
+            self::assertSame(200,$this->controller->unpublish(self::request(['generation'=>6,'published_revision'=>5]),$id,'fr')->getStatusCode());
+            self::assertSame(404,$api->published('front','fr',$id,5,$upload)->getStatusCode());
+            self::assertSame(404,$api->published('app','fr',$id,5,$upload)->getStatusCode());
+            self::assertNull($this->exposure->bySlug('front','fr','documents'));
+            self::assertSame([],$this->exposure->publicLinks('front','fr',[$id]));
+            self::assertSame([$item],$this->repository->attachments($id,'fr',5));
+            self::assertSame(5,$this->repository->state($id,'fr')['state']->draftRevision);
             $this->grants = [];
             self::assertSame(403,$api->read(Request::create('/'),$id,'fr',$upload,'download')->getStatusCode());
         } finally {

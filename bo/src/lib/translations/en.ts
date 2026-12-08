@@ -102,5 +102,8 @@ export default {
   "noAttachments": "No attachments.",
   "declared": "Module-declared contents",
   "provision": "Initialize content",
-  "declaredHint": "Initialization reserves an identity without creating text or publishing content."
+  "declaredHint": "Initialization reserves an identity without creating text or publishing content.",
+  "unpublish": "Unpublish",
+  "confirmUnpublish": "Confirm withdrawal",
+  "unpublishHint": "This language will no longer be accessible in App or Front, including its attachments. The working draft and historical revisions are preserved."
 } as const;

@@ -42,6 +42,33 @@ final class ContentRepository
         return $query->executeQuery()->fetchAllAssociative();
     }
 
+    /** BO-only, bounded list metadata. No bodies, no public access grant. */
+    public function listWithTitles(?string $after = null): array
+    {
+        $contents = $this->list($after);
+        if ($contents === []) {
+            return [];
+        }
+        $titles = $this->connection->fetchAllAssociative(
+            'SELECT l.content_id, l.locale, r.title
+             FROM symsvel_content_locales l
+             JOIN symsvel_content_revisions r ON r.content_id = l.content_id AND r.locale = l.locale
+                AND r.revision = COALESCE(l.draft_revision, l.published_revision)
+             WHERE l.content_id IN (?) ORDER BY l.content_id, l.locale',
+            [array_column($contents, 'id')],
+            [\Doctrine\DBAL\ArrayParameterType::STRING],
+        );
+        $byId = [];
+        foreach ($titles as $row) {
+            $byId[$row['content_id']][$row['locale']] = $row['title'];
+        }
+        foreach ($contents as &$content) {
+            $content['titles'] = (object) ($byId[$content['id']] ?? []);
+        }
+        unset($content);
+        return $contents;
+    }
+
     public function find(string $id): ?array
     {
         if (!preg_match('/\A[0-9a-f]{32}\z/D', $id)) {
@@ -217,6 +244,25 @@ final class ContentRepository
         });
     }
 
+    public function unpublish(string $id, string $locale, int $expectedGeneration, int $expectedPublished): int
+    {
+        self::identity($id, $locale);
+        $next = self::next($expectedGeneration);
+        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $expectedPublished, $next): int {
+            $current = $this->state($id, $locale);
+            if ($current['generation'] !== $expectedGeneration
+                || $current['state']->publishedRevision !== $expectedPublished
+                || $this->revision($id, $locale, $expectedPublished) === null) {
+                throw new \DomainException('contents.revision.conflict');
+            }
+            $withdrawn = $current['state']->unpublish($expectedPublished);
+            $this->compareAndSwap($id, $locale, $expectedGeneration, [
+                'generation' => $next, 'published_revision' => null, 'draft_revision' => $withdrawn->draftRevision,
+            ]);
+            return $next;
+        });
+    }
+
     /** Internal read; callers must enforce visibility and safe rendering. */
     public function published(string $id, string $locale): ?array
     {
@@ -285,7 +331,7 @@ final class ContentRepository
 
     private static function identity(string $id, string $locale): void
     {
-        if (!preg_match('/\A[0-9a-f]{32}\z/D', $id) || !preg_match('/\A[a-z]{2,3}(?:-[a-z0-9]{2,8})*\z/D', $locale) || strlen($locale) > 20) {
+        if (!preg_match('/\A[0-9a-f]{32}\z/D', $id) || !preg_match('/\A[a-z]{2,4}(?:-[a-z0-9]{2,8})*\z/D', $locale) || strlen($locale) > 20) {
             throw new \InvalidArgumentException('contents.identity.invalid');
         }
     }

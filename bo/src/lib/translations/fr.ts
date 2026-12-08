@@ -102,5 +102,8 @@ export default {
   "noAttachments": "Aucune pièce jointe.",
   "declared": "Contenus déclarés par les modules",
   "provision": "Initialiser le contenu",
-  "declaredHint": "L’initialisation réserve une identité sans créer de texte ni publier de contenu."
+  "declaredHint": "L’initialisation réserve une identité sans créer de texte ni publier de contenu.",
+  "unpublish": "Dépublier",
+  "confirmUnpublish": "Confirmer la dépublication",
+  "unpublishHint": "Cette langue ne sera plus accessible dans App ou Front, y compris ses pièces jointes. Le brouillon et les anciennes révisions sont conservés."
 } as const;

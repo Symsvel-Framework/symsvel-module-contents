@@ -7,7 +7,11 @@ export const kinds = ['page', 'section', 'faq', 'legal'] as const;
 export const scopes = ['app', 'front'] as const;
 export type Kind = typeof kinds[number];
 export type Scope = typeof scopes[number];
-export type ContentIdentity = { id: string; kind: Kind; content_key: string | null };
+export type ContentIdentity = { id: string; kind: Kind; content_key: string | null; titles?: Record<string,string> };
+export function contentTitle(language:string|null,content:ContentIdentity):string {
+  const locale=language?.toLowerCase().split(/[-_]/)[0]??'';
+  return content.titles?.[locale] || content.content_key || content.id;
+}
 export type Definition = {key:string;kind:Kind;scopes:string[];labelKey:string;id:string|null};
 export function definitionLabel(language:string|null,definition:Definition):string {return generatedTranslation(language,definition.labelKey)??definition.key;}
 export type LocaleRow = { locale: string; slug: string; generation: number; draft_revision: number | null; published_revision: number | null };

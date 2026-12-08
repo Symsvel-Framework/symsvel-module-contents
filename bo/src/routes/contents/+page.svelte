@@ -9,7 +9,7 @@
   import Button from '../../../../components/Button.svelte';
   import Alert from '../../../../components/Alert.svelte';
   import VisualEditor from '../../VisualEditor.svelte';
-  import { kinds, scopes, label, definitionLabel, errorKey, type Kind, type Scope, type ContentIdentity, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type Language } from '../../presentation';
+  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, type Kind, type Scope, type ContentIdentity, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type Language } from '../../presentation';
 
   let rows = $state<ContentIdentity[]>([]);
   let definitions = $state<Definition[]>([]);
@@ -20,6 +20,7 @@
   let historyRows = $state<HistoryRow[]>([]);
   let inspected = $state<Revision | null>(null);
   let restorePending = $state(false);
+  let unpublishPending = $state(false);
   let visualMode = $state(true);
   let faqItems = $state<FaqItem[]>([]);
   let attached = $state<Attachment[]>([]);
@@ -71,7 +72,7 @@
   }
   async function selectLocale(row: LocaleRow) {
     // Clear the previous locale before awaiting: a failed load must not expose stale editable state.
-    current = null; saved = null; historyRows = []; inspected = null; restorePending = false; faqItems = []; attached=[]; available=[]; documentCursor=null; previewDocument=null;
+    current = null; saved = null; historyRows = []; inspected = null; restorePending = false; unpublishPending = false; faqItems = []; attached=[]; available=[]; documentCursor=null; previewDocument=null;
     form = { title:'', body:'', seo_title:'', seo_description:'' };
     const revision = row.draft_revision ?? row.published_revision;
     if (revision !== null && detail) {
@@ -188,6 +189,11 @@
     await boApi(`/apibo/contents/${detail.id}/${current.locale}/publish`, { method:'POST', body:JSON.stringify({generation:current.generation,draft_revision:current.draft_revision}) });
     await reload(); notice = true;
   }
+  async function unpublish() {
+    if (!detail || !current || current.published_revision === null || dirty || !unpublishPending) return;
+    await boApi(`/apibo/contents/${detail.id}/${current.locale}/unpublish`,{method:'POST',body:JSON.stringify({generation:current.generation,published_revision:current.published_revision})});
+    await reload(); notice=true;
+  }
   async function changeExposure(scope: Scope) {
     if (!detail) return;
     await boApi(`/apibo/contents/${detail.id}/exposure/${scope}`, {method:'PUT',body:JSON.stringify({generation:detail.exposure[scope].generation,visibility:exposureChoice[scope]})});
@@ -210,7 +216,7 @@
       </div>
       {#if rows.length === 0}<p>{t(busy ? 'loading' : 'none')}</p>{/if}
       {#each rows as row (row.id)}
-        <div class="entry"><span>{t('kinds.'+row.kind)} · {row.content_key ?? row.id}</span><Button variant="secondary" disabled={busy} onclick={() => run(() => open(row.id))}>{t('open')}</Button></div>
+        <div class="entry"><span>{t('kinds.'+row.kind)} · {contentTitle($uiLanguage,row)}</span><Button variant="secondary" disabled={busy} onclick={() => run(() => open(row.id))}>{t('open')}</Button></div>
       {/each}
       {#if cursor}<Button variant="secondary" disabled={busy} onclick={() => run(() => list(cursor))}>{t('more')}</Button>{/if}
     </section>
@@ -301,6 +307,17 @@
         {/if}
         {#if dirty}<p>{t('unsaved')}</p>{/if}
         <div class="actions"><Button disabled={busy || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || dirty || current.draft_revision === null} onclick={() => run(publish)}>{t('publish')}</Button></div>
+        {#if current.published_revision !== null}
+          {#if unpublishPending}
+            <p>{t('unpublishHint')}</p>
+            <div class="actions">
+              <Button disabled={busy||dirty} onclick={()=>run(unpublish)}>{t('confirmUnpublish')}</Button>
+              <Button variant="secondary" disabled={busy} onclick={()=>unpublishPending=false}>{t('cancel')}</Button>
+            </div>
+          {:else}
+            <Button variant="secondary" disabled={busy||dirty} onclick={()=>unpublishPending=true}>{t('unpublish')}</Button>
+          {/if}
+        {/if}
         <h2>{t('preview')}</h2>
         {#if saved}
           <article class="preview"><h3>{saved.title}</h3><!-- Server-sanitized saved revision only. -->{@html saved.body}</article>
