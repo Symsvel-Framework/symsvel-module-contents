@@ -80,7 +80,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Symsvel-Framework/symsvel-bo
-          ref: 9e0f9113411c932d4a5629a7586b782c7abed211
+          ref: 26fd21dd2f369241b9c2e4b477515069a61cb0ca
           path: assembled
       - uses: actions/checkout@v4
         with:

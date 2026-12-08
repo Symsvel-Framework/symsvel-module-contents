@@ -171,6 +171,7 @@ final readonly class ContentExposure
             'revision' => (int) $row['revision'], 'title' => $row['title'], 'body' => $body,
             'seo_title' => $row['seo_title'], 'seo_description' => $row['seo_description'], 'faq_items' => $faq,
             'attachments' => $this->repository->attachments($row['id'], $locale, (int) $row['revision']),
+            'cover' => $this->repository->cover($row['id'], $locale, (int) $row['revision']),
         ];
     }
 

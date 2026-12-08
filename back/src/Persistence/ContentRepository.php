@@ -304,7 +304,7 @@ final class ContentRepository
     }
 
     /** Save a new immutable revision. The current published pointer is never changed. */
-    public function saveDraft(string $id, string $locale, int $expectedGeneration, string $title, string $body, string $seoTitle = '', string $seoDescription = '', ?array $faqItems = null, ?array $attachments = null): int
+    public function saveDraft(string $id, string $locale, int $expectedGeneration, string $title, string $body, string $seoTitle = '', string $seoDescription = '', ?array $faqItems = null, ?array $attachments = null, string|false|null $cover = false): int
     {
         self::identity($id, $locale);
         self::text($title, 255, true);
@@ -320,10 +320,12 @@ final class ContentRepository
         }
         $next = self::next($expectedGeneration);
 
-        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $next, $title, $body, $seoTitle, $seoDescription, $faqJson, $attachments): int {
+        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $next, $title, $body, $seoTitle, $seoDescription, $faqJson, $attachments, $cover): int {
             $state = $this->state($id, $locale)['state'];
             $source = $state->draftRevision ?? $state->publishedRevision;
             $selected = $attachments ?? ($source === null ? [] : $this->attachmentIds($id, $locale, $source));
+            // Omission preserves the previous cover; explicit null removes it.
+            $selectedCover = $cover === false ? ($source === null ? null : $this->coverId($id, $locale, $source)) : $cover;
             // Reserve the next generation with a compare-and-swap before inserting the revision.
             $this->compareAndSwap($id, $locale, $expectedGeneration, [
                 'generation' => $next, 'draft_revision' => $next,
@@ -336,8 +338,54 @@ final class ContentRepository
             ], ['created_at' => Types::DATETIME_IMMUTABLE]);
 
             $this->insertAttachments($id, $locale, $next, $selected);
+            if ($selectedCover !== null) $this->insertCover($id, $locale, $next, $selectedCover);
             return $next;
         });
+    }
+
+    /** Exact revision reference, including historical unavailable files. */
+    public function coverId(string $id, string $locale, int $revision): ?string
+    {
+        self::identity($id, $locale);
+        $value = $this->connection->fetchOne(
+            'SELECT upload_id FROM symsvel_content_revision_covers WHERE content_id = ? AND locale = ? AND revision = ?',
+            [$id, $locale, $revision],
+        );
+        return $value === false ? null : $value;
+    }
+
+    public const COVER_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'];
+
+    /** Immutable revision metadata, never a public access grant. */
+    public function cover(string $id, string $locale, int $revision): ?array
+    {
+        self::identity($id, $locale);
+        $row = $this->connection->fetchAssociative(
+            'SELECT u.id, d.original_name, d.mime_type, d.size
+             FROM symsvel_content_revision_covers r
+             JOIN symsvel_content_uploads u ON u.id = r.upload_id AND u.content_id = r.content_id AND u.locale = r.locale
+             JOIN symsvel_documents d ON d.id = u.document_id
+             WHERE r.content_id = ? AND r.locale = ? AND r.revision = ? AND d.visibility = ? AND d.state = ?',
+            [$id, $locale, $revision, 'private', 'ready'],
+        );
+        if ($row === false || !in_array($row['mime_type'], self::COVER_TYPES, true)) return null;
+        return ['id'=>$row['id'], 'originalName'=>$row['original_name'], 'mimeType'=>$row['mime_type'], 'size'=>(int)$row['size'], 'visibility'=>'private'];
+    }
+
+    private function insertCover(string $id, string $locale, int $revision, string $upload): void
+    {
+        if (!preg_match('/\A[0-9a-f]{32}\z/D', $upload) || !in_array($this->find($id)['kind'] ?? null, ['page','section'], true)) {
+            throw new \InvalidArgumentException('contents.documents.invalid');
+        }
+        $mime = $this->connection->fetchOne(
+            'SELECT d.mime_type FROM symsvel_content_uploads u JOIN symsvel_documents d ON d.id = u.document_id
+             WHERE u.id = ? AND u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ?',
+            [$upload, $id, $locale, 'private', 'ready'],
+        );
+        if (!in_array($mime, self::COVER_TYPES, true)) throw new \InvalidArgumentException('contents.documents.invalid');
+        $this->connection->insert('symsvel_content_revision_covers', [
+            'content_id'=>$id,'locale'=>$locale,'revision'=>$revision,'upload_id'=>$upload,
+        ]);
     }
 
     /** Internal revision metadata only, never an access grant. */

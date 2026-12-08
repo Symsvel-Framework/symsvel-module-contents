@@ -322,6 +322,76 @@ final class BoContentsControllerTest extends TestCase
         }
     }
 
+    public function testCoverIsAnImmutableExactRevisionImage(): void
+    {
+        $root = sys_get_temp_dir().'/symsvel-contents-cover-'.bin2hex(random_bytes(12));
+        mkdir($root,0700);
+        try {
+            $storage = new LocalStorageOperator($root);
+            $repository = new DocumentRepository($this->connection);
+            $service = new DocumentService($repository,$storage,new StorageUrlResolver('https://cdn.example.test'));
+            $editorial = new EditorialDocuments($this->connection,$this->repository,$service,new DocumentRecovery($repository,$storage));
+            $api = new ContentsDocumentsController($this->gate,$editorial,$this->exposure,new DocumentResponseFactory($service),$this->languages,new NullLogger());
+            $id = $this->repository->create('section');
+            $this->repository->addLocale($id,'fr','cover');
+            $this->repository->addLocale($id,'en','cover');
+            $other = $this->repository->create('page');
+            $this->repository->addLocale($other,'fr','other-cover');
+            $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/l8AAAAASUVORK5CYII=',true);
+            file_put_contents($root.'/cover.png',$png);
+            file_put_contents($root.'/text.txt','Not an image');
+            $cover = $editorial->upload($id,'fr',new UploadedFile($root.'/cover.png','cover.png','image/png',UPLOAD_ERR_OK,true));
+            $text = $editorial->upload($id,'fr',new UploadedFile($root.'/text.txt','text.txt','text/plain',UPLOAD_ERR_OK,true));
+            $this->grants = ['list','edit','publish'];
+            $draft = ['generation'=>0,'title'=>'Cover','body'=>'<p>Text</p>','seo_title'=>'','seo_description'=>'','cover_id'=>$cover];
+            self::assertSame(400,$this->controller->draft(self::request(array_replace($draft,['cover_id'=>$text])),$id,'fr')->getStatusCode());
+            self::assertSame(400,$this->controller->draft(self::request($draft),$other,'fr')->getStatusCode());
+            self::assertSame(400,$this->controller->draft(self::request($draft),$id,'en')->getStatusCode());
+            self::assertSame(0,$this->repository->state($id,'fr')['generation']);
+            self::assertSame(200,$this->controller->draft(self::request($draft),$id,'fr')->getStatusCode());
+            self::assertSame($cover,$this->repository->cover($id,'fr',1)['id']);
+            self::assertSame([],$this->repository->attachments($id,'fr',1));
+            self::assertSame($cover,json_decode($this->controller->revision(Request::create('/'),$id,'fr',1)->getContent(),true)['data']['cover_id']);
+            $this->exposure->change($id,'front','public',0);
+            self::assertSame(404,$api->publishedCover('front','fr',$id,1,$cover)->getStatusCode());
+            self::assertSame(200,$this->controller->publish(self::request(['generation'=>1,'draft_revision'=>1]),$id,'fr')->getStatusCode());
+            self::assertSame($cover,$this->exposure->byId('front','fr',$id)['cover']['id']);
+            self::assertSame(404,$api->publishedCover('app','fr',$id,1,$cover)->getStatusCode());
+            self::assertSame(404,$api->publishedCover('front','en',$id,1,$cover)->getStatusCode());
+            self::assertSame(404,$api->publishedCover('front','fr',$id,1,$text)->getStatusCode());
+            self::assertSame(404,$api->published('front','fr',$id,1,$cover)->getStatusCode());
+            $image=$api->publishedCover('front','fr',$id,1,$cover);
+            self::assertSame(200,$image->getStatusCode());
+            self::assertSame('image/png',$image->headers->get('Content-Type'));
+            self::assertSame('cross-origin',$image->headers->get('Cross-Origin-Resource-Policy'));
+            self::assertStringContainsString('no-store',$image->headers->get('Cache-Control'));
+            self::assertStringContainsString('inline',$image->headers->get('Content-Disposition'));
+            ob_start();
+            try {$image->sendContent();self::assertSame($png,ob_get_contents());}
+            finally {ob_end_clean();}
+            $withoutCover=$draft;unset($withoutCover['cover_id']);$withoutCover['generation']=2;
+            self::assertSame(200,$this->controller->draft(self::request($withoutCover),$id,'fr')->getStatusCode());
+            self::assertSame($cover,$this->repository->coverId($id,'fr',3));
+            self::assertSame(200,$this->controller->draft(self::request(array_replace($draft,['generation'=>3,'cover_id'=>null])),$id,'fr')->getStatusCode());
+            self::assertSame($cover,$this->exposure->byId('front','fr',$id)['cover']['id']);
+            self::assertNull($this->repository->coverId($id,'fr',4));
+            self::assertSame(200,$this->controller->publish(self::request(['generation'=>4,'draft_revision'=>4]),$id,'fr')->getStatusCode());
+            self::assertSame(404,$api->publishedCover('front','fr',$id,1,$cover)->getStatusCode());
+            self::assertSame(404,$api->publishedCover('front','fr',$id,4,$cover)->getStatusCode());
+            self::assertSame(200,$this->controller->restore(self::request(['generation'=>5,'revision'=>1]),$id,'fr')->getStatusCode());
+            self::assertSame($cover,$this->repository->coverId($id,'fr',6));
+            self::assertSame(200,$this->controller->publish(self::request(['generation'=>6,'draft_revision'=>6]),$id,'fr')->getStatusCode());
+            self::assertSame(200,$api->publishedCover('front','fr',$id,6,$cover)->getStatusCode());
+            self::assertSame(200,$this->controller->unpublish(self::request(['generation'=>7,'published_revision'=>6]),$id,'fr')->getStatusCode());
+            self::assertSame(404,$api->publishedCover('front','fr',$id,6,$cover)->getStatusCode());
+            self::assertSame($cover,$this->repository->coverId($id,'fr',1));
+        } finally {
+            $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST);
+            foreach ($iterator as $entry) { $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname()); }
+            rmdir($root);
+        }
+    }
+
     public function testDeclaredIdentityProvisionAndPublicResolutionNeverPublishImplicitly(): void
     {
         $provider = new class implements ContentDefinitionProvider {
