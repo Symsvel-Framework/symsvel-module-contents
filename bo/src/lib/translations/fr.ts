@@ -133,5 +133,12 @@ export default {
   "reorderHint": "Glissez une poignée sur le haut ou le bas d’une ligne pour modifier l’ordre. Au clavier, activez la poignée puis choisissez la destination. Chargez la suite avant de déposer en fin de liste.",
   "drag": "Déplacer",
   "dropBefore": "Insérer avant",
-  "dropAfter": "Insérer après"
+  "dropAfter": "Insérer après",
+  "location": "Emplacement éditorial",
+  "rootLocation": "Racine",
+  "changeParent": "Déplacer vers une autre rubrique",
+  "chooseDestination": "Choisir la destination",
+  "destinationHint": "Naviguez jusqu’à la rubrique cible, ou choisissez la racine. Le déplacement ajoute le contenu en fin de collection, sans modifier ses révisions.",
+  "moveHere": "Déplacer ici",
+  "menuSaveSeparate": "Enregistrez les associations de menus avec leur bouton dédié. Elles sont indépendantes du brouillon et de la langue."
 } as const;

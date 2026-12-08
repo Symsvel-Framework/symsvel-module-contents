@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, type Component } from 'svelte';
   import { boApi, boApiBlob } from '../../../../api/session';
   import DocumentUploader from '../../../documents/DocumentUploader.svelte';
   import DocumentSelector from '../../../documents/DocumentSelector.svelte';
@@ -8,11 +8,16 @@
   import { uiLanguage, translationLanguage, setTranslationLanguage } from '../../../../api/locales';
   import AdminLanguageBar from '../../../../components/AdminLanguageBar.svelte';
   import EditorialCollection from '../../EditorialCollection.svelte';
+  import EditorialDestination from '../../EditorialDestination.svelte';
   import Button from '../../../../components/Button.svelte';
   import Alert from '../../../../components/Alert.svelte';
   import VisualEditor from '../../VisualEditor.svelte';
   import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, type Kind, type Scope, type Structure, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext } from '../../presentation';
 
+  const menuComponents=import.meta.glob<Component<{contentId:string|null;disabled?:boolean}>>('../../../menus/ContentMenuSelector.svelte',{eager:true,import:'default'});
+  const MenuSelector=menuComponents['../../../menus/ContentMenuSelector.svelte'];
+  let menuReadable=$state(false);
+  let moving=$state(false);
   let collection = $state<Structure>({generation:0,items:[],next:null});
   let rootTab = $state<Kind|'declared'>('section');
   let detailTab = $state<'info'|'section'|'page'>('info');
@@ -69,12 +74,13 @@
   }
   async function root(value:Kind|'declared'=rootTab) {
     rootTab=value;
+    moving=false;
     detail=null;current=null;saved=null;detailTab='info';
     if(value==='declared')await loadDefinitions();else await list(value,null);
   }
   async function showTab(value:'info'|'section'|'page') {
     if(!detail||dirty)return;
-    detailTab=value;
+    detailTab=value;moving=false;
     if(value!=='info')await list(value,detail.id);
   }
   async function back() {
@@ -90,11 +96,18 @@
     await list(kind,parent);
     notice=true;
   }
+  async function relocate(parent:string|null,generation:number) {
+    if(!detail||dirty||!context.canEdit||detail.content_key||!['section','page'].includes(detail.kind))return;
+    if(parent===detail.parent_id){moving=false;return;}
+    await boApi('/apibo/contents/'+detail.id+'/structure',{method:'PUT',body:JSON.stringify({parent_id:parent,before:null,generation})});
+    moving=false;await reload();notice=true;
+  }
   async function initialize() {
     context=(await boApi<{data:EditorialContext}>('/apibo/contents/context')).data;
     editLocale=editingLanguage(context,$translationLanguage,$uiLanguage);
     setTranslationLanguage(editLocale||null);
     contextReady=true;
+    if(MenuSelector){try{await boApi('/apibo/menus');menuReadable=true;}catch{menuReadable=false;}}
     await root();
   }
   async function chooseLanguage(value:string) {
@@ -136,7 +149,7 @@
   async function open(id: string) {
     current = null; saved = null; detail = null;
     form = { title:'', body:'', seo_title:'', seo_description:'' };
-    detailTab='info';slug='';
+    detailTab='info';slug='';moving=false;
     const loaded = await loadDetail(id);
     await selectLocale(loaded.locales.find(row=>row.locale===editLocale)??null);
   }
@@ -258,7 +271,7 @@
     <Button variant="secondary" disabled={busy} onclick={()=>run(initialize)}>{t('refresh')}</Button>
   {:else}
     {#if context.multilingual}
-      <AdminLanguageBar value={editLocale} languages={context.languages} onChange={value=>run(()=>chooseLanguage(value))} disabled={busy||dirty}/>
+      <AdminLanguageBar value={editLocale} languages={context.languages} onChange={value=>run(()=>chooseLanguage(value))} disabled={busy||dirty||moving}/>
     {/if}
     {#if !detail}
       <nav class="actions tabs" aria-label={t('title')}>
@@ -284,18 +297,18 @@
     {:else}
       <section class="panel">
         <nav class="actions breadcrumbs" aria-label={t('breadcrumb')}>
-          <Button variant="secondary" disabled={busy||dirty} onclick={()=>run(()=>root(detail?.content_key?'declared':detail?.kind==='section'||detail?.parent_id?'section':detail?.kind??rootTab))}>{t('title')}</Button>
+          <Button variant="secondary" disabled={busy||dirty||moving} onclick={()=>run(()=>root(detail?.content_key?'declared':detail?.kind==='section'||detail?.parent_id?'section':detail?.kind??rootTab))}>{t('title')}</Button>
           {#each detail.breadcrumbs as ancestor (ancestor.id)}
-            <span aria-hidden="true">/</span><Button variant="secondary" disabled={busy||dirty} onclick={()=>run(()=>open(ancestor.id))}>{contentTitle(editLocale,ancestor)}</Button>
+            <span aria-hidden="true">/</span><Button variant="secondary" disabled={busy||dirty||moving} onclick={()=>run(()=>open(ancestor.id))}>{contentTitle(editLocale,ancestor)}</Button>
           {/each}
           <span aria-hidden="true">/</span><strong>{form.title||detail.content_key||t('kinds.'+detail.kind)}</strong>
         </nav>
-        <div class="actions"><Button variant="secondary" disabled={busy||dirty} onclick={()=>run(back)}>{t('back')}</Button>
+        <div class="actions"><Button variant="secondary" disabled={busy||dirty||moving} onclick={()=>run(back)}>{t('back')}</Button>
           <h2>{t('kinds.'+detail.kind)}{#if form.title} : {form.title}{/if}</h2></div>
         {#if detail.kind==='section'&&!detail.content_key}
           <nav class="actions tabs" aria-label={t('sectionTabs')}>
             {#each ['info','section','page'] as value}
-              <Button variant={detailTab===value?'primary':'secondary'} aria-pressed={detailTab===value} disabled={busy||dirty} onclick={()=>run(()=>showTab(value as 'info'|'section'|'page'))}>{t('sectionTab.'+value)}</Button>
+              <Button variant={detailTab===value?'primary':'secondary'} aria-pressed={detailTab===value} disabled={busy||dirty||moving} onclick={()=>run(()=>showTab(value as 'info'|'section'|'page'))}>{t('sectionTab.'+value)}</Button>
             {/each}
           </nav>
         {/if}
@@ -306,6 +319,20 @@
           onRefresh={()=>run(()=>list(detailTab as Kind,detail!.id))} onMore={()=>run(()=>list(detailTab as Kind,detail!.id,collection.next))}
           onMove={(id,before,generation)=>run(()=>move(id,detailTab as Kind,detail!.id,before,generation))}/>
       {:else}
+        {#if !detail.content_key&&(detail.kind==='page'||detail.kind==='section')}
+          <section class="panel">
+            <h2>{t('location')}</h2>
+            <p>{detail.breadcrumbs.length?detail.breadcrumbs.map(row=>contentTitle(editLocale,row)).join(' / '):t('rootLocation')}</p>
+            {#if moving}
+              <EditorialDestination source={detail.id} sourceParent={detail.parent_id} generation={detail.structure_generation}
+                language={$uiLanguage} locale={editLocale} {busy}
+                onMove={(parent,generation)=>run(()=>relocate(parent,generation))} onCancel={()=>moving=false}/>
+            {:else}
+              <Button variant="secondary" disabled={busy||dirty||!context.canEdit} onclick={()=>moving=true}>{t('changeParent')}</Button>
+            {/if}
+          </section>
+        {/if}
+        {#if !moving}
         {#if !current}
           <section class="panel">
             <h2>{t('sectionTab.info')}</h2>
@@ -420,6 +447,12 @@
         {/if}
       </section>
     {/if}
+    {#if MenuSelector&&menuReadable&&!detail.content_key&&(detail.kind==='section'||(detail.kind==='page'&&detail.parent_id===null)||detail.kind==='legal')}
+      <section class="panel">
+        {#key detail.id}<MenuSelector contentId={detail.id} disabled={busy||moving||!context.canEdit}/>{/key}
+        <small>{t('menuSaveSeparate')}</small>
+      </section>
+    {/if}
     <section class="panel">
       <h2>{t('exposure')}</h2>
       {#each scopes as scope}
@@ -430,6 +463,7 @@
         </div>
       {/each}
     </section>
+        {/if}
       {/if}
     {/if}
   {/if}

@@ -133,5 +133,12 @@ export default {
   "reorderHint": "Drag a handle to the top or bottom of a row to reorder. With the keyboard, activate the handle and choose a destination. Load the next page before dropping at the end of the list.",
   "drag": "Move",
   "dropBefore": "Insert before",
-  "dropAfter": "Insert after"
+  "dropAfter": "Insert after",
+  "location": "Editorial location",
+  "rootLocation": "Root",
+  "changeParent": "Move to another section",
+  "chooseDestination": "Choose destination",
+  "destinationHint": "Browse to the target section, or choose root. Moving appends the content to the collection without changing its revisions.",
+  "moveHere": "Move here",
+  "menuSaveSeparate": "Save menu memberships using their dedicated button. They are independent of the draft and language."
 } as const;
