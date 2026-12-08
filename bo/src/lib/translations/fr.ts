@@ -48,7 +48,7 @@ export default {
   "unsaved": "Les modifications non enregistrées ne sont pas publiées. Enregistrez avant de publier.",
   "ineligible": "Destination indisponible pour ce contenu.",
   "kinds": {
-    "page": "Page",
+    "page": "Article",
     "section": "Rubrique",
     "faq": "FAQ",
     "legal": "Contenu légal"
@@ -105,5 +105,33 @@ export default {
   "declaredHint": "L’initialisation réserve une identité sans créer de texte ni publier de contenu.",
   "unpublish": "Dépublier",
   "confirmUnpublish": "Confirmer la dépublication",
-  "unpublishHint": "Cette langue ne sera plus accessible dans App ou Front, y compris ses pièces jointes. Le brouillon et les anciennes révisions sont conservés."
+  "unpublishHint": "Cette langue ne sera plus accessible dans App ou Front, y compris ses pièces jointes. Le brouillon et les anciennes révisions sont conservés.",
+  "collections": {
+    "section": "Rubriques",
+    "page": "Articles solos",
+    "faq": "FAQ",
+    "legal": "Contenus légaux",
+    "declared": "Contenus déclarés"
+  },
+  "sectionTabs": "Gestion de la rubrique",
+  "sectionTab": {
+    "info": "Informations",
+    "section": "Sous-rubriques",
+    "page": "Articles"
+  },
+  "createKind": {
+    "section": "Créer une rubrique",
+    "page": "Créer un article",
+    "faq": "Créer une FAQ",
+    "legal": "Créer un contenu légal"
+  },
+  "breadcrumb": "Fil d’Ariane",
+  "missingTranslation": "Cette langue ne possède pas encore de contenu. Créez sa version avec un slug.",
+  "noPrimary": "Aucune langue éditoriale disponible. Vérifiez la configuration native des langues.",
+  "seo": "Référencement",
+  "untitled": "Sans titre dans cette langue",
+  "reorderHint": "Glissez une poignée sur le haut ou le bas d’une ligne pour modifier l’ordre. Au clavier, activez la poignée puis choisissez la destination. Chargez la suite avant de déposer en fin de liste.",
+  "drag": "Déplacer",
+  "dropBefore": "Insérer avant",
+  "dropAfter": "Insérer après"
 } as const;

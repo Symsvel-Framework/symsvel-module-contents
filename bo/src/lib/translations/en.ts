@@ -48,7 +48,7 @@ export default {
   "unsaved": "Unsaved changes are not published. Save before publishing.",
   "ineligible": "Destination unavailable for this content.",
   "kinds": {
-    "page": "Page",
+    "page": "Article",
     "section": "Section",
     "faq": "FAQ",
     "legal": "Legal content"
@@ -105,5 +105,33 @@ export default {
   "declaredHint": "Initialization reserves an identity without creating text or publishing content.",
   "unpublish": "Unpublish",
   "confirmUnpublish": "Confirm withdrawal",
-  "unpublishHint": "This language will no longer be accessible in App or Front, including its attachments. The working draft and historical revisions are preserved."
+  "unpublishHint": "This language will no longer be accessible in App or Front, including its attachments. The working draft and historical revisions are preserved.",
+  "collections": {
+    "section": "Sections",
+    "page": "Standalone articles",
+    "faq": "FAQ",
+    "legal": "Legal content",
+    "declared": "Declared content"
+  },
+  "sectionTabs": "Section management",
+  "sectionTab": {
+    "info": "Information",
+    "section": "Subsections",
+    "page": "Articles"
+  },
+  "createKind": {
+    "section": "Create section",
+    "page": "Create article",
+    "faq": "Create FAQ",
+    "legal": "Create legal content"
+  },
+  "breadcrumb": "Breadcrumb",
+  "missingTranslation": "This language has no content yet. Create its version with a slug.",
+  "noPrimary": "No editorial language is available. Check the native language configuration.",
+  "seo": "Search engine optimization",
+  "untitled": "Untitled in this language",
+  "reorderHint": "Drag a handle to the top or bottom of a row to reorder. With the keyboard, activate the handle and choose a destination. Load the next page before dropping at the end of the list.",
+  "drag": "Move",
+  "dropBefore": "Insert before",
+  "dropAfter": "Insert after"
 } as const;

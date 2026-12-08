@@ -16,6 +16,7 @@ use SymSvel\Module\Contents\Editorial\FaqItems;
 use SymSvel\Module\Contents\Publication\ContentExposure;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Languages\Service\LanguageCatalog;
+use SymSvel\Module\Settings\Service\SettingManager;
 
 #[Route('/apibo/contents', name: 'symsvel_contents_bo_')]
 final readonly class BoContentsController
@@ -70,6 +71,17 @@ final readonly class BoContentsController
     public function languages(Request $request): JsonResponse
     {
         return $this->run($request, 'list', fn () => $this->languages->availableForAdministration());
+    }
+
+    #[Route('/context', name: 'context', methods: ['GET'])]
+    public function context(Request $request, SettingManager $settings): JsonResponse
+    {
+        return $this->run($request, 'list', fn (): array => [
+            'languages' => $this->languages->availableForAdministration(),
+            'multilingual' => $settings->get('languages.multilingual') === '1',
+            'canEdit' => $this->gate->check($request, 'contents', 'edit')->allowed(),
+            'canPublish' => $this->gate->check($request, 'contents', 'publish')->allowed(),
+        ]);
     }
 
     #[Route('', name: 'create', methods: ['POST'])]

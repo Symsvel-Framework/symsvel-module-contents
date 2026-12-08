@@ -52,6 +52,7 @@ final class BoContentsControllerTest extends TestCase
     private ContentExposure $exposure;
     private LanguageCatalog $languages;
     private array $grants = [];
+    private SettingManager $settings;
     private BoAccessGate $gate;
 
     protected function setUp(): void
@@ -59,7 +60,7 @@ final class BoContentsControllerTest extends TestCase
         $this->connection = DatabaseFixture::connect();
         DatabaseFixture::migrate($this->connection);
         $this->repository = new ContentRepository($this->connection);
-        [$languages, , $this->languageDb] = $this->services();
+        [$languages, $this->settings, $this->languageDb] = $this->services();
         $languages->initializePrimary('fr');
         $languages->update('en', false, true);
         $gate = $this->createStub(BoAccessGate::class);
@@ -352,6 +353,26 @@ final class BoContentsControllerTest extends TestCase
         self::assertNull($this->exposure->byKey('front','fr',$key));
         self::assertSame($id,$synchronizer->provision($key));
         self::assertSame('Privacy',$this->repository->published($id,'fr')['title']);
+    }
+
+    public function testEditorialContextUsesNativeSettingAndPermissions(): void
+    {
+        $request = Request::create('/');
+        self::assertSame(403,$this->controller->context($request,$this->settings)->getStatusCode());
+        $this->grants = ['list','edit'];
+        $context = json_decode($this->controller->context($request,$this->settings)->getContent(),true)['data'];
+        self::assertFalse($context['multilingual']);
+        self::assertTrue($context['canEdit']);
+        self::assertFalse($context['canPublish']);
+        self::assertSame(['fr'],array_column(array_values(array_filter($context['languages'],static fn(array $row):bool=>$row['primary'])),'iso_code'));
+        self::assertContains('en',array_column($context['languages'],'iso_code'));
+        $this->settings->set('languages.multilingual','1');
+        $this->settings->flush();
+        $this->grants = ['list','publish'];
+        $context = json_decode($this->controller->context($request,$this->settings)->getContent(),true)['data'];
+        self::assertTrue($context['multilingual']);
+        self::assertFalse($context['canEdit']);
+        self::assertTrue($context['canPublish']);
     }
 
     private static function request(array $data): Request

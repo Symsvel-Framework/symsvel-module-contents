@@ -5,15 +5,21 @@
   import DocumentSelector from '../../../documents/DocumentSelector.svelte';
   import DocumentViewer from '../../../documents/DocumentViewer.svelte';
   import type { DocumentItem } from '../../../documents/types';
-  import { uiLanguage } from '../../../../api/locales';
+  import { uiLanguage, translationLanguage, setTranslationLanguage } from '../../../../api/locales';
+  import AdminLanguageBar from '../../../../components/AdminLanguageBar.svelte';
+  import EditorialCollection from '../../EditorialCollection.svelte';
   import Button from '../../../../components/Button.svelte';
   import Alert from '../../../../components/Alert.svelte';
   import VisualEditor from '../../VisualEditor.svelte';
-  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, type Kind, type Scope, type ContentIdentity, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type Language } from '../../presentation';
+  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, type Kind, type Scope, type Structure, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext } from '../../presentation';
 
-  let rows = $state<ContentIdentity[]>([]);
+  let collection = $state<Structure>({generation:0,items:[],next:null});
+  let rootTab = $state<Kind|'declared'>('section');
+  let detailTab = $state<'info'|'section'|'page'>('info');
+  let editLocale = $state('');
+  let context = $state<EditorialContext>({languages:[],multilingual:false,canEdit:false,canPublish:false});
+  let contextReady = $state(false);
   let definitions = $state<Definition[]>([]);
-  let languages = $state<Language[]>([]);
   let detail = $state<Detail | null>(null);
   let current = $state<LocaleRow | null>(null);
   let saved = $state<Revision | null>(null);
@@ -34,10 +40,7 @@
   const formats = [['strong','bold'],['em','italic'],['u','underline'],['p','paragraph'],['h2','heading2'],['h3','heading3'],['h4','heading4'],['ul','bulletList'],['ol','numberedList'],['blockquote','quote'],['code','code']] as const;
   let form = $state({ title: '', body: '', seo_title: '', seo_description: '' });
   let exposureChoice = $state<Record<Scope, 'hidden' | 'public'>>({app:'hidden',front:'hidden'});
-  let kind = $state<Kind>('page');
-  let newLocale = $state('');
   let slug = $state('');
-  let cursor = $state<string | null>(null);
   let busy = $state(false);
   let error = $state('');
   let notice = $state(false);
@@ -50,10 +53,54 @@
     try { await operation(); } catch (cause) { error = errorKey(cause); }
     finally { busy = false; }
   }
-  async function list(after: string | null = null) {
-    const response = await boApi<{data: ContentIdentity[]}>('/apibo/contents' + (after ? '?after=' + encodeURIComponent(after) : ''));
-    rows = response.data;
-    cursor = rows.length === 100 ? rows[99].id : null;
+  async function list(kind:Kind,parent:string|null,after:string|null=null) {
+    if(!after)collection={generation:0,items:[],next:null};
+    const query=new URLSearchParams({kind});
+    if(parent)query.set('parent_id',parent);
+    if(after)query.set('after',after);
+    const result=(await boApi<{data:Structure}>('/apibo/contents/structure?'+query)).data;
+    if(after&&result.generation!==collection.generation){
+      collection={generation:0,items:[],next:null};
+      await list(kind,parent);
+      error='errors.conflict';
+      return;
+    }
+    collection=after?{...result,items:[...collection.items,...result.items]}:result;
+  }
+  async function root(value:Kind|'declared'=rootTab) {
+    rootTab=value;
+    detail=null;current=null;saved=null;detailTab='info';
+    if(value==='declared')await loadDefinitions();else await list(value,null);
+  }
+  async function showTab(value:'info'|'section'|'page') {
+    if(!detail||dirty)return;
+    detailTab=value;
+    if(value!=='info')await list(value,detail.id);
+  }
+  async function back() {
+    if(detail?.parent_id){
+      const parent=detail.parent_id;
+      const child=detail.kind==='section'?'section':'page';
+      await open(parent);
+      await showTab(child);
+    }else await root(detail?.content_key?'declared':detail?.kind??rootTab);
+  }
+  async function move(id:string,kind:Kind,parent:string|null,before:string|null,generation:number) {
+    await boApi('/apibo/contents/'+id+'/structure',{method:'PUT',body:JSON.stringify({parent_id:parent,before,generation})});
+    await list(kind,parent);
+    notice=true;
+  }
+  async function initialize() {
+    context=(await boApi<{data:EditorialContext}>('/apibo/contents/context')).data;
+    editLocale=editingLanguage(context,$translationLanguage,$uiLanguage);
+    setTranslationLanguage(editLocale||null);
+    contextReady=true;
+    await root();
+  }
+  async function chooseLanguage(value:string) {
+    if(!context.multilingual||dirty||!context.languages.some(row=>row.iso_code===value))return;
+    editLocale=value;setTranslationLanguage(value);slug='';
+    if(detail)await selectLocale(detail.locales.find(row=>row.locale===value)??null);
   }
   async function loadDefinitions() {
     definitions=(await boApi<{data:Definition[]}>('/apibo/contents/definitions')).data;
@@ -70,10 +117,11 @@
     exposureChoice = {app: detail.exposure.app.visibility, front: detail.exposure.front.visibility};
     return detail;
   }
-  async function selectLocale(row: LocaleRow) {
+  async function selectLocale(row: LocaleRow|null) {
     // Clear the previous locale before awaiting: a failed load must not expose stale editable state.
     current = null; saved = null; historyRows = []; inspected = null; restorePending = false; unpublishPending = false; faqItems = []; attached=[]; available=[]; documentCursor=null; previewDocument=null;
     form = { title:'', body:'', seo_title:'', seo_description:'' };
+    if(!row)return;
     const revision = row.draft_revision ?? row.published_revision;
     if (revision !== null && detail) {
       saved = (await boApi<{data: Revision}>(`/apibo/contents/${detail.id}/${row.locale}/revisions/${revision}`)).data;
@@ -88,16 +136,15 @@
   async function open(id: string) {
     current = null; saved = null; detail = null;
     form = { title:'', body:'', seo_title:'', seo_description:'' };
+    detailTab='info';slug='';
     const loaded = await loadDetail(id);
-    if (loaded.locales[0]) await selectLocale(loaded.locales[0]);
+    await selectLocale(loaded.locales.find(row=>row.locale===editLocale)??null);
   }
   async function reload() {
     if (!detail) return;
-    const locale = current?.locale;
     current = null;
     const loaded = await loadDetail(detail.id);
-    const row = loaded.locales.find(item => item.locale === locale) ?? loaded.locales[0];
-    if (row) await selectLocale(row);
+    await selectLocale(loaded.locales.find(item=>item.locale===editLocale)??null);
   }
   function documentPath(id:string,locale:string) {
     return `/apibo/contents/${id}/${locale}/documents`;
@@ -156,18 +203,17 @@
     await boApi(`/apibo/contents/${detail.id}/${current.locale}/restore`, {method:'POST',body:JSON.stringify({generation:current.generation,revision:inspected.revision})});
     await reload(); notice = true;
   }
-  async function create() {
-    const result = await boApi<{data:{id:string}}>('/apibo/contents', { method:'POST', body:JSON.stringify({kind}) });
+  async function create(kind:Kind,parent:string|null) {
+    if(!context.canEdit)return;
+    const result = await boApi<{data:{id:string}}>('/apibo/contents', { method:'POST', body:JSON.stringify({kind,parent_id:parent}) });
     await open(result.data.id); notice = true;
   }
   async function addLocale() {
-    if (!detail || !newLocale) return;
-    await boApi('/apibo/contents/' + detail.id + '/locales', { method:'POST', body:JSON.stringify({locale:newLocale, slug}) });
-    const target = newLocale;
+    if (!detail || !editLocale || !context.canEdit) return;
+    await boApi('/apibo/contents/' + detail.id + '/locales', { method:'POST', body:JSON.stringify({locale:editLocale, slug}) });
     const loaded = await loadDetail(detail.id);
-    newLocale = ''; slug = '';
-    const row = loaded.locales.find(item => item.locale === target);
-    if (row) await selectLocale(row);
+    slug = '';
+    await selectLocale(loaded.locales.find(item=>item.locale===editLocale)??null);
     notice = true;
   }
   function moveFaq(index:number,direction:-1|1) {
@@ -199,7 +245,7 @@
     await boApi(`/apibo/contents/${detail.id}/exposure/${scope}`, {method:'PUT',body:JSON.stringify({generation:detail.exposure[scope].generation,visibility:exposureChoice[scope]})});
     await loadDetail(detail.id); notice = true;
   }
-  onMount(() => { void run(async () => { await list(); await loadDefinitions(); languages = (await boApi<{data:Language[]}>('/apibo/contents/languages')).data; }); });
+  onMount(() => { void run(initialize); });
 </script>
 
 <svelte:head><title>{t('title')}</title></svelte:head>
@@ -207,45 +253,74 @@
   <header><h1>{t('title')}</h1><p>{t('intro')}</p></header>
   {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
   {#if notice}<Alert kind="success">{t('saved')}</Alert>{/if}
-  {#if !detail}
-    <section class="panel">
-      <div class="actions">
-        <label>{t('kind')} <select bind:value={kind} disabled={busy}>{#each kinds as value}<option {value}>{t('kinds.'+value)}</option>{/each}</select></label>
-        <Button disabled={busy} onclick={() => run(create)}>{t('create')}</Button>
-        <Button variant="secondary" disabled={busy} onclick={() => run(async()=>{await list();await loadDefinitions();})}>{t('refresh')}</Button>
-      </div>
-      {#if rows.length === 0}<p>{t(busy ? 'loading' : 'none')}</p>{/if}
-      {#each rows as row (row.id)}
-        <div class="entry"><span>{t('kinds.'+row.kind)} · {contentTitle($uiLanguage,row)}</span><Button variant="secondary" disabled={busy} onclick={() => run(() => open(row.id))}>{t('open')}</Button></div>
-      {/each}
-      {#if cursor}<Button variant="secondary" disabled={busy} onclick={() => run(() => list(cursor))}>{t('more')}</Button>{/if}
-    </section>
-    {#if definitions.length}
-      <section class="panel"><h2>{t('declared')}</h2><p>{t('declaredHint')}</p>
-        {#each definitions as definition (definition.key)}
-          <div class="entry"><span>{definitionLabel($uiLanguage,definition)} · {definition.key}</span>
-            <Button variant="secondary" disabled={busy} onclick={()=>run(()=>definition.id?open(definition.id):provision(definition))}>{t(definition.id?'open':'provision')}</Button>
-          </div>
-        {/each}
-      </section>
-    {/if}
+  {#if !contextReady}
+    <p>{t(busy?'loading':'errors.unavailable')}</p>
+    <Button variant="secondary" disabled={busy} onclick={()=>run(initialize)}>{t('refresh')}</Button>
   {:else}
-    <section class="panel">
-      <div class="actions"><Button variant="secondary" disabled={busy || dirty} onclick={() => run(async () => { detail=null; current=null; saved=null; await list(); })}>{t('back')}</Button><strong>{t('kinds.'+detail.kind)} · {detail.content_key ?? detail.id}</strong></div>
-      <div class="actions">
-        {#each detail.locales as row (row.locale)}
-          <Button variant={current?.locale === row.locale ? 'primary' : 'secondary'} disabled={busy || dirty} onclick={() => run(() => selectLocale(row))}>{row.locale} · {row.slug}</Button>
+    {#if context.multilingual}
+      <AdminLanguageBar value={editLocale} languages={context.languages} onChange={value=>run(()=>chooseLanguage(value))} disabled={busy||dirty}/>
+    {/if}
+    {#if !detail}
+      <nav class="actions tabs" aria-label={t('title')}>
+        {#each [...kinds,'declared'] as value}
+          <Button variant={rootTab===value?'primary':'secondary'} aria-pressed={rootTab===value} disabled={busy} onclick={()=>run(()=>root(value as Kind|'declared'))}>{t('collections.'+value)}</Button>
         {/each}
-      </div>
-      <div class="actions">
-        <label>{t('locale')} <select bind:value={newLocale} disabled={busy || dirty}><option value="">{t('selectLocale')}</option>{#each languages.filter(lang => !detail?.locales.some(row => row.locale === lang.iso_code)) as lang (lang.iso_code)}<option value={lang.iso_code}>{lang.name}</option>{/each}</select></label>
-        <label>{t('slug')} <input bind:value={slug} maxlength="160" disabled={busy || dirty}/></label>
-        <Button disabled={busy || dirty || !newLocale || !slug} onclick={() => run(addLocale)}>{t('addLocale')}</Button>
-      </div>
-    </section>
+      </nav>
+      {#if rootTab==='declared'}
+        <section class="panel"><h2>{t('declared')}</h2><p>{t('declaredHint')}</p>
+          {#each definitions as definition (definition.key)}
+            <div class="entry"><span>{definitionLabel($uiLanguage,definition)}</span>
+              <Button variant="secondary" disabled={busy||(!definition.id&&!context.canEdit)} onclick={()=>run(()=>definition.id?open(definition.id):provision(definition))}>{t(definition.id?'open':'provision')}</Button>
+            </div>
+          {/each}
+          {#if !definitions.length}<p>{t('none')}</p>{/if}
+        </section>
+      {:else}
+        <EditorialCollection {collection} kind={rootTab} parent={null} language={$uiLanguage} locale={editLocale} {busy} canEdit={context.canEdit}
+          onOpen={id=>run(()=>open(id))} onCreate={()=>run(()=>create(rootTab as Kind,null))}
+          onRefresh={()=>run(()=>list(rootTab as Kind,null))} onMore={()=>run(()=>list(rootTab as Kind,null,collection.next))}
+          onMove={(id,before,generation)=>run(()=>move(id,rootTab as Kind,null,before,generation))}/>
+      {/if}
+    {:else}
+      <section class="panel">
+        <nav class="actions breadcrumbs" aria-label={t('breadcrumb')}>
+          <Button variant="secondary" disabled={busy||dirty} onclick={()=>run(()=>root(detail?.content_key?'declared':detail?.kind==='section'||detail?.parent_id?'section':detail?.kind??rootTab))}>{t('title')}</Button>
+          {#each detail.breadcrumbs as ancestor (ancestor.id)}
+            <span aria-hidden="true">/</span><Button variant="secondary" disabled={busy||dirty} onclick={()=>run(()=>open(ancestor.id))}>{contentTitle(editLocale,ancestor)}</Button>
+          {/each}
+          <span aria-hidden="true">/</span><strong>{form.title||detail.content_key||t('kinds.'+detail.kind)}</strong>
+        </nav>
+        <div class="actions"><Button variant="secondary" disabled={busy||dirty} onclick={()=>run(back)}>{t('back')}</Button>
+          <h2>{t('kinds.'+detail.kind)}{#if form.title} : {form.title}{/if}</h2></div>
+        {#if detail.kind==='section'&&!detail.content_key}
+          <nav class="actions tabs" aria-label={t('sectionTabs')}>
+            {#each ['info','section','page'] as value}
+              <Button variant={detailTab===value?'primary':'secondary'} aria-pressed={detailTab===value} disabled={busy||dirty} onclick={()=>run(()=>showTab(value as 'info'|'section'|'page'))}>{t('sectionTab.'+value)}</Button>
+            {/each}
+          </nav>
+        {/if}
+      </section>
+      {#if detailTab!=='info'}
+        <EditorialCollection {collection} kind={detailTab} parent={detail.id} language={$uiLanguage} locale={editLocale} {busy} canEdit={context.canEdit}
+          onOpen={id=>run(()=>open(id))} onCreate={()=>run(()=>create(detailTab as Kind,detail!.id))}
+          onRefresh={()=>run(()=>list(detailTab as Kind,detail!.id))} onMore={()=>run(()=>list(detailTab as Kind,detail!.id,collection.next))}
+          onMove={(id,before,generation)=>run(()=>move(id,detailTab as Kind,detail!.id,before,generation))}/>
+      {:else}
+        {#if !current}
+          <section class="panel">
+            <h2>{t('sectionTab.info')}</h2>
+            <p>{t(editLocale?'missingTranslation':'noPrimary')}</p>
+            {#if editLocale}
+              <label>{t('slug')} <input bind:value={slug} maxlength="160" disabled={busy||!context.canEdit}/></label>
+              <Button disabled={busy||!context.canEdit||!slug.trim()} onclick={()=>run(addLocale)}>{t('addLocale')}</Button>
+            {/if}
+          </section>
+        {/if}
     {#if current}
       <section class="panel">
         <div class="actions"><strong>{t('draft')}: {current.draft_revision ?? '–'} · {t('published')}: {current.published_revision ?? t('notPublished')}</strong><Button variant="secondary" disabled={busy} onclick={() => run(reload)}>{t('reload')}</Button></div>
+        <h2>{t('sectionTab.info')}</h2>
+        <p>{t('slug')} : {current.slug}</p>
         <label>{t('titleField')} <input bind:value={form.title} disabled={busy} maxlength="255"/></label>
         {#if detail.kind==='faq'}
           <p>{t('faqHint')}</p>
@@ -280,6 +355,7 @@
         {/if}
         <small>{t('bodyHint')}</small>
         {/if}
+        <h2>{t('seo')}</h2>
         <label>{t('seoTitle')} <input bind:value={form.seo_title} maxlength="255" disabled={busy}/></label>
         <label>{t('seoDescription')} <textarea bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy}></textarea></label>
         <h2>{t('attachments')}</h2>
@@ -306,16 +382,16 @@
           <Button variant="secondary" onclick={()=>previewDocument=null}>{t('closeDocument')}</Button>
         {/if}
         {#if dirty}<p>{t('unsaved')}</p>{/if}
-        <div class="actions"><Button disabled={busy || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || dirty || current.draft_revision === null} onclick={() => run(publish)}>{t('publish')}</Button></div>
+        <div class="actions"><Button disabled={busy || !context.canEdit || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || !context.canPublish || dirty || current.draft_revision === null} onclick={() => run(publish)}>{t('publish')}</Button></div>
         {#if current.published_revision !== null}
           {#if unpublishPending}
             <p>{t('unpublishHint')}</p>
             <div class="actions">
-              <Button disabled={busy||dirty} onclick={()=>run(unpublish)}>{t('confirmUnpublish')}</Button>
+              <Button disabled={busy||!context.canPublish||dirty} onclick={()=>run(unpublish)}>{t('confirmUnpublish')}</Button>
               <Button variant="secondary" disabled={busy} onclick={()=>unpublishPending=false}>{t('cancel')}</Button>
             </div>
           {:else}
-            <Button variant="secondary" disabled={busy||dirty} onclick={()=>unpublishPending=true}>{t('unpublish')}</Button>
+            <Button variant="secondary" disabled={busy||!context.canPublish||dirty} onclick={()=>unpublishPending=true}>{t('unpublish')}</Button>
           {/if}
         {/if}
         <h2>{t('preview')}</h2>
@@ -337,9 +413,9 @@
           </article>
           {#if restorePending}
             <p>{t('restoreHint')}</p>
-            <div class="actions"><Button disabled={busy||dirty} onclick={()=>run(restore)}>{t('confirmRestore')}</Button><Button variant="secondary" disabled={busy} onclick={()=>restorePending=false}>{t('cancel')}</Button></div>
+            <div class="actions"><Button disabled={busy||!context.canEdit||dirty} onclick={()=>run(restore)}>{t('confirmRestore')}</Button><Button variant="secondary" disabled={busy} onclick={()=>restorePending=false}>{t('cancel')}</Button></div>
           {:else}
-            <Button disabled={busy||dirty} onclick={()=>restorePending=true}>{t('restore')}</Button>
+            <Button disabled={busy||!context.canEdit||dirty} onclick={()=>restorePending=true}>{t('restore')}</Button>
           {/if}
         {/if}
       </section>
@@ -350,16 +426,20 @@
         <div class="actions">
           <label>{t('scopes.'+scope)} <select bind:value={exposureChoice[scope]} disabled={busy || dirty}><option value="hidden">{t('hidden')}</option><option value="public" disabled={!detail.exposure[scope].eligible}>{t('public')}</option></select></label>
           {#if !detail.exposure[scope].eligible}<small>{t('ineligible')}</small>{/if}
-          <Button disabled={busy || dirty || exposureChoice[scope] === detail.exposure[scope].visibility} onclick={() => run(() => changeExposure(scope))}>{t('apply')}</Button>
+          <Button disabled={busy || !context.canPublish || dirty || exposureChoice[scope] === detail.exposure[scope].visibility} onclick={() => run(() => changeExposure(scope))}>{t('apply')}</Button>
         </div>
       {/each}
     </section>
+      {/if}
+    {/if}
   {/if}
 </div>
 
 <style>
   .page { display:grid; gap:1rem; max-width:1100px; margin:auto; }
   .panel { display:grid; gap:1rem; padding:1.25rem; border:1px solid var(--bo-border); border-radius:14px; background:var(--bo-surface); }
+  .tabs { gap:0.5rem; }
+  .breadcrumbs { font-size:0.9rem; }
   .actions,.entry { display:flex; flex-wrap:wrap; align-items:center; gap:0.75rem; }
   .entry { justify-content:space-between; border-top:1px solid var(--bo-border); padding-top:0.75rem; overflow-wrap:anywhere; }
   label { display:grid; gap:0.3rem; }

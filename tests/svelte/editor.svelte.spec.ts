@@ -25,3 +25,23 @@ describe('editorial DOM boundary', () => {
     expect(editorToSource(root)).toBe('<p><strong>Hello</strong> world</p>');
   });
 });
+
+import {editingLanguage,insertionBefore,type StructureEntry,type EditorialContext} from './presentation';
+
+describe('editorial collection and language context',()=>{
+  const context:EditorialContext={multilingual:false,canEdit:true,canPublish:true,languages:[{iso_code:'de',name:'Deutsch',primary:true,active:true,pre_open:false},{iso_code:'fr',name:'Français',primary:false,active:false,pre_open:true}]};
+  it('uses the configured primary in monolingual mode without a hardcoded editorial fallback',()=>{
+    expect(editingLanguage(context,'fr','fr')).toBe('de');
+    expect(editingLanguage({...context,multilingual:true},'fr','de')).toBe('fr');
+    expect(editingLanguage({...context,multilingual:true},'xx','xx')).toBe('de');
+    expect(editingLanguage({...context,languages:[]},'fr','fr')).toBe('');
+  });
+  it('maps stable row drops to sibling anchors and refuses a partial-page end',()=>{
+    const items:StructureEntry[]=['a','b','c'].map((id,sort_order)=>({id,sort_order,kind:'page',content_key:null,parent_id:null}));
+    expect(insertionBefore(items,'a','b',true,null)).toBe('c');
+    expect(insertionBefore(items,'c','a',false,null)).toBe('a');
+    expect(insertionBefore(items,'a','c',true,null)).toBeNull();
+    expect(insertionBefore(items,'a','c',true,'c')).toBeUndefined();
+    expect(insertionBefore(items,'a','a',true,null)).toBeUndefined();
+  });
+});
