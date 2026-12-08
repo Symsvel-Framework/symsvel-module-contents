@@ -45,3 +45,27 @@ describe('editorial collection and language context',()=>{
     expect(insertionBefore(items,'a','a',true,null)).toBeUndefined();
   });
 });
+
+import { render } from 'vitest-browser-svelte';
+import EditorialCollection from './EditorialCollection.svelte';
+import { vi } from 'vitest';
+
+describe('rendered editorial collection',()=>{
+  const items:StructureEntry[]=[{id:'a',kind:'section',content_key:null,parent_id:null,sort_order:0,titles:{de:'Erste',fr:'Autre'}},{id:'b',kind:'section',content_key:null,parent_id:null,sort_order:1,titles:{de:'Zweite'}}];
+  const props={collection:{generation:9,items,next:null},kind:'section' as const,parent:null,language:'en',locale:'de',busy:false,canEdit:true,onOpen:vi.fn(),onCreate:vi.fn(),onRefresh:vi.fn(),onMore:vi.fn(),onMove:vi.fn()};
+  it('shows exact editorial titles and submits the selected sibling anchor',async()=>{
+    const onMove=vi.fn();
+    const screen=render(EditorialCollection,{...props,onMove});
+    await expect.element(screen.getByText('Erste',{exact:true})).toBeVisible();
+    expect(screen.getByText('Autre',{exact:true}).query()).toBeNull();
+    await screen.getByRole('button',{name:'Move : Zweite'}).click();
+    await screen.getByRole('button',{name:'Insert before'}).click();
+    expect(onMove).toHaveBeenCalledExactlyOnceWith('b','a',9);
+  });
+  it('disables structural mutation for read-only access',async()=>{
+    const screen=render(EditorialCollection,{...props,canEdit:false});
+    await expect.element(screen.getByRole('button',{name:'Create section'})).toBeDisabled();
+    await expect.element(screen.getByRole('button',{name:'Move : Erste'})).toBeDisabled();
+    await expect.element(screen.getByRole('button',{name:'Open'}).first()).toBeEnabled();
+  });
+});

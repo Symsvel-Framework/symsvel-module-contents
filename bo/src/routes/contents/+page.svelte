@@ -45,7 +45,7 @@
   let error = $state('');
   let notice = $state(false);
   const t = $derived((key: string) => label($uiLanguage, key));
-  const dirty = $derived(current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? [])) || JSON.stringify(attached.map(item=>item.id)) !== JSON.stringify((saved?.attachments??[]).map(item=>item.id))));
+  const dirty = $derived(context.canEdit && current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? [])) || JSON.stringify(attached.map(item=>item.id)) !== JSON.stringify((saved?.attachments??[]).map(item=>item.id))));
 
   async function run(operation: () => Promise<void>): Promise<void> {
     if (busy) return;
@@ -157,10 +157,10 @@
   }
   function attach(item:DocumentItem) {
     const candidate=available.find(doc=>doc.id===item.id);
-    if(candidate && attached.length<50 && !attached.some(doc=>doc.id===candidate.id))attached=[...attached,candidate];
+    if(context.canEdit && candidate && attached.length<50 && !attached.some(doc=>doc.id===candidate.id))attached=[...attached,candidate];
   }
   async function uploadDocument(file:File) {
-    if(busy||!detail||!current)throw new Error('Unavailable');
+    if(busy||!context.canEdit||!detail||!current)throw new Error(errorKey(null));
     busy=true;error='';notice=false;
     try {
       const data=new FormData();data.append('file',file);
@@ -199,7 +199,7 @@
     inspected = (await boApi<{data:Revision}>(`/apibo/contents/${detail.id}/${current.locale}/revisions/${revision}`)).data;
   }
   async function restore() {
-    if (!detail || !current || !inspected || !restorePending || dirty) return;
+    if (!detail || !current || !context.canEdit || !inspected || !restorePending || dirty) return;
     await boApi(`/apibo/contents/${detail.id}/${current.locale}/restore`, {method:'POST',body:JSON.stringify({generation:current.generation,revision:inspected.revision})});
     await reload(); notice = true;
   }
@@ -218,30 +218,30 @@
   }
   function moveFaq(index:number,direction:-1|1) {
     const next=index+direction;
-    if(next<0||next>=faqItems.length)return;
+    if(!context.canEdit||next<0||next>=faqItems.length)return;
     const copy=[...faqItems];
     [copy[index],copy[next]]=[copy[next],copy[index]];
     faqItems=copy;
   }
   async function save() {
-    if (!detail || !current) return;
+    if (!detail || !current || !context.canEdit) return;
     const faq=detail.kind==='faq';
     const payload=faq?{generation:current.generation,title:form.title,items:faqItems,seo_title:form.seo_title,seo_description:form.seo_description}:{generation:current.generation,...form};
     await boApi(`/apibo/contents/${detail.id}/${current.locale}/${faq?'faq-draft':'draft'}`, { method:'PUT', body:JSON.stringify({...payload,attachments:attached.map(item=>item.id)}) });
     await reload(); notice = true;
   }
   async function publish() {
-    if (!detail || !current || current.draft_revision === null || dirty) return;
+    if (!detail || !current || !context.canPublish || current.draft_revision === null || dirty) return;
     await boApi(`/apibo/contents/${detail.id}/${current.locale}/publish`, { method:'POST', body:JSON.stringify({generation:current.generation,draft_revision:current.draft_revision}) });
     await reload(); notice = true;
   }
   async function unpublish() {
-    if (!detail || !current || current.published_revision === null || dirty || !unpublishPending) return;
+    if (!detail || !current || !context.canPublish || current.published_revision === null || dirty || !unpublishPending) return;
     await boApi(`/apibo/contents/${detail.id}/${current.locale}/unpublish`,{method:'POST',body:JSON.stringify({generation:current.generation,published_revision:current.published_revision})});
     await reload(); notice=true;
   }
   async function changeExposure(scope: Scope) {
-    if (!detail) return;
+    if (!detail||!context.canPublish) return;
     await boApi(`/apibo/contents/${detail.id}/exposure/${scope}`, {method:'PUT',body:JSON.stringify({generation:detail.exposure[scope].generation,visibility:exposureChoice[scope]})});
     await loadDetail(detail.id); notice = true;
   }
@@ -321,22 +321,22 @@
         <div class="actions"><strong>{t('draft')}: {current.draft_revision ?? '–'} · {t('published')}: {current.published_revision ?? t('notPublished')}</strong><Button variant="secondary" disabled={busy} onclick={() => run(reload)}>{t('reload')}</Button></div>
         <h2>{t('sectionTab.info')}</h2>
         <p>{t('slug')} : {current.slug}</p>
-        <label>{t('titleField')} <input bind:value={form.title} disabled={busy} maxlength="255"/></label>
+        <label>{t('titleField')} <input bind:value={form.title} disabled={busy||!context.canEdit} maxlength="255"/></label>
         {#if detail.kind==='faq'}
           <p>{t('faqHint')}</p>
           {#if saved && saved.faq_items===null}<Alert kind="error">{t('faqLegacy')}</Alert>{/if}
           {#each faqItems as item,index}
             <div class="panel">
-              <label>{t('faqQuestion')} <input bind:value={item.question} maxlength="500" disabled={busy}/></label>
-              <label>{t('faqAnswer')} <textarea bind:value={item.answer} maxlength="8000" rows="4" disabled={busy}></textarea></label>
+              <label>{t('faqQuestion')} <input bind:value={item.question} maxlength="500" disabled={busy||!context.canEdit}/></label>
+              <label>{t('faqAnswer')} <textarea bind:value={item.answer} maxlength="8000" rows="4" disabled={busy||!context.canEdit}></textarea></label>
               <div class="actions">
-                <Button variant="secondary" disabled={busy||index===0} onclick={()=>moveFaq(index,-1)}>{t('faqUp')}</Button>
-                <Button variant="secondary" disabled={busy||index===faqItems.length-1} onclick={()=>moveFaq(index,1)}>{t('faqDown')}</Button>
-                <Button variant="secondary" disabled={busy} onclick={()=>faqItems=faqItems.filter((_,i)=>i!==index)}>{t('faqRemove')}</Button>
+                <Button variant="secondary" disabled={busy||!context.canEdit||index===0} onclick={()=>moveFaq(index,-1)}>{t('faqUp')}</Button>
+                <Button variant="secondary" disabled={busy||!context.canEdit||index===faqItems.length-1} onclick={()=>moveFaq(index,1)}>{t('faqDown')}</Button>
+                <Button variant="secondary" disabled={busy||!context.canEdit} onclick={()=>faqItems=faqItems.filter((_,i)=>i!==index)}>{t('faqRemove')}</Button>
               </div>
             </div>
           {/each}
-          <Button variant="secondary" disabled={busy||faqItems.length>=100} onclick={()=>faqItems=[...faqItems,{question:'',answer:''}]}>{t('faqAdd')}</Button>
+          <Button variant="secondary" disabled={busy||!context.canEdit||faqItems.length>=100} onclick={()=>faqItems=[...faqItems,{question:'',answer:''}]}>{t('faqAdd')}</Button>
         {:else}
         <div class="actions">
           <Button variant={visualMode?'primary':'secondary'} disabled={busy} onclick={()=>visualMode=true}>{t('visual')}</Button>
@@ -345,24 +345,24 @@
         {#if visualMode}
           <div class="actions">
             {#each formats as [tag, key]}
-              <button type="button" disabled={busy} onmousedown={event=>event.preventDefault()} onclick={()=>editor?.format(tag)}>{t(key)}</button>
+              <button type="button" disabled={busy||!context.canEdit} onmousedown={event=>event.preventDefault()} onclick={()=>editor?.format(tag)}>{t(key)}</button>
             {/each}
           </div>
           <small>{t('formatHint')}</small>
-          <VisualEditor bind:this={editor} source={form.body} language={$uiLanguage??'en'} disabled={busy} label={t('body')} onChange={value=>form.body=value} onFocus={()=>{}}/>
+          <VisualEditor bind:this={editor} source={form.body} language={$uiLanguage??'en'} disabled={busy||!context.canEdit} label={t('body')} onChange={value=>form.body=value} onFocus={()=>{}}/>
         {:else}
-          <label>{t('body')} <textarea bind:value={form.body} rows="12" maxlength="20000" disabled={busy}></textarea></label>
+          <label>{t('body')} <textarea bind:value={form.body} rows="12" maxlength="20000" disabled={busy||!context.canEdit}></textarea></label>
         {/if}
         <small>{t('bodyHint')}</small>
         {/if}
         <h2>{t('seo')}</h2>
-        <label>{t('seoTitle')} <input bind:value={form.seo_title} maxlength="255" disabled={busy}/></label>
-        <label>{t('seoDescription')} <textarea bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy}></textarea></label>
+        <label>{t('seoTitle')} <input bind:value={form.seo_title} maxlength="255" disabled={busy||!context.canEdit}/></label>
+        <label>{t('seoDescription')} <textarea bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy||!context.canEdit}></textarea></label>
         <h2>{t('attachments')}</h2>
         <p>{t('attachHint')}</p>
-        <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={documentAccept} disabled={busy||attached.length>=50} onUpload={uploadDocument}/>
+        <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={documentAccept} disabled={busy||!context.canEdit||attached.length>=50} onUpload={uploadDocument}/>
         <h3>{t('availableDocuments')}</h3>
-        <DocumentSelector documents={available.filter(item=>!attached.some(doc=>doc.id===item.id))} language={$uiLanguage} disabled={busy||attached.length>=50} onSelect={attach}/>
+        <DocumentSelector documents={available.filter(item=>!attached.some(doc=>doc.id===item.id))} language={$uiLanguage} disabled={busy||!context.canEdit||attached.length>=50} onSelect={attach}/>
         {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
         <h3>{t('attachedDocuments')}</h3>
         {#if attached.length===0}<p>{t('noAttachments')}</p>{/if}
@@ -371,7 +371,7 @@
             <span>{item.originalName}</span>
             <div class="actions">
               <Button variant="secondary" disabled={busy} onclick={()=>preview(item)}>{t('viewDocument')}</Button>
-              <Button variant="secondary" disabled={busy} onclick={()=>{attached=attached.filter(doc=>doc.id!==item.id);if(previewDocument?.id===item.id)previewDocument=null;}}>{t('detach')}</Button>
+              <Button variant="secondary" disabled={busy||!context.canEdit} onclick={()=>{attached=attached.filter(doc=>doc.id!==item.id);if(previewDocument?.id===item.id)previewDocument=null;}}>{t('detach')}</Button>
             </div>
           </div>
         {/each}
@@ -424,7 +424,7 @@
       <h2>{t('exposure')}</h2>
       {#each scopes as scope}
         <div class="actions">
-          <label>{t('scopes.'+scope)} <select bind:value={exposureChoice[scope]} disabled={busy || dirty}><option value="hidden">{t('hidden')}</option><option value="public" disabled={!detail.exposure[scope].eligible}>{t('public')}</option></select></label>
+          <label>{t('scopes.'+scope)} <select bind:value={exposureChoice[scope]} disabled={busy || !context.canPublish || dirty}><option value="hidden">{t('hidden')}</option><option value="public" disabled={!detail.exposure[scope].eligible}>{t('public')}</option></select></label>
           {#if !detail.exposure[scope].eligible}<small>{t('ineligible')}</small>{/if}
           <Button disabled={busy || !context.canPublish || dirty || exposureChoice[scope] === detail.exposure[scope].visibility} onclick={() => run(() => changeExposure(scope))}>{t('apply')}</Button>
         </div>

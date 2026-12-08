@@ -1,6 +1,6 @@
 <script lang="ts">
   import Button from '../../components/Button.svelte';
-  import {label,contentTitle,insertionBefore,type Structure,type Kind,type StructureEntry} from './presentation';
+  import {label,insertionBefore,type Structure,type Kind,type StructureEntry} from './presentation';
   let {collection,kind,parent,language,locale,busy,canEdit,onOpen,onCreate,onRefresh,onMore,onMove}:{
     collection:Structure;kind:Kind;parent:string|null;language:string|null;locale:string;
     busy:boolean;canEdit:boolean;onOpen:(id:string)=>void;onCreate:()=>void;onRefresh:()=>void;onMore:()=>void;
