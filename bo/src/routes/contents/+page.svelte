@@ -15,7 +15,8 @@
   import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, type Kind, type Scope, type Structure, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext } from '../../presentation';
 
   const menuComponents=import.meta.glob<Component<{contentId:string|null;disabled?:boolean}>>('../../../menus/ContentMenuSelector.svelte',{eager:true,import:'default'});
-  const MenuSelector=menuComponents['../../../menus/ContentMenuSelector.svelte'];
+  // A Vite glob can be empty even though its inferred index signature is non-optional.
+  const MenuSelector=Object.values(menuComponents).at(0);
   let menuReadable=$state(false);
   let moving=$state(false);
   let collection = $state<Structure>({generation:0,items:[],next:null});
