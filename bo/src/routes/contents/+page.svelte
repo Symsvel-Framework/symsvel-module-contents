@@ -11,7 +11,7 @@
   import EditorialDestination from '../../EditorialDestination.svelte';
   import Button from '../../../../components/Button.svelte';
   import Alert from '../../../../components/Alert.svelte';
-  import VisualEditor from '../../VisualEditor.svelte';
+  import RichTextEditor from '../../../../components/RichTextEditor.svelte';
   import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, type Kind, type Scope, type Structure, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext } from '../../presentation';
 
   const menuComponents=import.meta.glob<Component<{contentId:string|null;disabled?:boolean}>>('../../../menus/ContentMenuSelector.svelte',{eager:true,import:'default'});
@@ -33,7 +33,6 @@
   let inspected = $state<Revision | null>(null);
   let restorePending = $state(false);
   let unpublishPending = $state(false);
-  let visualMode = $state(true);
   let faqItems = $state<FaqItem[]>([]);
   let attached = $state<Attachment[]>([]);
   let available = $state<Attachment[]>([]);
@@ -42,8 +41,6 @@
   const maxDocumentBytes = 10*1024*1024;
   const documentAccept = 'image/jpeg,image/png,image/gif,image/webp,image/avif,application/pdf,text/plain';
   const faqValid = $derived(faqItems.length > 0 && faqItems.every(item => item.question.trim() && item.answer.trim()));
-  let editor = $state<ReturnType<typeof VisualEditor>>();
-  const formats = [['strong','bold'],['em','italic'],['u','underline'],['p','paragraph'],['h2','heading2'],['h3','heading3'],['h4','heading4'],['ul','bulletList'],['ol','numberedList'],['blockquote','quote'],['code','code']] as const;
   let form = $state({ title: '', body: '', seo_title: '', seo_description: '' });
   let exposureChoice = $state<Record<Scope, 'hidden' | 'public'>>({app:'hidden',front:'hidden'});
   let slug = $state('');
@@ -366,21 +363,7 @@
           {/each}
           <Button variant="secondary" disabled={busy||!context.canEdit||faqItems.length>=100} onclick={()=>faqItems=[...faqItems,{question:'',answer:''}]}>{t('faqAdd')}</Button>
         {:else}
-        <div class="actions">
-          <Button variant={visualMode?'primary':'secondary'} disabled={busy} onclick={()=>visualMode=true}>{t('visual')}</Button>
-          <Button variant={!visualMode?'primary':'secondary'} disabled={busy} onclick={()=>visualMode=false}>{t('source')}</Button>
-        </div>
-        {#if visualMode}
-          <div class="actions">
-            {#each formats as [tag, key]}
-              <button type="button" disabled={busy||!context.canEdit} onmousedown={event=>event.preventDefault()} onclick={()=>editor?.format(tag)}>{t(key)}</button>
-            {/each}
-          </div>
-          <small>{t('formatHint')}</small>
-          <VisualEditor bind:this={editor} source={form.body} language={$uiLanguage??'en'} disabled={busy||!context.canEdit} label={t('body')} onChange={value=>form.body=value} onFocus={()=>{}}/>
-        {:else}
-          <label>{t('body')} <textarea bind:value={form.body} rows="12" maxlength="20000" disabled={busy||!context.canEdit}></textarea></label>
-        {/if}
+        <RichTextEditor source={form.body} disabled={busy||!context.canEdit} label={t('body')} onChange={value=>form.body=value}/>
         <small>{t('bodyHint')}</small>
         {/if}
         <h2>{t('seo')}</h2>
