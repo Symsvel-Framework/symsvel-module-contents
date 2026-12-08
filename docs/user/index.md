@@ -1,3 +1,17 @@
-# Contents
+# Contents : consultation / Reading content
 
-Documentation user.
+## FR
+
+Les pages, FAQ et contenus légaux disponibles sur App ou Front dépendent de la publication de la langue choisie et de la diffusion autorisée par le site. Un brouillon ou une autre traduction n'est pas affiché à la place du contenu indisponible. Les liens vers les pages peuvent être proposés dans les menus configurés par l'administrateur.
+
+Une FAQ structurée permet d'ouvrir les réponses. Les pièces jointes proposées sous le contenu publié peuvent être téléchargées ; elles restent privées en dehors de cette publication. Si le site retire une publication ou remplace la révision, un ancien lien peut devenir indisponible. Revenir à la page d'origine pour retrouver la version courante. Une page indisponible peut afficher un message et proposer une nouvelle tentative.
+
+La page de confidentialité conserve les commandes de consentement et le contact du site. Lire ou télécharger un document ne modifie pas les préférences de consentement et ne vaut pas acceptation de conditions contractuelles.
+
+## EN
+
+Pages, FAQ and legal content available in App or Front depend on publication of the selected language and site-authorized exposure. Drafts or other translations are not substituted for unavailable content. Administrators may expose page links through configured menus.
+
+Structured FAQ answers can be expanded. Attachments listed beneath a published page can be downloaded; files remain private outside that publication. When a publication is withdrawn or its revision replaced, an old link may become unavailable. Return to the original page for the current version. An unavailable page may display a message and a retry control.
+
+The privacy page retains the site's consent controls and contact. Reading or downloading a document does not modify consent preferences or constitute acceptance of contractual terms.
