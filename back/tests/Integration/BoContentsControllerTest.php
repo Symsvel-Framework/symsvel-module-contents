@@ -102,6 +102,32 @@ final class BoContentsControllerTest extends TestCase
         self::assertStringContainsString('<strong>world</strong>', $this->repository->published($id, 'en')['body']);
     }
 
+    public function testEditorialStructureApiUsesNativePermissionsAndPreservesLegacyList(): void
+    {
+        $root = $this->repository->create('section');
+        $request = self::request(['kind'=>'page','parent_id'=>$root]);
+        self::assertSame(403,$this->controller->create($request)->getStatusCode());
+        $this->grants = ['edit'];
+        $id = json_decode($this->controller->create($request)->getContent(),true)['data']['id'];
+        self::assertSame(403,$this->controller->structure(Request::create('/?kind=page&parent_id='.$root))->getStatusCode());
+        $this->grants = ['list'];
+        $data = json_decode($this->controller->structure(Request::create('/?kind=page&parent_id='.$root))->getContent(),true)['data'];
+        self::assertSame([$id],array_column($data['items'],'id'));
+        self::assertSame(2,$data['generation']);
+        $move = self::request(['generation'=>2,'parent_id'=>null,'before'=>null]);
+        self::assertSame(403,$this->controller->move($move,$id)->getStatusCode());
+        $detail = json_decode($this->controller->detail(Request::create('/'),$id)->getContent(),true)['data'];
+        self::assertSame($root,$detail['parent_id']);
+        self::assertSame([$root],array_column($detail['breadcrumbs'],'id'));
+        $this->grants = ['edit','list'];
+        self::assertSame(200,$this->controller->move($move,$id)->getStatusCode());
+        self::assertSame(409,$this->controller->move($move,$id)->getStatusCode());
+        self::assertSame(400,$this->controller->move(self::request(['generation'=>3,'parent_id'=>$id,'before'=>null]),$id)->getStatusCode());
+        $list = json_decode($this->controller->index(Request::create('/'))->getContent(),true)['data'];
+        self::assertContains($id,array_column($list,'id'));
+        self::assertArrayNotHasKey('parent_id',$list[0]);
+    }
+
     public function testExplicitExposureExactLanguageAndRevocation(): void
     {
         $id = $this->repository->create('page');

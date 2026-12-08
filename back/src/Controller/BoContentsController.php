@@ -76,13 +76,41 @@ final readonly class BoContentsController
     public function create(Request $request): JsonResponse
     {
         return $this->run($request, 'edit', function () use ($request): array {
-            $body = self::body($request, ['kind']);
-            if (!is_string($body['kind'])) {
+            $body = self::body($request, ['kind'], ['parent_id']);
+            if (!is_string($body['kind']) || (isset($body['parent_id']) && !is_string($body['parent_id']))) {
                 throw new \InvalidArgumentException();
             }
             // Only code-owned provisioning may create a declared identity.
-            return ['id' => $this->repository->create($body['kind'])];
+            return ['id' => $this->repository->create($body['kind'], null, $body['parent_id'] ?? null)];
         }, 201);
+    }
+
+    #[Route('/structure', name: 'structure', methods: ['GET'])]
+    public function structure(Request $request): JsonResponse
+    {
+        return $this->run($request, 'list', function () use ($request): array {
+            $query = $request->query->all();
+            $kind = $query['kind'] ?? null;
+            $parent = $query['parent_id'] ?? null;
+            $after = $query['after'] ?? null;
+            if (!is_string($kind) || ($parent !== null && !is_string($parent)) || ($after !== null && !is_string($after))) {
+                throw new \InvalidArgumentException();
+            }
+            return $this->repository->structure($kind, $parent, $after);
+        });
+    }
+
+    #[Route('/{id<[a-f0-9]{32}>}/structure', name: 'structure_move', methods: ['PUT'])]
+    public function move(Request $request, string $id): JsonResponse
+    {
+        return $this->run($request, 'edit', function () use ($request, $id): array {
+            $body = self::body($request, ['parent_id','before','generation']);
+            if (!is_int($body['generation']) || ($body['parent_id'] !== null && !is_string($body['parent_id']))
+                || ($body['before'] !== null && !is_string($body['before']))) {
+                throw new \InvalidArgumentException();
+            }
+            return ['generation'=>$this->repository->move($id, $body['parent_id'], $body['before'], $body['generation'])];
+        });
     }
 
     #[Route('/{id<[a-f0-9]{32}>}', name: 'detail', methods: ['GET'])]
@@ -100,7 +128,12 @@ final readonly class BoContentsController
                 }
             }
             unset($row);
-            return $content + ['locales' => $locales, 'exposure' => $this->exposure->settings($id)];
+            return $content + [
+                'parent_id' => $this->repository->structureEntry($id)['parent_id'],
+                'breadcrumbs' => $this->repository->breadcrumbs($id),
+                'structure_generation' => $this->repository->structureGeneration(),
+                'locales' => $locales, 'exposure' => $this->exposure->settings($id),
+            ];
         });
     }
 

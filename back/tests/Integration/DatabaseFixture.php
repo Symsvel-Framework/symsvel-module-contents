@@ -12,6 +12,7 @@ use DoctrineMigrations\Version20261207141000;
 use DoctrineMigrations\Version20261207154000;
 use DoctrineMigrations\Version20261207170000;
 use DoctrineMigrations\Version20261207180000;
+use DoctrineMigrations\Version20261208163000;
 use DoctrineMigrations\Version20261202120000;
 use DoctrineMigrations\Version20261202140000;
 use Psr\Log\NullLogger;
@@ -66,6 +67,7 @@ final class DatabaseFixture
         require_once dirname(__DIR__, 3).'/Migration/Version20261207154000.php';
         require_once dirname(__DIR__, 3).'/Migration/Version20261207170000.php';
         require_once dirname(__DIR__, 3).'/Migration/Version20261207180000.php';
+        require_once dirname(__DIR__, 3).'/Migration/Version20261208163000.php';
         $vendor = dirname(__DIR__, 3).'/vendor/symsvel-framework/module-documents/Migration/';
         require_once $vendor.'Version20261202120000.php';
         require_once $vendor.'Version20261202140000.php';
@@ -76,6 +78,7 @@ final class DatabaseFixture
         (new Version20261207154000($connection, new NullLogger()))->up($schema);
         (new Version20261207170000($connection, new NullLogger()))->up($schema);
         (new Version20261207180000($connection, new NullLogger()))->up($schema);
+        (new Version20261208163000($connection, new NullLogger()))->up($schema);
         foreach ($schema->toSql($connection->getDatabasePlatform()) as $sql) {
             $connection->executeStatement($sql);
         }
@@ -88,8 +91,12 @@ final class DatabaseFixture
                 $connection->rollBack();
             }
             $schema = $connection->createSchemaManager();
-            foreach (['symsvel_content_revision_documents', 'symsvel_content_uploads', 'symsvel_content_exposure', 'symsvel_content_revisions', 'symsvel_content_locales', 'symsvel_contents', 'symsvel_document_deletions', 'symsvel_documents'] as $table) {
+            foreach (['symsvel_content_structure', 'symsvel_content_revision_documents', 'symsvel_content_uploads', 'symsvel_content_exposure', 'symsvel_content_revisions', 'symsvel_content_locales', 'symsvel_contents', 'symsvel_document_deletions', 'symsvel_documents'] as $table) {
                 if ($schema->tablesExist([$table])) {
+                    if ($table === 'symsvel_contents') {
+                        // A self-reference must be emptied leaf first (SQLite RESTRICT).
+                        while ($connection->executeStatement('DELETE FROM symsvel_contents WHERE id NOT IN (SELECT parent_id FROM (SELECT parent_id FROM symsvel_contents WHERE parent_id IS NOT NULL) AS parents)') > 0) {}
+                    }
                     $schema->dropTable($table);
                 }
             }
