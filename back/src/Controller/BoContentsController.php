@@ -97,6 +97,53 @@ final readonly class BoContentsController
         }, 201);
     }
 
+    #[Route('/initial-draft', name: 'initial_draft', methods: ['POST'])]
+    public function initialDraft(Request $request): JsonResponse
+    {
+        return $this->run($request,'edit',function () use ($request): array {
+            $body = self::body($request,['kind','locale','title','body','seo_title','seo_description'],['parent_id','items']);
+            if (!is_string($body['kind']) || !is_string($body['locale']) || (isset($body['parent_id']) && !is_string($body['parent_id']))) {
+                throw new \InvalidArgumentException();
+            }
+            $primary = null;
+            foreach ($this->languages->availableForAdministration() as $language) {
+                if ($language['primary']) {$primary=$language['iso_code'];break;}
+            }
+            // Never save text in a different language if Setup/settings changed
+            // while the administrator was writing the first draft.
+            if ($primary === null || $primary !== $body['locale']) throw new \DomainException('contents.revision.conflict');
+            [$html,$items] = $this->firstDraftBody($body,$body['kind']);
+            return $this->repository->createInitialDraft($body['kind'],$body['parent_id']??null,$primary,$body['title'],$html,$body['seo_title'],$body['seo_description'],$items);
+        },201);
+    }
+
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/initial-draft', name: 'translation_initial_draft', methods: ['POST'])]
+    public function translationDraft(Request $request,string $id,string $locale): JsonResponse
+    {
+        return $this->run($request,'edit',function () use ($request,$id,$locale): ?array {
+            $content=$this->repository->find($id);
+            if ($content === null) return null;
+            $this->assertEditorialLanguage($locale);
+            $body=self::body($request,['title','body','seo_title','seo_description'],['items']);
+            [$html,$items]=$this->firstDraftBody($body,$content['kind']);
+            return $this->repository->createTranslationDraft($id,$locale,$body['title'],$html,$body['seo_title'],$body['seo_description'],$items);
+        },201);
+    }
+
+    private function firstDraftBody(array $body,string $kind): array
+    {
+        foreach (['title','body','seo_title','seo_description'] as $key) {
+            if (!is_string($body[$key])) throw new \InvalidArgumentException();
+        }
+        if ($kind === 'faq') {
+            if (!is_array($body['items']??null)) throw new \InvalidArgumentException('contents.faq.invalid');
+            $items=FaqItems::normalize($body['items']);
+            return [$this->html->sanitize(FaqItems::html($items)),$items];
+        }
+        if (array_key_exists('items',$body)) throw new \InvalidArgumentException('contents.faq.invalid');
+        return [$this->html->sanitize($body['body']),null];
+    }
+
     #[Route('/structure', name: 'structure', methods: ['GET'])]
     public function structure(Request $request): JsonResponse
     {

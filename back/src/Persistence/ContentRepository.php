@@ -7,6 +7,7 @@ namespace SymSvel\Module\Contents\Persistence;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\DBAL\Types\Types;
+use Symfony\Component\String\Slugger\AsciiSlugger;
 use SymSvel\Module\Contents\Publication\PublicationState;
 use SymSvel\Module\Contents\Editorial\FaqItems;
 
@@ -281,6 +282,56 @@ final class ContentRepository
         $this->connection->insert('symsvel_content_locales', [
             'content_id' => $id, 'locale' => $locale, 'slug' => $slug, 'generation' => 0,
         ]);
+    }
+
+    /** Create the identity, primary locale and first revision as one transaction. */
+    public function createInitialDraft(string $kind, ?string $parent, string $locale, string $title, string $body, string $seoTitle, string $seoDescription, ?array $faqItems): array
+    {
+        return $this->connection->transactional(function () use ($kind,$parent,$locale,$title,$body,$seoTitle,$seoDescription,$faqItems): array {
+            $id = $this->create($kind,null,$parent);
+            return ['id'=>$id] + $this->createTranslationDraft($id,$locale,$title,$body,$seoTitle,$seoDescription,$faqItems);
+        });
+    }
+
+    /** The generated URL is reserved with the first revision, never changed on later edits. */
+    public function createTranslationDraft(string $id,string $locale,string $title,string $body,string $seoTitle,string $seoDescription,?array $faqItems): array
+    {
+        self::identity($id,$locale);
+        self::text($title,255,true);
+        return $this->connection->transactional(function () use ($id,$locale,$title,$body,$seoTitle,$seoDescription,$faqItems): array {
+            $entry = $this->find($id);
+            if ($entry === null) throw new \DomainException('contents.locale.not_found');
+            if (($entry['kind'] === 'faq') !== ($faqItems !== null)) throw new \InvalidArgumentException('contents.faq.invalid');
+            $slug = $this->reserveGeneratedSlug($id,$locale,$title);
+            $generation = $this->saveDraft($id,$locale,0,$title,$body,$seoTitle,$seoDescription,$faqItems);
+            return ['locale'=>$locale,'slug'=>$slug,'generation'=>$generation,'draft_revision'=>$generation];
+        });
+    }
+
+    private function reserveGeneratedSlug(string $id,string $locale,string $title): string
+    {
+        // Native Symfony transliteration. The technical fallback is not a UI string.
+        $base = (new AsciiSlugger())->slug($title,'-',$locale)->lower()->toString();
+        $base = trim((string) preg_replace('/[^a-z0-9]+/','-',$base),'-');
+        if ($base === '') $base = 'content';
+        for ($attempt=0;$attempt<4;++$attempt) {
+            $suffix = match ($attempt) {0=>'',1=>'-'.substr($id,0,8),2=>'-'.$id,default=>'-'.$id.'-2'};
+            $slug = rtrim(substr($base,0,160-strlen($suffix)),'-').$suffix;
+            try {
+                // A nested DBAL transaction uses a savepoint. A rejected unique
+                // insert cannot poison the enclosing PostgreSQL transaction.
+                $this->connection->transactional(function () use ($id,$locale,$slug): void {
+                    $this->addLocale($id,$locale,$slug);
+                });
+                return $slug;
+            } catch (UniqueConstraintViolationException $error) {
+                if ($this->connection->fetchOne('SELECT content_id FROM symsvel_content_locales WHERE content_id = ? AND locale = ?',[$id,$locale]) !== false) {
+                    throw new \DomainException('contents.revision.conflict',0,$error);
+                }
+                if ($attempt === 3) throw $error;
+            }
+        }
+        throw new \LogicException('Unreachable slug reservation.');
     }
 
     /** @return array{generation: int, state: PublicationState} */
