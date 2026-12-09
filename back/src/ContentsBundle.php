@@ -11,6 +11,7 @@ use SymSvel\Module\Contents\Acceptance\AuthAcceptanceSubject;
 use SymSvel\Module\Contents\Controller\AppAcceptanceController;
 use SymSvel\Module\Auth\Identity\RequestPrincipalResolver;
 use Symfony\Component\DependencyInjection\Reference;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 use SymSvel\Module\Contents\Controller\ContentsDocumentsController;
 use SymSvel\Module\Contents\Controller\PublicContentsController;
 use SymSvel\Module\Contents\Publication\ContentExposure;
@@ -33,7 +34,7 @@ final class ContentsBundle extends AbstractBundle
         $appAcceptances = $builder->register(AppAcceptanceController::class)->setAutowired(true)->addTag('controller.service_arguments');
         if (interface_exists(RequestPrincipalResolver::class)) {
             $builder->register(AuthAcceptanceSubject::class)->setAutowired(true)
-                ->setArgument('$principals', new Reference(RequestPrincipalResolver::class));
+                ->setArgument('$principals', new Reference(RequestPrincipalResolver::class, ContainerInterface::NULL_ON_INVALID_REFERENCE));
             $appAcceptances->setArgument('$subjects', new Reference(AuthAcceptanceSubject::class));
         } else {
             $appAcceptances->setArgument('$subjects', null);

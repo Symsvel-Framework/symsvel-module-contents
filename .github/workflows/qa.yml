@@ -16,6 +16,15 @@ jobs:
           coverage: none
       - run: composer install --no-interaction --prefer-dist
       - run: composer qa
+      - uses: actions/checkout@v4
+        with:
+          repository: Symsvel-Framework/symsvel-module-auth
+          ref: 0fe127762eca370870f5e848884dca0b6bdbcc52
+          path: auth-native
+      - name: Qualify native Auth acceptance adapter
+        env:
+          SYMSVEL_CONTENTS_NATIVE_AUTH: ${{ github.workspace }}/auth-native
+        run: vendor/bin/phpunit -c back/phpunit.xml.dist back/tests/Qualification/NativeAuthAcceptanceTest.php
 
   database-matrix:
     runs-on: ubuntu-24.04
