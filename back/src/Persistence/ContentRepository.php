@@ -515,7 +515,8 @@ final class ContentRepository
             // Omission preserves the previous cover; explicit null removes it.
             $selectedCover = $cover === false ? ($source === null ? null : $this->coverId($id, $locale, $source)) : $cover;
             // A cover is a dedicated media role, not a second gallery entry.
-            if ($selectedCover !== null && array_is_list($selected)) $selected = array_values(array_filter($selected,static fn ($upload):bool=>$upload!==$selectedCover));
+            self::assertAttachmentList($selected);
+            if ($selectedCover !== null) $selected = array_values(array_filter($selected,static fn (string $upload):bool=>$upload!==$selectedCover));
             // Reserve the next generation with a compare-and-swap before inserting the revision.
             $this->compareAndSwap($id, $locale, $expectedGeneration, [
                 'generation' => $next, 'draft_revision' => $next,
@@ -608,17 +609,24 @@ final class ContentRepository
         ], $rows);
     }
 
-    private function insertAttachments(string $id, string $locale, int $revision, array $attachments): void
+    private static function assertAttachmentList(array $attachments): void
     {
         if (!array_is_list($attachments) || count($attachments) > 50) {
             throw new \InvalidArgumentException('contents.documents.invalid');
         }
         $seen = [];
-        foreach ($attachments as $position => $upload) {
+        foreach ($attachments as $upload) {
             if (!is_string($upload) || !preg_match('/\A[0-9a-f]{32}\z/D', $upload) || isset($seen[$upload])) {
                 throw new \InvalidArgumentException('contents.documents.invalid');
             }
             $seen[$upload] = true;
+        }
+    }
+
+    private function insertAttachments(string $id, string $locale, int $revision, array $attachments): void
+    {
+        self::assertAttachmentList($attachments);
+        foreach ($attachments as $position => $upload) {
             if ($this->connection->fetchOne(
                 'SELECT u.id FROM symsvel_content_uploads u JOIN symsvel_documents d ON d.id = u.document_id
                  WHERE u.id = ? AND u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ?',
