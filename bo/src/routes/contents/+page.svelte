@@ -14,7 +14,7 @@
   import Alert from '../../../../components/Alert.svelte';
   import Modal from '../../../../components/Modal.svelte';
   import RichTextEditor from '../../../../components/RichTextEditor.svelte';
-  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, reorderAttachments, revisionMedia, type Kind, type Scope, type Structure, type StructureEntry, type Definition, type Detail, type LocaleRow, type Revision, type OfficialVersion, type FaqItem, type Attachment, type EditorialContext, type DeletionPlan, type TrashPage } from '../../presentation';
+  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, reorderAttachments, revisionMedia, publicationStatus, type Kind, type Scope, type Structure, type StructureEntry, type Definition, type Detail, type LocaleRow, type Revision, type OfficialVersion, type FaqItem, type Attachment, type EditorialContext, type DeletionPlan, type TrashPage } from '../../presentation';
 
   const menuComponents=import.meta.glob<Component<{contentId:string|null;disabled?:boolean}>>('../../../menus/ContentMenuSelector.svelte',{eager:true,import:'default'});
   // A Vite glob can be empty even though its inferred index signature is non-optional.
@@ -605,7 +605,7 @@
         {#if pendingLocale}
           <p>{t(newIdentity?'primaryVersion':'newTranslation')}: <strong>{context.languages.find(row=>row.iso_code===editLocale)?.name??editLocale}</strong></p>
         {:else}
-          <div class="actions"><strong>{#if current.published_revision!==null}{t('published')}{#if versioned&&current.official_version!=null} · {t('officialVersion')} {current.official_version}{:else if versioned} · {t('noOfficialVersion')}{/if}{:else}{t('notPublished')}{/if}{#if current.draft_revision!==null} · {t('draft')}{/if}</strong><Button variant="secondary" disabled={busy||dirty} onclick={() => run(reload)}>{t('reload')}</Button></div>
+          <div class="actions"><strong>{publicationStatus($uiLanguage,current,versioned)}</strong><Button variant="secondary" disabled={busy||dirty} onclick={() => run(reload)}>{t('reload')}</Button></div>
         {/if}
         <h2>{t('sectionTab.info')}</h2>
         <label>{t('titleField')} <input value={form.title} oninput={event=>changeTitle(event.currentTarget.value)} disabled={busy||!context.canEdit} maxlength="255"/></label>

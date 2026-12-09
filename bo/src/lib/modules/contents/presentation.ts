@@ -53,6 +53,16 @@ export function label(language: string | null, key: string): string {
   };
   return generatedTranslation(language,'bo.contents.'+key)??lookup(catalogues[language?.toLowerCase().split(/[-_]/)[0]??''])??lookup(en)??key;
 }
+/** User-facing publication state, without technical revision identifiers. */
+export function publicationStatus(language: string | null, row: LocaleRow, versioned: boolean): string {
+  const parts = [label(language, row.published_revision === null ? 'notPublished' : 'published')];
+  if (versioned && row.published_revision !== null) {
+    parts.push(row.official_version == null ? label(language, 'noOfficialVersion') : `${label(language, 'officialVersion')} ${row.official_version}`);
+  }
+  if (row.draft_revision !== null) parts.push(label(language, 'draft'));
+  return parts.join(' · ');
+}
+
 export function errorKey(error: unknown): string {
   if (error instanceof ApiError) {
     const keys: Record<number, string> = {400:'invalid_request',401:'unauthorized',403:'forbidden',404:'not_found',409:'conflict'};

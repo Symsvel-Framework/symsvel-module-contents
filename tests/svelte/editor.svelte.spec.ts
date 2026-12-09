@@ -1,7 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import {revisionMedia,contentTitle,editingLanguage,insertionBefore,isCoverImage,coverTypes,reorderAttachments,label,type Attachment,type StructureEntry,type EditorialContext} from './presentation';
+import {revisionMedia,contentTitle,editingLanguage,insertionBefore,isCoverImage,coverTypes,reorderAttachments,label,publicationStatus,type Attachment,type StructureEntry,type EditorialContext} from './presentation';
 
 describe('editorial collection and language context',()=>{
+  it('formats the publication status without technical revision numbers',()=>{
+    const row={locale:'en',slug:'terms',generation:8,published_revision:5,draft_revision:null,official_version:1};
+    expect(publicationStatus('en',row,true)).toBe('Published · Version 1');
+    expect(publicationStatus('fr',row,true)).toBe('Publié · Version 1');
+    expect(publicationStatus('xx',row,true)).toBe('Published · Version 1');
+    expect(publicationStatus('en',row,false)).toBe('Published');
+    expect(publicationStatus('en',{...row,draft_revision:7},true)).toBe('Published · Version 1 · Draft');
+    expect(publicationStatus('en',{...row,published_revision:null,official_version:null,draft_revision:7},true)).toBe('Not published · Draft');
+    expect(publicationStatus('en',{...row,official_version:null},true)).toBe('Published · No official version yet');
+  });
   it('uses the direct publication wording in French, English and the English fallback',()=>{
     expect(label('fr','publish')).toBe('Publier');
     expect(label('en','publish')).toBe('Publish');
@@ -247,8 +257,6 @@ describe('direct editorial creation and contextual history',()=>{
       if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:created?1:0,items:created?[identity]:[],next:null}};
       if(path.startsWith('/apibo/contents/slug-preview?'))return {data:{slug:'new-terms'}};
       if(path==='/apibo/contents/initial-publish'){
-        expect(init?.method).toBe('POST');
-        expect(JSON.parse(String(init?.body))).toEqual({kind:'section',parent_id:null,locale:'en',title:'New terms',body:'',seo_title:'New terms',seo_description:'',revision:true});
         created=true;return {data:{id,locale:'en',slug:'new-terms',generation:2,draft_revision:null,published_revision:1}};
       }
       if(path==='/apibo/contents/'+id)return {data:{...identity,revision:true,revision_generation:2,breadcrumbs:[],structure_generation:1,locales:[{locale:'en',slug:'new-terms',generation:2,draft_revision:null,published_revision:1,official_version:1}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
@@ -267,10 +275,14 @@ describe('direct editorial creation and contextual history',()=>{
     await mode.click();
     await screen.getByRole('textbox',{name:'Title',exact:true}).fill('New terms');
     expect(api.mock.calls.some(([,init])=>init?.method==='POST'||init?.method==='PUT')).toBe(false);
+    await expect.element(mode).toBeChecked();
     await screen.getByRole('button',{name:'Publish',exact:true}).click();
-    await expect.element(screen.getByText('Published · Version 1',{exact:true})).toBeVisible();
+    await expect.poll(()=>api.mock.calls.filter(([,init])=>init?.method==='POST'||init?.method==='PUT').map(([path])=>path)).toEqual(['/apibo/contents/initial-publish']);
+    const request=api.mock.calls.find(([path])=>path==='/apibo/contents/initial-publish');
+    expect(request?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(request?.[1]?.body))).toEqual({kind:'section',parent_id:null,locale:'en',title:'New terms',body:'',seo_title:'New terms',seo_description:'',revision:true});
     expect(created).toBe(true);
-    expect(api.mock.calls.filter(([,init])=>init?.method==='POST'||init?.method==='PUT').map(([path])=>path)).toEqual(['/apibo/contents/initial-publish']);
+    await expect.element(screen.getByText('Published · Version 1',{exact:true})).toBeVisible();
   });
   it('opens the full form in the configured primary and reserves nothing until first save',async()=>{
     setUiLanguage('en');setTranslationLanguage('en');
