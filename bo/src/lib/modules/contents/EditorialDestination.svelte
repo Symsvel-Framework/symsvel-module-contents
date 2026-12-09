@@ -3,7 +3,7 @@
   import {boApi} from '../../api/session';
   import Button from '../../components/Button.svelte';
   import Alert from '../../components/Alert.svelte';
-  import {label,errorKey,type Structure,type StructureEntry} from './presentation';
+  import {label,errorKey,contentTitle,type Structure,type StructureEntry} from './presentation';
   let {source,sourceParent,generation,language,locale,busy,onMove,onCancel,deleting=false}:{
     source:string;sourceParent:string|null;generation:number;language:string|null;locale:string;busy:boolean;
     onMove:(parent:string|null,generation:number)=>void;onCancel:()=>void;deleting?:boolean;
@@ -15,7 +15,7 @@
   let error=$state('');
   const parent=$derived(trail.at(-1)?.id??null);
   const t=$derived((key:string)=>label(language,key));
-  function title(row:StructureEntry){return row.titles?.[locale]||t('untitled')+' · '+row.id.slice(0,8);}
+  function title(row:StructureEntry){return contentTitle(locale,row,language);}
   async function load(path:StructureEntry[],after:string|null=null){
     if(loading||busy)return;
     loading=true;error='';ready=false;

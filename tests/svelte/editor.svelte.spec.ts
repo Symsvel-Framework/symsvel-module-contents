@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {editingLanguage,insertionBefore,isCoverImage,coverTypes,reorderAttachments,type Attachment,type StructureEntry,type EditorialContext} from './presentation';
+import {contentTitle,editingLanguage,insertionBefore,isCoverImage,coverTypes,reorderAttachments,type Attachment,type StructureEntry,type EditorialContext} from './presentation';
 
 describe('editorial collection and language context',()=>{
   const context:EditorialContext={multilingual:false,canEdit:true,canPublish:true,languages:[{iso_code:'de',name:'Deutsch',primary:true,active:true,pre_open:false},{iso_code:'fr',name:'Français',primary:false,active:false,pre_open:true}]};
@@ -8,6 +8,14 @@ describe('editorial collection and language context',()=>{
     expect(editingLanguage({...context,multilingual:true},'fr','de')).toBe('fr');
     expect(editingLanguage({...context,multilingual:true},'xx','xx')).toBe('de');
     expect(editingLanguage({...context,languages:[]},'fr','fr')).toBe('');
+  });
+  it('uses localized labels instead of technical identities when a translation is missing',()=>{
+    const page={id:'a'.repeat(32),kind:'page' as const,content_key:null,titles:{fr:'Titre'}};
+    expect(contentTitle('fr',page,'en')).toBe('Titre');
+    expect(contentTitle('en',page,'fr')).toBe('Sans titre dans cette langue');
+    expect(contentTitle('en',page,'de')).toBe('Untitled in this language');
+    expect(contentTitle('en',{...page,titles:{en:'  '}},'en')).toBe('Untitled in this language');
+    expect(contentTitle('en',{...page,content_key:'project.legal'},'en')).toBe('project.legal');
   });
   it('maps stable row drops to sibling anchors and refuses a partial-page end',()=>{
     const items:StructureEntry[]=['a','b','c'].map((id,sort_order)=>({id,sort_order,kind:'page',content_key:null,parent_id:null}));
@@ -34,6 +42,15 @@ describe('rendered editorial collection',()=>{
     await screen.getByRole('button',{name:'Move : Zweite'}).click();
     await screen.getByRole('button',{name:'Insert before'}).click();
     expect(onMove).toHaveBeenCalledExactlyOnceWith('b','a',9);
+  });
+  it('does not expose a full or shortened technical identity for missing translations',async()=>{
+    const id='1234567890abcdef1234567890abcdef';
+    const onOpen=vi.fn();
+    const screen=render(EditorialCollection,{...props,onOpen,collection:{generation:9,items:[{...items[0],id,titles:{fr:'Autre'}}],next:null}});
+    await expect.element(screen.getByText('Untitled in this language',{exact:true})).toBeVisible();
+    expect(document.body.textContent).not.toContain(id.slice(0,8));
+    await screen.getByRole('button',{name:'Open',exact:true}).click();
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(id);
   });
   it('disables structural mutation for read-only access',async()=>{
     const screen=render(EditorialCollection,{...props,canEdit:false});

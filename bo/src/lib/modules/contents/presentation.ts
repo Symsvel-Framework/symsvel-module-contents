@@ -8,9 +8,10 @@ export const scopes = ['app', 'front'] as const;
 export type Kind = typeof kinds[number];
 export type Scope = typeof scopes[number];
 export type ContentIdentity = { id: string; kind: Kind; content_key: string | null; titles?: Record<string,string> };
-export function contentTitle(language:string|null,content:ContentIdentity):string {
-  const locale=language?.toLowerCase()??'';
-  return content.titles?.[locale] || content.content_key || content.id;
+/** BO title only: identity is never a user-visible fallback. */
+export function contentTitle(locale:string|null,content:ContentIdentity,language:string|null):string {
+  const title=content.titles?.[locale?.toLowerCase()??''];
+  return title?.trim()?title:content.content_key||label(language,'untitled');
 }
 export type Definition = {key:string;kind:Kind;scopes:string[];labelKey:string;id:string|null};
 export function definitionLabel(language:string|null,definition:Definition):string {return generatedTranslation(language,definition.labelKey)??definition.key;}

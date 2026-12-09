@@ -374,7 +374,7 @@
           <h2>{t('collections.trash')}</h2><p>{t('trashHint')}</p>
           <Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadTrash())}>{t('refresh')}</Button>
           {#each trash.items as row (row.id)}
-            <div class="entry"><span>{contentTitle(editLocale,row)} · {row.deleted_at}</span>
+            <div class="entry"><span>{contentTitle(editLocale,row,$uiLanguage)} · {row.deleted_at}</span>
               <div class="actions">
                 {#if row.id===row.batch_id}<Button variant="secondary" disabled={busy||!context.canEdit} onclick={()=>run(()=>restoreDeleted(row.id))}>{t('restoreTrash')}</Button>{/if}
                 {#if MenuSelector&&menuReadable}<Button variant="secondary" disabled={busy} onclick={()=>trashMenu=row.id}>{t('trashMenus')}</Button>{/if}
@@ -407,7 +407,7 @@
         <nav class="actions breadcrumbs" aria-label={t('breadcrumb')}>
           <Button variant="secondary" disabled={busy||dirty||moving} onclick={()=>run(()=>root(detail?.content_key?'declared':detail?.kind==='section'||detail?.parent_id?'section':detail?.kind??rootTab))}>{t('title')}</Button>
           {#each detail.breadcrumbs as ancestor (ancestor.id)}
-            <span aria-hidden="true">/</span><Button variant="secondary" disabled={busy||dirty||moving} onclick={()=>run(()=>open(ancestor.id))}>{contentTitle(editLocale,ancestor)}</Button>
+            <span aria-hidden="true">/</span><Button variant="secondary" disabled={busy||dirty||moving} onclick={()=>run(()=>open(ancestor.id))}>{contentTitle(editLocale,ancestor,$uiLanguage)}</Button>
           {/each}
           <span aria-hidden="true">/</span><strong>{form.title||detail.content_key||t('kinds.'+detail.kind)}</strong>
         </nav>
@@ -441,7 +441,7 @@
         <div class="history-panel">
           {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
           {#if deletion}
-            <p><strong>{form.title||contentTitle(editLocale,detail)}</strong></p>
+            <p><strong>{form.title||contentTitle(editLocale,detail,$uiLanguage)}</strong></p>
             <p>{t('deleteCounts')}</p><p>{t('sectionTab.section')}: {deletion.sections} · {t('sectionTab.page')}: {deletion.articles}</p>
             {#if deletion.sections||deletion.articles}
               <label class="strategy"><input type="radio" name="delete-strategy" value="trash" bind:group={strategy} disabled={busy}/>{t('deleteBranch')}</label>
@@ -466,7 +466,7 @@
         {#if !detail.content_key&&(detail.kind==='page'||detail.kind==='section')&&!newIdentity}
           <section class="panel">
             <h2>{t('location')}</h2>
-            <p>{detail.breadcrumbs.length?detail.breadcrumbs.map(row=>contentTitle(editLocale,row)).join(' / '):t('rootLocation')}</p>
+            <p>{detail.breadcrumbs.length?detail.breadcrumbs.map(row=>contentTitle(editLocale,row,$uiLanguage)).join(' / '):t('rootLocation')}</p>
             {#if moving}
               <EditorialDestination source={detail.id} sourceParent={detail.parent_id} generation={detail.structure_generation}
                 language={$uiLanguage} locale={editLocale} {busy}

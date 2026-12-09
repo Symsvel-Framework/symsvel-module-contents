@@ -1,6 +1,6 @@
 <script lang="ts">
   import Button from '../../components/Button.svelte';
-  import {label,insertionBefore,type Structure,type Kind,type StructureEntry} from './presentation';
+  import {label,contentTitle,insertionBefore,type Structure,type Kind,type StructureEntry} from './presentation';
   let {collection,kind,parent,language,locale,busy,canEdit,onOpen,onCreate,onRefresh,onMore,onMove}:{
     collection:Structure;kind:Kind;parent:string|null;language:string|null;locale:string;
     busy:boolean;canEdit:boolean;onOpen:(id:string)=>void;onCreate:()=>void;onRefresh:()=>void;onMore:()=>void;
@@ -39,7 +39,7 @@
     event.preventDefault();drop(id,side(event));
   }
   function leave(event:DragEvent){if(event.relatedTarget instanceof Node&&(event.currentTarget as HTMLElement).contains(event.relatedTarget))return;preview=null;}
-  function title(row:StructureEntry){return row.titles?.[locale]||row.content_key||t('untitled')+' · '+row.id.slice(0,8);}
+  function title(row:StructureEntry){return contentTitle(locale,row,language);}
   function refresh(){clear();onRefresh();}
   $effect(()=>{if(busy||!collection.items.some(row=>row.id===selected)){clear();}});
 </script>
