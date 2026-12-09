@@ -111,7 +111,8 @@ export default {
     "page": "Articles solos",
     "faq": "FAQ",
     "legal": "Contenus légaux",
-    "declared": "Contenus déclarés"
+    "declared": "Contenus déclarés",
+    "trash": "Corbeille"
   },
   "sectionTabs": "Gestion de la rubrique",
   "sectionTab": {
@@ -156,5 +157,17 @@ export default {
   "images": "Images",
   "attachedImages": "Images de la révision",
   "noImages": "Aucune image.",
-  "mediaReorderHint": "Déplacez les éléments avec leur poignée. Au clavier, activez une poignée puis choisissez la destination. Enregistrez le brouillon pour conserver l’ordre."
+  "mediaReorderHint": "Déplacez les éléments avec leur poignée. Au clavier, activez une poignée puis choisissez la destination. Enregistrez le brouillon pour conserver l’ordre.",
+  "deleteContent": "Supprimer",
+  "deleteCounts": "Cette suppression concerne toutes les langues. Contenus descendants :",
+  "deleteBranch": "Placer la rubrique et tous ses descendants en corbeille",
+  "moveChildren": "Déplacer les sous-rubriques et articles puis supprimer la rubrique",
+  "trashWarning": "Les contenus supprimés ne seront plus accessibles publiquement. Les révisions et fichiers restent conservés dans la corbeille.",
+  "confirmDelete": "Confirmer la suppression",
+  "deleteDestinationHint": "Choisissez la rubrique cible ou la racine. Les enfants directs sont déplacés en fin de collection, puis seule la rubrique source est supprimée.",
+  "moveAndDelete": "Déplacer ici et supprimer",
+  "trashHint": "Les contenus supprimés ne sont plus publics. La restauration d'un lot rétablit ses contenus en brouillon, sans republication automatique.",
+  "restoreTrash": "Restaurer le lot",
+  "restoreTrashConfirm": "Restaurer les contenus de cette suppression en brouillon ?",
+  "trashMenus": "Liens de menus conservés"
 } as const;

@@ -69,6 +69,7 @@ final readonly class EditorialDocuments
     public function ownedDocument(string $contentId, string $locale, string $upload): ?Document
     {
         self::folder($upload);
+        if ($this->contents->isTrashed($contentId)) return null;
         $row = $this->connection->fetchAssociative(
             'SELECT document_id FROM symsvel_content_uploads WHERE id = ? AND content_id = ? AND locale = ?',
             [$upload, $contentId, $locale],

@@ -70,3 +70,7 @@ export function reorderAttachments(items:readonly Attachment[],source:string,tar
   let next=0;
   return items.map(row=>isCoverImage(row)===image?group[next++]:row);
 }
+
+export type DeletionPlan={generation:number;sections:number;articles:number};
+export type TrashEntry=ContentIdentity&{batch_id:string;deleted_at:string};
+export type TrashPage={generation:number;items:TrashEntry[];next:string|null};

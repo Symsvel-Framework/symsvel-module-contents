@@ -101,6 +101,77 @@ final class ContentStructureTest extends TestCase
         self::assertNull($r->structureEntry($root)['parent_id']);
     }
 
+    public function testDeletionMovesChildrenAtomicallyAndPreservesTheirRevisions(): void
+    {
+        $r=$this->repository;
+        $root=$r->create('section');
+        $target=$r->create('section');
+        $existing=$r->create('section',null,$target);
+        $sub=$r->create('section',null,$root);
+        $nested=$r->create('page',null,$sub);
+        $article=$r->create('page',null,$root);
+        $r->addLocale($article,'fr','article');
+        $r->saveDraft($article,'fr',0,'Article','Body');
+        $r->publish($article,'fr',1,1);
+        $generation=$r->structureGeneration();
+        self::assertSame(['generation'=>$generation,'sections'=>1,'articles'=>2],$r->deletionPlan($root));
+        foreach ([$root,$sub,$article] as $invalid) {
+            try {$r->delete($root,'move',$invalid,$generation);self::fail('Invalid destination');}
+            catch (\InvalidArgumentException) {self::assertSame($generation,$r->structureGeneration());}
+        }
+        try {$r->delete($root,'trash',null,$generation-1);self::fail('Stale deletion');}
+        catch (\DomainException) {self::assertFalse($r->isTrashed($root));}
+        self::assertSame($generation+1,$r->delete($root,'move',$target,$generation));
+        self::assertNull($r->find($root));
+        self::assertSame([$existing,$sub],array_column($r->structure('section',$target)['items'],'id'));
+        self::assertSame([$article],array_column($r->structure('page',$target)['items'],'id'));
+        self::assertSame($sub,$r->structureEntry($nested)['parent_id']);
+        self::assertSame('Article',$r->published($article,'fr')['title']);
+        self::assertSame(2,$r->state($article,'fr')['generation']);
+        $r->delete($target,'move',null,$r->structureGeneration());
+        self::assertSame([$existing,$sub],array_column($r->structure('section',null)['items'],'id'));
+        self::assertSame([$article],array_column($r->structure('page',null)['items'],'id'));
+        self::assertSame($sub,$r->structureEntry($nested)['parent_id']);
+    }
+
+    public function testTrashRecursivelyRemovesActiveIdentitiesWithoutDestroyingHistory(): void
+    {
+        $r=$this->repository;
+        $root=$r->create('section');
+        $child=$r->create('section',null,$root);
+        $article=$r->create('page',null,$child);
+        $declared=$r->create('page','project.required');
+        $r->addLocale($article,'fr','article');
+        $r->saveDraft($article,'fr',0,'Article','Body');
+        $r->publish($article,'fr',1,1);
+        $generation=$r->structureGeneration();
+        try {$r->delete($declared,'trash',null,$generation);self::fail('Declared content deleted');}
+        catch (\InvalidArgumentException) {self::assertSame($generation,$r->structureGeneration());}
+        $r->delete($root,'trash',null,$generation);
+        foreach ([$root,$child,$article] as $id) {
+            self::assertTrue($r->isTrashed($id));
+            self::assertNull($r->find($id));
+            self::assertNull($r->structureEntry($id));
+            self::assertNotContains($id,array_column($r->list(),'id'));
+        }
+        self::assertNull($r->published($article,'fr'));
+        self::assertNull($r->revision($article,'fr',1));
+        self::assertSame(1,(int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_revisions WHERE content_id = ?',[$article]));
+        self::assertSame(1,(int)$this->connection->fetchOne('SELECT draft_revision FROM symsvel_content_locales WHERE content_id = ?',[$article]));
+        try {$r->saveDraft($article,'fr',3,'Resurrect','Body');self::fail('Trashed content writable');}
+        catch (\DomainException) {}
+        self::assertSame($declared,$r->findByKey('project.required')['id']);
+        $trash=$r->trash();
+        self::assertCount(3,$trash['items']);
+        self::assertSame([$root],array_values(array_unique(array_column($trash['items'],'batch_id'))));
+        $r->restoreTrash($root,$trash['generation']);
+        self::assertSame([], $r->trash()['items']);
+        self::assertSame($child,$r->structureEntry($article)['parent_id']);
+        self::assertNull($r->published($article,'fr'));
+        self::assertSame(1,$r->state($article,'fr')['state']->draftRevision);
+        self::assertSame('Article',$r->revision($article,'fr',1)['title']);
+    }
+
     public function testLegacyRowsRemainRootAndMigrationKeepsEditorialData(): void
     {
         $r = $this->repository;

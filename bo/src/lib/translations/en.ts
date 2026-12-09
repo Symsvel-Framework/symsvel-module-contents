@@ -111,7 +111,8 @@ export default {
     "page": "Standalone articles",
     "faq": "FAQ",
     "legal": "Legal content",
-    "declared": "Declared content"
+    "declared": "Declared content",
+    "trash": "Trash"
   },
   "sectionTabs": "Section management",
   "sectionTab": {
@@ -156,5 +157,17 @@ export default {
   "images": "Images",
   "attachedImages": "Revision images",
   "noImages": "No images.",
-  "mediaReorderHint": "Drag items using their handles. With the keyboard, activate a handle then choose a destination. Save the draft to retain the order."
+  "mediaReorderHint": "Drag items using their handles. With the keyboard, activate a handle then choose a destination. Save the draft to retain the order.",
+  "deleteContent": "Delete",
+  "deleteCounts": "Deletion affects all languages. Descendant contents:",
+  "deleteBranch": "Move the section and all descendants to trash",
+  "moveChildren": "Move subsections and articles, then delete the section",
+  "trashWarning": "Deleted contents will no longer be publicly accessible. Revisions and files remain in trash.",
+  "confirmDelete": "Confirm deletion",
+  "deleteDestinationHint": "Choose a target section or root. Direct children are appended to the destination collections, then only the source section is deleted.",
+  "moveAndDelete": "Move here and delete",
+  "trashHint": "Deleted contents are no longer public. Restoring a batch restores its contents as drafts, without automatic republication.",
+  "restoreTrash": "Restore batch",
+  "restoreTrashConfirm": "Restore the contents of this deletion as drafts?",
+  "trashMenus": "Retained menu links"
 } as const;

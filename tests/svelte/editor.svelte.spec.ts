@@ -213,3 +213,50 @@ describe('revision media ordering',()=>{
     await expect.element(readonly.getByRole('button',{name:'Move : X.png'})).toBeDisabled();
   });
 });
+
+
+describe('deletion destination',()=>{
+  it('allows the current parent or root as a destination for children and excludes the source branch',async()=>{
+    const api=vi.mocked(boApi);api.mockReset();
+    api.mockResolvedValueOnce({data:{generation:12,items:[{id:'source',kind:'section',content_key:null,parent_id:null,sort_order:0,titles:{en:'Source'}},{id:'target',kind:'section',content_key:null,parent_id:null,sort_order:1,titles:{en:'Target'}}],next:null}});
+    const onMove=vi.fn();
+    const screen=render(EditorialDestination,{source:'source',sourceParent:null,generation:12,language:'en',locale:'en',busy:false,deleting:true,onMove,onCancel:vi.fn()});
+    await expect.element(screen.getByText('Target',{exact:true})).toBeVisible();
+    expect(screen.getByText('Source',{exact:true}).query()).toBeNull();
+    await screen.getByRole('button',{name:'Move here and delete'}).click();
+    expect(onMove).toHaveBeenCalledExactlyOnceWith(null,12);
+  });
+});
+
+
+describe('actual BO section deletion',()=>{
+  it('previews counts, requires an explicit strategy and moves children to root on confirmation',async()=>{
+    setUiLanguage('en');setTranslationLanguage('en');
+    const api=vi.mocked(boApi);api.mockReset();
+    const id='a'.repeat(32);
+    let deleted=false;
+    const identity={id,kind:'section',content_key:null,parent_id:null,sort_order:0,titles:{en:'Section A'}};
+    api.mockImplementation(async(path,init)=>{
+      if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'en',name:'English',primary:true,active:true,pre_open:false}],multilingual:false,canEdit:true,canPublish:true}};
+      if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:deleted?3:2,items:deleted?[]:[identity],next:null}};
+      if(path==='/apibo/contents/'+id+'/deletion')return {data:{generation:2,sections:1,articles:2}};
+      if(path==='/apibo/contents/'+id&&init?.method==='DELETE'){
+        expect(JSON.parse(String(init.body))).toEqual({strategy:'move',target:null,generation:2});deleted=true;return {data:{generation:3}};
+      }
+      if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:2,locales:[{locale:'en',slug:'section-a',generation:1,draft_revision:1,published_revision:null}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
+      if(path.includes('/revisions/'))return {data:{revision:1,title:'Section A',body:'<p>Text</p>',seo_title:'',seo_description:'',faq_items:null,attachments:[],cover_id:null,cover:null}};
+      if(path.endsWith('/documents'))return {data:[]};
+      throw new Error('Unexpected request: '+path);
+    });
+    const screen=render(ContentsPage);
+    await screen.getByRole('button',{name:'Open',exact:true}).click();
+    await screen.getByRole('button',{name:'Delete',exact:true}).click();
+    const dialog=screen.getByRole('dialog',{name:'Delete',exact:true});
+    await expect.element(dialog.getByText('Subsections: 1 · Articles: 2',{exact:true})).toBeVisible();
+    expect(api.mock.calls.some(([,init])=>init?.method==='DELETE')).toBe(false);
+    await dialog.getByRole('radio',{name:'Move subsections and articles, then delete the section'}).click();
+    await dialog.getByRole('button',{name:'Move here and delete'}).click();
+    await expect.element(screen.getByRole('button',{name:'Create section',exact:true})).toBeVisible();
+    expect(deleted).toBe(true);
+  });
+});

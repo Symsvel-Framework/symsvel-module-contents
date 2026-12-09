@@ -74,7 +74,7 @@ final class ContentRepository
         $row = $this->connection->fetchAssociative(
             'SELECT c.id, c.kind, c.content_key, p.parent_id, COALESCE(p.sort_order, 0) AS sort_order
              FROM symsvel_contents c LEFT JOIN symsvel_content_positions p ON p.content_id = c.id
-             WHERE c.id = ?', [$id],
+             WHERE c.id = ? AND NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id = c.id)', [$id],
         );
         if ($row === false) return null;
         $row['sort_order'] = (int) $row['sort_order'];
@@ -101,7 +101,7 @@ final class ContentRepository
     {
         $query = $this->connection->createQueryBuilder()->from('symsvel_contents', 'c')
             ->leftJoin('c', 'symsvel_content_positions', 'p', 'p.content_id = c.id')
-            ->where('c.kind = :kind AND c.content_key IS NULL')->setParameter('kind', $kind)
+            ->where('c.kind = :kind AND c.content_key IS NULL AND NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id = c.id)')->setParameter('kind', $kind)
             ->orderBy('COALESCE(p.sort_order, 0)', 'ASC')->addOrderBy('c.id', 'ASC');
         if ($parent === null) $query->andWhere('p.parent_id IS NULL');
         else $query->andWhere('p.parent_id = :parent')->setParameter('parent', $parent);
@@ -148,6 +148,113 @@ final class ContentRepository
             array_splice($siblings, $position, 0, [$id]);
             $this->writePositions($siblings, $parent);
             if ($oldParent !== $parent) $this->writePositions($this->siblings($kind, $oldParent), $oldParent);
+            return $next;
+        });
+    }
+
+    /** Bounded preview metadata, protected by the same structure CAS as moves. */
+    public function deletionPlan(string $id): ?array
+    {
+        $generation=$this->structureGeneration();
+        $entry=$this->structureEntry($id);
+        if ($entry===null) return null;
+        if ($entry['content_key']!==null) throw new \InvalidArgumentException('contents.structure.invalid');
+        $branch=$this->deletionBranch($id,$entry['kind']);
+        if ($generation!==$this->structureGeneration()) throw new \DomainException('contents.structure.conflict');
+        return ['generation'=>$generation,'sections'=>count(array_filter($branch,static fn(string $kind):bool=>$kind==='section'))-($entry['kind']==='section'?1:0),
+            'articles'=>count(array_filter($branch,static fn(string $kind):bool=>$kind==='page'))-($entry['kind']==='page'?1:0)];
+    }
+
+    /** @return array<string,string> All active identities, parent before descendants. */
+    private function deletionBranch(string $id,string $kind): array
+    {
+        $branch=[$id=>$kind];
+        $queue=$kind==='section'?[$id]:[];
+        for ($index=0;$index<count($queue);++$index) {
+            $parent=$queue[$index];
+            foreach (['section','page'] as $childKind) {
+                foreach ($this->siblings($childKind,$parent) as $child) {
+                    if (isset($branch[$child])) throw new \DomainException('contents.structure.conflict');
+                    $branch[$child]=$childKind;
+                    if ($childKind==='section') $queue[]=$child;
+                }
+            }
+        }
+        return $branch;
+    }
+
+    /** Remove a free identity, either keeping its children or trashing the whole branch. */
+    public function delete(string $id,string $strategy,?string $target,int $expected): int
+    {
+        if (!in_array($strategy,['trash','move'],true)||($strategy==='trash'&&$target!==null)) throw new \InvalidArgumentException('contents.structure.invalid');
+        return $this->connection->transactional(function () use ($id,$strategy,$target,$expected): int {
+            $next=$this->reserveStructure($expected);
+            $entry=$this->structureEntry($id);
+            if ($entry===null) throw new \DomainException('contents.locale.not_found');
+            if ($entry['content_key']!==null) throw new \InvalidArgumentException('contents.structure.invalid');
+            $branch=$this->deletionBranch($id,$entry['kind']);
+            if ($strategy==='move') {
+                if ($entry['kind']!=='section') throw new \InvalidArgumentException('contents.structure.invalid');
+                $this->assertParent('section',$target,$id);
+                foreach (['section','page'] as $kind) {
+                    $destination=array_values(array_filter($this->siblings($kind,$target),static fn(string $item):bool=>$item!==$id));
+                    $this->writePositions([...$destination,...$this->siblings($kind,$id)],$target);
+                }
+                $branch=[$id=>$entry['kind']];
+            }
+            $date=new \DateTimeImmutable('now',new \DateTimeZone('UTC'));
+            foreach ($branch as $item=>$kind) {
+                $this->connection->insert('symsvel_content_trash',['content_id'=>$item,'batch_id'=>$id,'deleted_at'=>$date],['deleted_at'=>Types::DATETIME_IMMUTABLE]);
+                // Withdraw public pointers and invalidate outstanding revision/exposure CAS.
+                // Keep all revisions, uploads and slugs, even if a migration is rolled back.
+                $this->connection->executeStatement(
+                    'UPDATE symsvel_content_locales SET generation = generation + 1, draft_revision = COALESCE(draft_revision,published_revision), published_revision = NULL WHERE content_id = ?',[$item]);
+                $this->connection->executeStatement(
+                    'UPDATE symsvel_content_exposure SET generation = generation + 1, visibility = ? WHERE content_id = ?',['hidden',$item]);
+            }
+            $this->writePositions($this->siblings($entry['kind'],$entry['parent_id']),$entry['parent_id']);
+            return $next;
+        });
+    }
+
+    public function isTrashed(string $id): bool
+    {
+        return $this->connection->fetchOne('SELECT content_id FROM symsvel_content_trash WHERE content_id = ?',[$id])!==false;
+    }
+
+    /** Separate read-only trash inventory. No revision or private file access. */
+    public function trash(?string $after=null): array
+    {
+        if ($after!==null && !preg_match('/\A[0-9a-f]{32}\z/D',$after)) throw new \InvalidArgumentException('contents.identity.invalid');
+        $generation=$this->structureGeneration();
+        $query=$this->connection->createQueryBuilder()
+            ->select('c.id','c.kind','c.content_key','t.batch_id','t.deleted_at')
+            ->from('symsvel_content_trash','t')->innerJoin('t','symsvel_contents','c','c.id = t.content_id')
+            ->orderBy('c.id','ASC')->setMaxResults(101);
+        if ($after!==null) $query->where('c.id > :after')->setParameter('after',$after);
+        $rows=$query->executeQuery()->fetchAllAssociative();
+        $more=count($rows)>100;
+        $rows=$this->withTitles(array_slice($rows,0,100));
+        if ($generation!==$this->structureGeneration()) throw new \DomainException('contents.structure.conflict');
+        return ['generation'=>$generation,'items'=>$rows,'next'=>$more?$rows[count($rows)-1]['id']:null];
+    }
+
+    /** Restore one deletion batch as drafts, without restoring public exposure. */
+    public function restoreTrash(string $id,int $expected): int
+    {
+        return $this->connection->transactional(function () use ($id,$expected): int {
+            $next=$this->reserveStructure($expected);
+            $row=$this->connection->fetchAssociative(
+                'SELECT c.kind,c.content_key,p.parent_id FROM symsvel_content_trash t JOIN symsvel_contents c ON c.id=t.content_id
+                 LEFT JOIN symsvel_content_positions p ON p.content_id=c.id WHERE t.content_id=? AND t.batch_id=?',[$id,$id]);
+            if ($row===false) throw new \DomainException('contents.locale.not_found');
+            if ($row['content_key']!==null) throw new \InvalidArgumentException('contents.structure.invalid');
+            $parent=$row['parent_id'];
+            if ($parent!==null && $this->structureEntry($parent)===null) $parent=null;
+            $this->assertParent($row['kind'],$parent,$id);
+            $this->connection->delete('symsvel_content_trash',['batch_id'=>$id]);
+            $siblings=array_values(array_filter($this->siblings($row['kind'],$parent),static fn(string $item):bool=>$item!==$id));
+            $this->writePositions([...$siblings,$id],$parent);
             return $next;
         });
     }
@@ -204,9 +311,9 @@ final class ContentRepository
             throw new \InvalidArgumentException('contents.identity.invalid');
         }
         $query = $this->connection->createQueryBuilder()->select('id', 'kind', 'content_key')
-            ->from('symsvel_contents')->orderBy('id', 'ASC')->setMaxResults(100);
+            ->from('symsvel_contents')->where('NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id = symsvel_contents.id)')->orderBy('id', 'ASC')->setMaxResults(100);
         if ($after !== null) {
-            $query->where('id > :after')->setParameter('after', $after);
+            $query->andWhere('id > :after')->setParameter('after', $after);
         }
         return $query->executeQuery()->fetchAllAssociative();
     }
@@ -247,7 +354,7 @@ final class ContentRepository
         if (!preg_match('/\A[0-9a-f]{32}\z/D', $id)) {
             throw new \InvalidArgumentException('contents.identity.invalid');
         }
-        $row = $this->connection->fetchAssociative('SELECT id, kind, content_key FROM symsvel_contents WHERE id = ?', [$id]);
+        $row = $this->connection->fetchAssociative('SELECT id, kind, content_key FROM symsvel_contents WHERE id = ? AND NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id = symsvel_contents.id)', [$id]);
         return $row === false ? null : $row;
     }
 
@@ -276,6 +383,7 @@ final class ContentRepository
     public function addLocale(string $id, string $locale, string $slug): void
     {
         self::identity($id, $locale);
+        if ($this->isTrashed($id)) throw new \DomainException('contents.locale.not_found');
         if (strlen($slug) > 160 || !preg_match('/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/D', $slug)) {
             throw new \InvalidArgumentException('contents.slug.invalid');
         }
@@ -339,7 +447,7 @@ final class ContentRepository
     {
         self::identity($id, $locale);
         $row = $this->connection->fetchAssociative(
-            'SELECT generation, published_revision, draft_revision FROM symsvel_content_locales WHERE content_id = ? AND locale = ?',
+            'SELECT generation, published_revision, draft_revision FROM symsvel_content_locales WHERE content_id = ? AND locale = ? AND NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id = symsvel_content_locales.content_id)',
             [$id, $locale],
         );
         if ($row === false) {
@@ -539,7 +647,7 @@ final class ContentRepository
     {
         self::identity($id, $locale);
         $row = $this->connection->fetchAssociative(
-            'SELECT r.* FROM symsvel_content_locales l JOIN symsvel_content_revisions r ON r.content_id = l.content_id AND r.locale = l.locale AND r.revision = l.published_revision WHERE l.content_id = ? AND l.locale = ?',
+            'SELECT r.* FROM symsvel_content_locales l JOIN symsvel_content_revisions r ON r.content_id = l.content_id AND r.locale = l.locale AND r.revision = l.published_revision WHERE l.content_id = ? AND l.locale = ? AND NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id = l.content_id)',
             [$id, $locale],
         );
         return $row === false ? null : $row;
@@ -577,7 +685,7 @@ final class ContentRepository
             throw new \InvalidArgumentException('contents.revision.invalid');
         }
         $row = $this->connection->fetchAssociative(
-            'SELECT * FROM symsvel_content_revisions WHERE content_id = ? AND locale = ? AND revision = ?',
+            'SELECT * FROM symsvel_content_revisions WHERE content_id = ? AND locale = ? AND revision = ? AND NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id = symsvel_content_revisions.content_id)',
             [$id, $locale, $revision],
         );
         return $row === false ? null : $row;
