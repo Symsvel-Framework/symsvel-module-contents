@@ -140,7 +140,7 @@
   async function showTab(value:'info'|'section'|'page') {
     if(!detail||dirty||newIdentity)return;
     detailTab=value;moving=false;
-    if(value!=='info')await list(value,detail.id);
+    if(value!=='info'){await loadDetail(detail.id);await list(value,detail.id);}
   }
   async function back() {
     if(detail?.parent_id){
@@ -204,7 +204,7 @@
       form = { title:saved.title, body:saved.body, seo_title:saved.seo_title, seo_description:saved.seo_description };
       followSeoTitle=!saved.seo_title||saved.seo_title===saved.title;
       faqItems = (saved.faq_items ?? []).map(item=>({...item}));
-      attached = (saved.attachments ?? []).map(item=>({...item}));
+      attached = (saved.attachments ?? []).filter(item=>item.id!==saved?.cover_id).map(item=>({...item}));
       coverId=saved.cover_id??null;
       cover=saved.cover??null;
     }
@@ -235,13 +235,14 @@
   }
   function attach(item:DocumentItem) {
     const candidate=available.find(doc=>doc.id===item.id);
-    if(context.canEdit && candidate && attached.length<50 && !attached.some(doc=>doc.id===candidate.id))attached=[...attached,candidate];
+    if(context.canEdit && candidate && candidate.id!==coverId && attached.length<50 && !attached.some(doc=>doc.id===candidate.id))attached=[...attached,candidate];
   }
   function chooseCover(item:DocumentItem) {
     const candidate=available.find(doc=>doc.id===item.id);
     if(!context.canEdit||!supportsCover||!candidate||!isCoverImage(candidate))return;
     if(previewDocument?.id===coverId)previewDocument=null;
     cover=candidate;coverId=candidate.id;
+    attached=attached.filter(doc=>doc.id!==candidate.id);
   }
   function removeCover() {
     if(!context.canEdit||!supportsCover)return;
@@ -458,8 +459,8 @@
         </div>
         {#if detail.kind==='section'&&!detail.content_key&&!newIdentity}
           <nav class="actions tabs" aria-label={t('sectionTabs')}>
-            {#each ['info','section','page'] as value}
-              <Button variant={detailTab===value?'primary':'secondary'} aria-pressed={detailTab===value} disabled={busy||dirty||moving} onclick={()=>run(()=>showTab(value as 'info'|'section'|'page'))}>{t('sectionTab.'+value)}</Button>
+            {#each (['info','section','page'] as const) as value}
+              <Button variant={detailTab===value?'primary':'secondary'} aria-pressed={detailTab===value} disabled={busy||dirty||moving} onclick={()=>run(()=>showTab(value as 'info'|'section'|'page'))}>{t('sectionTab.'+value)}{#if value!=='info'} <span class="child-count">{detail.child_counts?.[value]??0}</span>{/if}</Button>
             {/each}
           </nav>
         {/if}
@@ -526,7 +527,7 @@
             {#if coverId}<Button variant="secondary" disabled={busy||!context.canEdit||pendingLocale} onclick={removeCover}>{t('removeCover')}</Button>{/if}
             <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale} onUpload={file=>uploadDocument(file,true)}/>
             <h3>{t('chooseCover')}</h3>
-            <DocumentSelector documents={available.filter(isCoverImage)} selectedId={coverId} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale} onSelect={chooseCover}/>
+            <DocumentSelector documents={available.filter(isCoverImage)} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} selectedId={coverId} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale} onSelect={chooseCover}/>
             {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
           </section>
         {/if}
@@ -602,9 +603,9 @@
             <div class="media-content">
               {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
               <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
-              <DocumentSelector documents={available.filter(item=>isCoverImage(item)&&!attached.some(doc=>doc.id===item.id))} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
+              <DocumentSelector documents={available.filter(item=>isCoverImage(item)&&item.id!==coverId&&!attached.some(doc=>doc.id===item.id))} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
               <EditorialMediaList items={attached.filter(isCoverImage)} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
-                heading={t('attachedImages')} empty={t('noImages')} onPreview={preview} onRemove={detach} onMove={reorderMedia}/>
+                heading={t('attachedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} onRemove={detach} onMove={reorderMedia}/>
             </div>
           </details>
           {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
@@ -691,6 +692,7 @@
   input,select,textarea { padding:0.5rem; border:1px solid var(--bo-border); border-radius:6px; background:var(--bo-surface); color:var(--bo-text); min-width:0; }
   textarea { width:100%; box-sizing:border-box; }
   .cover-field { gap:0.75rem; }
+  .child-count{display:inline-block;margin-inline-start:.35rem;border-radius:999px;padding:.1rem .5rem;background:color-mix(in srgb,currentColor 12%,transparent);font-variant-numeric:tabular-nums;}
   .cover-preview { min-width:0; overflow-wrap:anywhere; }
   .cover-preview :global(img) { display:block; width:100%; max-height:16rem; object-fit:contain; border-radius:8px; background:var(--bo-surface-muted); }
   .strategy {display:flex;align-items:center;gap:.5rem;}

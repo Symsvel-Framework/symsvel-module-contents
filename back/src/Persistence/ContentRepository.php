@@ -259,6 +259,22 @@ final class ContentRepository
         });
     }
 
+    /** Exact direct active child counts, independent of list pagination and locale. */
+    public function childCounts(string $id): array
+    {
+        $entry=$this->structureEntry($id);
+        $counts=['section'=>0,'page'=>0];
+        if ($entry===null || $entry['kind']!=='section' || $entry['content_key']!==null) return $counts;
+        $rows=$this->connection->fetchAllAssociative(
+            'SELECT c.kind, COUNT(*) AS total FROM symsvel_content_positions p
+             JOIN symsvel_contents c ON c.id=p.content_id
+             WHERE p.parent_id=? AND c.kind IN (?,?) AND c.content_key IS NULL
+             AND NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id=c.id)
+             GROUP BY c.kind',[$id,'section','page']);
+        foreach ($rows as $row) $counts[$row['kind']]=(int)$row['total'];
+        return $counts;
+    }
+
     /** Read one sibling collection with keyset pagination. Declared identities retain their dedicated catalogue. */
     public function structure(string $kind, ?string $parent, ?string $after = null): array
     {
@@ -498,6 +514,9 @@ final class ContentRepository
             $selected = $attachments ?? ($source === null ? [] : $this->attachmentIds($id, $locale, $source));
             // Omission preserves the previous cover; explicit null removes it.
             $selectedCover = $cover === false ? ($source === null ? null : $this->coverId($id, $locale, $source)) : $cover;
+            // A cover is a dedicated media role, not a second gallery entry.
+            self::assertAttachmentList($selected);
+            if ($selectedCover !== null) $selected = array_values(array_filter($selected,static fn (string $upload):bool=>$upload!==$selectedCover));
             // Reserve the next generation with a compare-and-swap before inserting the revision.
             $this->compareAndSwap($id, $locale, $expectedGeneration, [
                 'generation' => $next, 'draft_revision' => $next,
@@ -580,6 +599,7 @@ final class ContentRepository
              JOIN symsvel_content_uploads u ON u.id = r.upload_id AND u.content_id = r.content_id AND u.locale = r.locale
              JOIN symsvel_documents d ON d.id = u.document_id
              WHERE r.content_id = ? AND r.locale = ? AND r.revision = ? AND d.visibility = ? AND d.state = ?
+             AND NOT EXISTS (SELECT 1 FROM symsvel_content_revision_covers cv WHERE cv.content_id=r.content_id AND cv.locale=r.locale AND cv.revision=r.revision AND cv.upload_id=r.upload_id)
              ORDER BY r.sort_order',
             [$id, $locale, $revision, 'private', 'ready'],
         );
@@ -589,17 +609,24 @@ final class ContentRepository
         ], $rows);
     }
 
-    private function insertAttachments(string $id, string $locale, int $revision, array $attachments): void
+    private static function assertAttachmentList(array $attachments): void
     {
         if (!array_is_list($attachments) || count($attachments) > 50) {
             throw new \InvalidArgumentException('contents.documents.invalid');
         }
         $seen = [];
-        foreach ($attachments as $position => $upload) {
+        foreach ($attachments as $upload) {
             if (!is_string($upload) || !preg_match('/\A[0-9a-f]{32}\z/D', $upload) || isset($seen[$upload])) {
                 throw new \InvalidArgumentException('contents.documents.invalid');
             }
             $seen[$upload] = true;
+        }
+    }
+
+    private function insertAttachments(string $id, string $locale, int $revision, array $attachments): void
+    {
+        self::assertAttachmentList($attachments);
+        foreach ($attachments as $position => $upload) {
             if ($this->connection->fetchOne(
                 'SELECT u.id FROM symsvel_content_uploads u JOIN symsvel_documents d ON d.id = u.document_id
                  WHERE u.id = ? AND u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ?',

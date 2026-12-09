@@ -85,7 +85,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Symsvel-Framework/symsvel-module-documents
-          ref: v1.0.0
+          ref: 2eab22a5a5a9800071c82a1e70ca9fc94f247ba6
           path: documents-native
       - uses: actions/checkout@v4
         with:

@@ -63,6 +63,23 @@ final class ContentStructureTest extends TestCase
         self::assertSame($declared,$r->findByKey('project.declared')['id']);
     }
 
+    public function testDirectChildCountsIgnorePaginationGrandchildrenAndTrash(): void
+    {
+        $r=$this->repository;
+        $root=$r->create('section');
+        $sub=$r->create('section',null,$root);
+        $r->create('page',null,$sub);
+        $ids=[];
+        for ($i=0;$i<102;++$i) $ids[]=$r->create('page',null,$root);
+        self::assertSame(['section'=>1,'page'=>102],$r->childCounts($root));
+        self::assertCount(100,$r->structure('page',$root)['items']);
+        $r->move($ids[0],null,null,$r->structureGeneration());
+        $r->delete($ids[1],'trash',null,$r->structureGeneration());
+        self::assertSame(['section'=>1,'page'=>100],$r->childCounts($root));
+        $r->restoreTrash($ids[1],$r->structureGeneration());
+        self::assertSame(['section'=>1,'page'=>101],$r->childCounts($root));
+    }
+
     public function testRejectsCyclesWrongParentsDeclaredContentAndStaleWritesAtomically(): void
     {
         $r = $this->repository;
