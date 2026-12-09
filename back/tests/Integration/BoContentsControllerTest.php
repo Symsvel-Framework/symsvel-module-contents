@@ -164,6 +164,78 @@ final class BoContentsControllerTest extends TestCase
         self::assertSame([], $this->exposure->publicLinks('front', 'fr', [$id]));
     }
 
+    public function testPublicHierarchyUsesOnlyExactPublishedLinksAndKeepsIndependentExposure(): void
+    {
+        $r = $this->repository;
+        $root = $r->create('section');
+        $sub = $r->create('section',null,$root);
+        $first = $r->create('page',null,$root);
+        $second = $r->create('page',null,$root);
+        $draft = $r->create('page',null,$root);
+        $hidden = $r->create('page',null,$root);
+        $wrongScope = $r->create('page',null,$root);
+        $wrongLocale = $r->create('page',null,$root);
+        foreach ([$root=>'Root',$sub=>'Sub',$first=>'First',$second=>'Second',$draft=>'Draft secret',$hidden=>'Hidden secret',$wrongScope=>'App only'] as $id=>$title) {
+            $r->addLocale($id,'fr','page-'.$id);
+            $r->saveDraft($id,'fr',0,$title,'<p>Text</p>');
+            if ($id !== $draft) $r->publish($id,'fr',1,1);
+            if ($id !== $hidden) $this->exposure->change($id,$id === $wrongScope ? 'app' : 'front','public',0);
+        }
+        $r->addLocale($wrongLocale,'en','other-language');
+        $r->saveDraft($wrongLocale,'en',0,'English secret','<p>Text</p>');
+        $r->publish($wrongLocale,'en',1,1);
+        $this->exposure->change($wrongLocale,'front','public',0);
+        $r->saveDraft($first,'fr',2,'Unpublished title','<p>New draft</p>');
+        $r->move($second,$root,$first,$r->structureGeneration());
+        $controller = new PublicContentsController($this->exposure);
+        $response = $controller->page('front','fr','page-'.$root);
+        self::assertSame(200,$response->getStatusCode());
+        $nav = json_decode($response->getContent(),true)['data']['navigation'];
+        self::assertNull($nav['parent']);
+        self::assertSame([$sub],array_column($nav['sections']['items'],'id'));
+        self::assertSame([$second,$first],array_column($nav['articles']['items'],'id'));
+        self::assertSame(['Second','First'],array_column($nav['articles']['items'],'title'));
+        self::assertNull($nav['articles']['next']);
+        foreach ([$draft,$hidden,$wrongScope,$wrongLocale] as $secret) self::assertStringNotContainsString($secret,$response->getContent());
+        $child = $controller->page('front','fr','page-'.$first);
+        self::assertSame($root,json_decode($child->getContent(),true)['data']['navigation']['parent']['id']);
+        self::assertSame(404,$controller->children(Request::create('/'),'app','fr',$root,'page')->getStatusCode());
+        self::assertSame(404,$controller->children(Request::create('/'),'front','fr',$first,'page')->getStatusCode());
+        self::assertSame(400,$controller->children(Request::create('/?offset=-1'),'front','fr',$root,'page')->getStatusCode());
+        $this->exposure->change($root,'front','hidden',1);
+        self::assertSame(404,$controller->children(Request::create('/'),'front','fr',$root,'page')->getStatusCode());
+        $child = $controller->page('front','fr','page-'.$first);
+        self::assertSame(200,$child->getStatusCode());
+        self::assertNull(json_decode($child->getContent(),true)['data']['navigation']['parent']);
+        self::assertSame([$first=>['title'=>'First','slug'=>'page-'.$first]],$this->exposure->publicLinks('front','fr',[$first]));
+    }
+
+    public function testPublicChildPaginationIsBoundedAndOrdered(): void
+    {
+        $r=$this->repository;
+        $root=$r->create('section');
+        $r->addLocale($root,'fr','root-pagination');
+        $r->saveDraft($root,'fr',0,'Root','');
+        $r->publish($root,'fr',1,1);
+        $this->exposure->change($root,'front','public',0);
+        $ids=[];
+        for ($i=0;$i<52;$i++) {
+            $id=$r->create('page',null,$root);
+            $r->addLocale($id,'fr','child-'.$i);
+            $r->saveDraft($id,'fr',0,'Child '.$i,'');
+            $r->publish($id,'fr',1,1);
+            $this->exposure->change($id,'front','public',0);
+            $ids[]=$id;
+        }
+        $controller=new PublicContentsController($this->exposure);
+        $first=json_decode($controller->children(Request::create('/'),'front','fr',$root,'page')->getContent(),true)['data'];
+        $second=json_decode($controller->children(Request::create('/?offset=50'),'front','fr',$root,'page')->getContent(),true)['data'];
+        self::assertSame(array_slice($ids,0,50),array_column($first['items'],'id'));
+        self::assertSame(50,$first['next']);
+        self::assertSame(array_slice($ids,50),array_column($second['items'],'id'));
+        self::assertNull($second['next']);
+    }
+
     public function testDeclaredScopeAndProviderRemovalFailClosed(): void
     {
         $id = $this->repository->create('legal', 'project.terms');
