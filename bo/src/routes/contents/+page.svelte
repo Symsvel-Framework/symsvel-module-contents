@@ -469,10 +469,11 @@
         {/if}
       </Modal>
     {/if}
-    {#if MenuSelector&&menuReadable&&!detail.content_key&&(detail.kind==='section'||(detail.kind==='page'&&detail.parent_id===null)||detail.kind==='legal')}
+    {#if MenuSelector&&menuReadable&&!detail.content_key&&(detail.kind==='section'||detail.kind==='page'||detail.kind==='legal')}
       <section class="panel">
         {#key detail.id}<MenuSelector contentId={detail.id} disabled={busy||moving||!context.canEdit}/>{/key}
         <small>{t('menuSaveSeparate')}</small>
+        {#if detail.kind==='page'&&detail.parent_id!==null}<small>{t('attachedMenuHint')}</small>{/if}
       </section>
     {/if}
     <section class="panel">

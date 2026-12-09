@@ -147,5 +147,6 @@ export default {
   "coverUnavailable": "The referenced cover is unavailable.",
   "chooseCover": "Choose an uploaded image",
   "viewCover": "View cover",
-  "removeCover": "Remove cover"
+  "removeCover": "Remove cover",
+  "attachedMenuHint": "An attached article is browsed from its section. Existing menu links remain available and can be removed; no new direct membership is offered."
 } as const;

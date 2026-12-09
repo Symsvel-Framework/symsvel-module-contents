@@ -44,6 +44,15 @@ final readonly class ContentExposure
         return $result;
     }
 
+    /** Menu membership eligibility is not public exposure. Existing links remain valid. */
+    public function menuScopes(string $id): array
+    {
+        $settings = $this->settings($id);
+        $entry = $this->repository->structureEntry($id);
+        $attached = $entry !== null && $entry['kind'] === 'page' && $entry['parent_id'] !== null;
+        return array_map(static fn (array $scope): bool => !$attached && $scope['eligible'] === true, $settings);
+    }
+
     public function change(string $id, string $scope, string $visibility, int $expected): int
     {
         if (!in_array($scope, ['app', 'front'], true)

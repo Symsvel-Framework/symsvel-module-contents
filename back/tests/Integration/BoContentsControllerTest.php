@@ -210,6 +210,26 @@ final class BoContentsControllerTest extends TestCase
         self::assertSame([$first=>['title'=>'First','slug'=>'page-'.$first]],$this->exposure->publicLinks('front','fr',[$first]));
     }
 
+    public function testAttachedArticleMenuEligibilityDoesNotChangeExposure(): void
+    {
+        $r=$this->repository;
+        $section=$r->create('section');
+        $article=$r->create('page');
+        $r->addLocale($article,'fr','menu-article');
+        $r->saveDraft($article,'fr',0,'Article','<p>Text</p>');
+        $r->publish($article,'fr',1,1);
+        $this->exposure->change($article,'front','public',0);
+        self::assertSame(['app'=>true,'front'=>true],$this->exposure->menuScopes($article));
+        $r->move($article,$section,null,$r->structureGeneration());
+        self::assertSame(['app'=>false,'front'=>false],$this->exposure->menuScopes($article));
+        self::assertTrue($this->exposure->settings($article)['front']['eligible']);
+        self::assertSame('Article',$this->exposure->byId('front','fr',$article)['title']);
+        self::assertSame([$article=>['title'=>'Article','slug'=>'menu-article']],$this->exposure->publicLinks('front','fr',[$article]));
+        self::assertSame(['app'=>true,'front'=>true],$this->exposure->menuScopes($section));
+        $r->move($article,null,null,$r->structureGeneration());
+        self::assertSame(['app'=>true,'front'=>true],$this->exposure->menuScopes($article));
+    }
+
     public function testPublicChildPaginationIsBoundedAndOrdered(): void
     {
         $r=$this->repository;

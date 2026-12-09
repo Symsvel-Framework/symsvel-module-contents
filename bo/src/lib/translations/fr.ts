@@ -147,5 +147,6 @@ export default {
   "coverUnavailable": "La couverture référencée n’est plus disponible.",
   "chooseCover": "Choisir une image déjà importée",
   "viewCover": "Voir la couverture",
-  "removeCover": "Retirer la couverture"
+  "removeCover": "Retirer la couverture",
+  "attachedMenuHint": "Un article rattaché se consulte depuis sa rubrique. Les liens de menus déjà enregistrés restent disponibles et peuvent être retirés ; aucune nouvelle association directe n’est proposée."
 } as const;
