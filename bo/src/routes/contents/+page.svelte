@@ -11,6 +11,7 @@
   import EditorialDestination from '../../EditorialDestination.svelte';
   import Button from '../../../../components/Button.svelte';
   import Alert from '../../../../components/Alert.svelte';
+  import Modal from '../../../../components/Modal.svelte';
   import RichTextEditor from '../../../../components/RichTextEditor.svelte';
   import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, type Kind, type Scope, type Structure, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext } from '../../presentation';
 
@@ -460,14 +461,13 @@
           {/if}
         {/if}
       </section>
-      {#if previewDocument}<section class="panel">
+      <Modal open={previewDocument!==null} title={t('viewDocument')} onClose={()=>previewDocument=null}>
         {#if previewDocument}
           {#key previewDocument.id}
             <DocumentViewer document={previewDocument} language={$uiLanguage} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onDownload={downloadDocument}/>
           {/key}
-          <Button variant="secondary" onclick={()=>previewDocument=null}>{t('closeDocument')}</Button>
         {/if}
-      </section>{/if}
+      </Modal>
     {/if}
     {#if MenuSelector&&menuReadable&&!detail.content_key&&(detail.kind==='section'||(detail.kind==='page'&&detail.parent_id===null)||detail.kind==='legal')}
       <section class="panel">

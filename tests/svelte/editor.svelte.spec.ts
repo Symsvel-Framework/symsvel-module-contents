@@ -45,7 +45,7 @@ describe('rendered editorial collection',()=>{
 
 import EditorialDestination from './EditorialDestination.svelte';
 import {boApi} from '../../api/session';
-vi.mock('../../api/session',()=>({boApi:vi.fn()}));
+vi.mock('../../api/session',()=>({boApi:vi.fn(),boApiBlob:vi.fn()}));
 
 describe('rendered editorial destination',()=>{
   const row=(id:string,title:string,parent_id:string|null=null):StructureEntry=>({id,kind:'section',content_key:null,parent_id,sort_order:0,titles:{de:title}});
@@ -92,3 +92,52 @@ describe('rendered editorial destination',()=>{
     for(const mimeType of ['image/svg+xml','application/pdf','text/plain','image/png; charset=utf-8',''])expect(isCoverImage({mimeType})).toBe(false);
   });
  });
+
+import ContentsPage from './routes/contents/+page.svelte';
+import {setUiLanguage,setTranslationLanguage} from '../../api/locales';
+import {afterEach} from 'vitest';
+afterEach(()=>{setUiLanguage(null);setTranslationLanguage(null);});
+
+describe('actual BO cover form',()=>{
+  it('selects and removes a raster cover independently of attachments and saves the reference',async()=>{
+    setUiLanguage('en');
+    const id='a'.repeat(32),image={id:'b'.repeat(32),originalName:'cover.png',mimeType:'image/png',size:64,visibility:'private'};
+    const pdf={id:'c'.repeat(32),originalName:'manual.pdf',mimeType:'application/pdf',size:128,visibility:'private'};
+    const identity={id,kind:'section',content_key:null,parent_id:null,sort_order:0,titles:{en:'Section A'}};
+    let cover_id:string|null=null;
+    let generation=1;
+    const api=vi.mocked(boApi);
+    api.mockReset();
+    api.mockImplementation(async (path,init)=>{
+      if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'en',name:'English',primary:true,active:true,pre_open:false}],multilingual:false,canEdit:true,canPublish:true}};
+      if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:1,items:[identity],next:null}};
+      if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,locales:[{locale:'en',slug:'section-a',generation,draft_revision:generation,published_revision:null}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
+      if(path.includes('/revisions/'))return {data:{revision:generation,title:'Section A',body:'<p>Text</p>',seo_title:'',seo_description:'',faq_items:null,attachments:[],cover_id,cover:cover_id?image:null}};
+      if(path.endsWith('/history'))return {data:[]};
+      if(path.endsWith('/documents'))return {data:[image,pdf]};
+      if(path.endsWith('/draft')&&init?.method==='PUT'){
+        const body=JSON.parse(String(init.body));
+        cover_id=body.cover_id;generation++;
+        return {data:{generation,draft_revision:generation}};
+      }
+      throw new Error('Unexpected request: '+path);
+    });
+    const screen=render(ContentsPage);
+    await screen.getByRole('button',{name:'Open',exact:true}).click();
+    const region=screen.getByRole('region',{name:'Cover image'});
+    await expect.element(region.getByText('cover.png',{exact:true})).toBeVisible();
+    expect(region.getByText('manual.pdf',{exact:true}).query()).toBeNull();
+    await region.getByRole('button',{name:'Select',exact:true}).click();
+    await expect.element(region.getByRole('button',{name:'Remove cover'})).toBeEnabled();
+    await expect.element(screen.getByText('No attachments.',{exact:true})).toBeVisible();
+    await screen.getByRole('button',{name:'Save draft'}).click();
+    await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
+    expect(cover_id).toBe(image.id);
+    const saved=api.mock.calls.find(([path,init])=>path.endsWith('/draft')&&init?.method==='PUT');
+    expect(JSON.parse(String(saved?.[1]?.body)).attachments).toEqual([]);
+    await region.getByRole('button',{name:'Remove cover'}).click();
+    await screen.getByRole('button',{name:'Save draft'}).click();
+    await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
+    expect(cover_id).toBeNull();
+  });
+});
