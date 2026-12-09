@@ -19,3 +19,5 @@ The privacy page retains the site's consent controls and contact. Reading or dow
 FR : les rubriques et articles publiés peuvent afficher une image de couverture. Elle correspond à la langue et à la révision consultées. EN: published sections and articles may display a cover image corresponding to the selected language and revision.
 
 FR : une rubrique publiée peut présenter des liens vers ses sous-rubriques et articles disponibles dans la langue choisie. Le lien vers la rubrique parente apparaît seulement si elle est également disponible. EN: a published section may list available subsections and articles in the selected language. A parent link appears only when the parent is also available.
+
+FR : une acceptation contractuelle exige une action explicite sur une version officielle déterminée ; elle n'est pas un consentement RGPD. Le module métier doit proposer le parcours et l'accès authentifié à la preuve. EN: contractual acceptance requires explicit action on a specific official version; it is not GDPR consent. The business module must provide the flow and authenticated access to evidence.

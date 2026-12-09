@@ -6,6 +6,7 @@ namespace SymSvel\Module\Contents;
 
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use SymSvel\Module\Contents\Controller\BoContentsController;
+use SymSvel\Module\Contents\Acceptance\ContentAcceptance;
 use SymSvel\Module\Contents\Controller\ContentsDocumentsController;
 use SymSvel\Module\Contents\Controller\PublicContentsController;
 use SymSvel\Module\Contents\Publication\ContentExposure;
@@ -24,6 +25,7 @@ final class ContentsBundle extends AbstractBundle
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
         $builder->register(ContentRepository::class)->setAutowired(true);
+        $builder->register(ContentAcceptance::class)->setAutowired(true);
         $builder->register(EditorialHtml::class);
         $builder->register(EditorialDocuments::class)->setAutowired(true);
         $builder->register(ContentsDocumentsController::class)->setAutowired(true)->addTag('controller.service_arguments');

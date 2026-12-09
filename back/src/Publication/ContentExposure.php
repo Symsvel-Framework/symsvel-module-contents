@@ -206,11 +206,12 @@ final readonly class ContentExposure
         }
         // Scope exposure and the published revision must be read in one SQL snapshot.
         $row = $this->connection->fetchAssociative(
-            'SELECT c.id, c.kind, c.content_key, l.slug, r.revision, r.title, r.body, r.seo_title, r.seo_description, r.faq_items
+            'SELECT c.id, c.kind, c.content_key, c.revision AS revision_mode, v.version_number, l.slug, r.revision, r.title, r.body, r.seo_title, r.seo_description, r.faq_items
              FROM symsvel_contents c
              JOIN symsvel_content_exposure e ON e.content_id = c.id
              JOIN symsvel_content_locales l ON l.content_id = c.id
              JOIN symsvel_content_revisions r ON r.content_id = l.content_id AND r.locale = l.locale AND r.revision = l.published_revision
+             LEFT JOIN symsvel_content_official_versions v ON v.content_id = r.content_id AND v.locale = r.locale AND v.revision = r.revision
              WHERE NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id = c.id) AND e.scope = ? AND e.visibility = ? AND l.locale = ? AND '.$column.' = ?',
             [$scope, 'public', $locale, $value],
         );
@@ -225,7 +226,10 @@ final readonly class ContentExposure
         }
         return [
             'id' => $row['id'], 'kind' => $row['kind'], 'locale' => $locale, 'slug' => $row['slug'],
-            'revision' => (int) $row['revision'], 'title' => $row['title'], 'body' => $body,
+            'revision' => (int) $row['revision'],
+            'versioning' => in_array($row['revision_mode'], [true, 1, '1', 't', 'true'], true),
+            'official_version' => $row['version_number'] === null ? null : (int) $row['version_number'],
+            'title' => $row['title'], 'body' => $body,
             'seo_title' => $row['seo_title'], 'seo_description' => $row['seo_description'], 'faq_items' => $faq,
             'attachments' => $this->repository->attachments($row['id'], $locale, (int) $row['revision']),
             'cover' => $this->repository->cover($row['id'], $locale, (int) $row['revision']),

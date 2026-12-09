@@ -9,6 +9,11 @@ use Doctrine\DBAL\Types\Types;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use SymSvel\Module\Contents\Editorial\EditorialDocuments;
+use SymSvel\Module\Contents\Editorial\EditorialHtml;
+use SymSvel\Module\Contents\Acceptance\AcceptanceSubject;
+use SymSvel\Module\Contents\Acceptance\ContentAcceptance;
+use DoctrineMigrations\Version20261209180000;
+use Psr\Log\NullLogger;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Documents\DocumentService;
 use SymSvel\Module\Documents\Document;
@@ -66,6 +71,77 @@ final class EditorialDocumentsTest extends TestCase
         $path = tempnam($this->root, 'upload-');
         file_put_contents($path, 'Editorial document.');
         return new UploadedFile($path, 'notice.txt', 'text/plain', UPLOAD_ERR_OK, true);
+    }
+
+    public function testAcceptanceEvidenceIsExplicitImmutableAndHolderScopedIncludingMedia(): void
+    {
+        $id = $this->page();
+        $this->contents->addLocale($id, 'en', 'terms-en');
+        $upload = $this->editorial->upload($id, 'fr', $this->file());
+        $otherUpload = $this->editorial->upload($id, 'fr', $this->file());
+        $service = new ContentAcceptance($this->connection, $this->contents, new EditorialHtml(), $this->documents);
+        $holder = new AcceptanceSubject('app', 'user-42');
+        $other = new AcceptanceSubject('app', 'user-43');
+        $otherContext = new AcceptanceSubject('bo', 'user-42');
+        $this->contents->saveAndPublish($id, 'fr', 0, 'First', '<p>Ordinary</p>', attachments:[$upload]);
+        self::assertNull($service->evidence($holder, $id, 'fr', 1));
+        try {
+            $service->accept($holder, $id, 'fr', 1, true);
+            self::fail('Ordinary publication cannot be accepted.');
+        } catch (\DomainException $error) {
+            self::assertSame('contents.acceptance.conflict', $error->getMessage());
+        }
+        $this->contents->setRevisionMode($id, true, $this->contents->revisionMode($id)['revision_generation']);
+        $this->contents->publish($id, 'fr', 2, 1);
+        try {
+            $service->accept($holder, $id, 'fr', 1, false);
+            self::fail('Explicit acceptance is required.');
+        } catch (\InvalidArgumentException $error) {
+            self::assertSame('contents.acceptance.invalid', $error->getMessage());
+        }
+        self::assertNull($service->evidence($holder, $id, 'fr', 1));
+        $proof = $service->accept($holder, $id, 'fr', 1, true);
+        self::assertSame(1, $proof['version_number']);
+        self::assertSame(1, $proof['snapshot']['revision']);
+        self::assertSame('<p>Ordinary</p>', $proof['snapshot']['body']);
+        self::assertMatchesRegularExpression('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/', $proof['accepted_at']);
+        self::assertSame($upload, $proof['snapshot']['attachments'][0]['id']);
+        self::assertSame(hash('sha256', 'Editorial document.'), $proof['snapshot']['attachments'][0]['sha256']);
+        self::assertSame($proof, $service->accept($holder, $id, 'fr', 1, true));
+        self::assertSame(3, $this->contents->state($id, 'fr')['generation']);
+        self::assertNull($service->evidence($other, $id, 'fr', 1));
+        self::assertNull($service->evidence($otherContext, $id, 'fr', 1));
+        self::assertNull($service->evidence($holder, $id, 'en', 1));
+        self::assertNull($service->openMedia($other, $id, 'fr', 1, $upload));
+        self::assertNull($service->openMedia($holder, $id, 'fr', 1, $otherUpload));
+
+        $this->contents->saveAndPublish($id, 'fr', 3, 'Second', '<p>Updated</p>', attachments:[$otherUpload]);
+        try {
+            $service->accept($other, $id, 'fr', 1, true);
+            self::fail('A superseded version cannot receive a new acceptance.');
+        } catch (\DomainException $error) {
+            self::assertSame('contents.acceptance.conflict', $error->getMessage());
+        }
+        $this->contents->setRevisionMode($id, false, $this->contents->revisionMode($id)['revision_generation'], true);
+        try {
+            $service->accept($holder, $id, 'fr', 2, true);
+            self::fail('Disabled versioning cannot receive a new acceptance.');
+        } catch (\DomainException $error) {
+            self::assertSame('contents.acceptance.conflict', $error->getMessage());
+        }
+        $this->contents->unpublish($id, 'fr', 5, 4);
+        $this->contents->delete($id, 'trash', null, $this->contents->structureGeneration());
+        self::assertSame($proof, $service->evidence($holder, $id, 'fr', 1));
+        self::assertNull($this->editorial->ownedDocument($id, 'fr', $upload));
+        $stream = $service->openMedia($holder, $id, 'fr', 1, $upload);
+        self::assertIsResource($stream);
+        try {
+            self::assertSame('Editorial document.', stream_get_contents($stream));
+        } finally {
+            fclose($stream);
+        }
+        $this->expectException(\Doctrine\Migrations\Exception\IrreversibleMigration::class);
+        (new Version20261209180000($this->connection, new NullLogger()))->down($this->connection->createSchemaManager()->introspectSchema());
     }
 
     public function testRevisionOwnershipHistoryAndRestrictiveDeletion(): void
