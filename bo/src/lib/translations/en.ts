@@ -172,5 +172,9 @@ export default {
   "trashMenus": "Retained menu links",
   "slugPreviewHint": "URL preview. The final slug is reserved and checked for uniqueness when saved.",
   "slugStableHint": "The saved URL remains stable if the title changes.",
-  "slugPreviewUnavailable": "Preview unavailable. The slug will be generated when saved."
+  "slugPreviewUnavailable": "Preview unavailable. The slug will be generated when saved.",
+  "chooseCoverFromGallery": "Select an image from the gallery as the cover.",
+  "mediaView": "View",
+  "mediaDelete": "Remove",
+  "mediaChooseCover": "Select as cover"
 } as const;

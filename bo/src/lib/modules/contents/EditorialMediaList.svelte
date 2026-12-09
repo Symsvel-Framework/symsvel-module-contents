@@ -3,9 +3,10 @@
   import DocumentViewer from '../documents/DocumentViewer.svelte';
   import type {DocumentItem} from '../documents/types';
   import {label,type Attachment} from './presentation';
-  let {items,language,busy,canEdit,heading,empty,onPreview,onRemove,onMove,loadPrivatePreview,maxPreviewBytes=0}:{
+  let {items,language,busy,canEdit,heading,empty,onPreview,onRemove,onMove,loadPrivatePreview,maxPreviewBytes=0,onChooseCover}:{
     items:Attachment[];language:string|null;busy:boolean;canEdit:boolean;heading:string;empty:string;
     loadPrivatePreview?:(item:DocumentItem,signal:AbortSignal)=>Promise<Blob>;maxPreviewBytes?:number;
+    onChooseCover?:(item:Attachment)=>void;
     onPreview:(item:Attachment)=>void;onRemove:(item:Attachment)=>void;onMove:(source:string,target:string,after:boolean)=>void;
   }=$props();
   let selected=$state<string|null>(null);
@@ -59,8 +60,9 @@
       {/if}
       <span class="filename">{item.originalName}</span>
       <div class="actions">
-        <Button variant="secondary" disabled={busy} onclick={()=>{clear();onPreview(item);}}>{t('viewDocument')}</Button>
-        <Button variant="secondary" disabled={busy||!canEdit} onclick={()=>{clear();onRemove(item);}}>{t('detach')}</Button>
+        <Button variant="secondary" disabled={busy} onclick={()=>{clear();onPreview(item);}}>{t('mediaView')}</Button>
+        <Button variant="secondary" disabled={busy||!canEdit} onclick={()=>{clear();onRemove(item);}}>{t('mediaDelete')}</Button>
+        {#if onChooseCover}<Button variant="secondary" disabled={busy||!canEdit} onclick={()=>{clear();onChooseCover?.(item);}}>{t('mediaChooseCover')}</Button>{/if}
       </div>
       {#if selected&&!pointer&&valid(item.id)}
         <div class="actions">
@@ -80,7 +82,7 @@
   .document-icon{display:grid;place-items:center;min-height:4rem;background:var(--bo-surface-muted);border-radius:8px;}
   .actions{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;}
   .filename{flex:1;overflow-wrap:anywhere;min-width:0;}
-  .media-top :global(.handle){cursor:grab;font-size:1.6rem;line-height:1;padding:.35rem .6rem;}
+  .media-top :global(.handle){cursor:grab;font-size:1.25rem;line-height:1;padding:.25rem .5rem;}
   .media-top :global(.handle:disabled){cursor:default;}
   .source{opacity:.55;}
   .before{box-shadow:inset 3px 0 0 var(--bo-primary);}

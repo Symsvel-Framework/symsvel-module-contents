@@ -237,29 +237,32 @@
     const candidate=available.find(doc=>doc.id===item.id);
     if(context.canEdit && candidate && candidate.id!==coverId && attached.length<50 && !attached.some(doc=>doc.id===candidate.id))attached=[...attached,candidate];
   }
-  function chooseCover(item:DocumentItem) {
-    const candidate=available.find(doc=>doc.id===item.id);
-    if(!context.canEdit||!supportsCover||!candidate||!isCoverImage(candidate))return;
+  function chooseCover(item:Attachment) {
+    const candidate=attached.find(doc=>doc.id===item.id);
+    if(busy||pendingLocale||!context.canEdit||!supportsCover||!candidate||!isCoverImage(candidate))return;
+    const former=cover;
     if(previewDocument?.id===coverId)previewDocument=null;
+    // Swap the previous cover into the selected image's position, preserving gallery order and capacity.
+    attached=attached.flatMap(doc=>doc.id===candidate.id
+      ? (former&&!attached.some(other=>other.id===former.id)?[former]:[])
+      : [doc]);
     cover=candidate;coverId=candidate.id;
-    attached=attached.filter(doc=>doc.id!==candidate.id);
   }
   function removeCover() {
-    if(!context.canEdit||!supportsCover)return;
+    if(busy||pendingLocale||!context.canEdit||!supportsCover)return;
     if(previewDocument?.id===coverId)previewDocument=null;
+    // Removing the cover releases it to the existing inventory, not the gallery.
+    if(cover&&!available.some(item=>item.id===cover?.id))available=[cover,...available];
     cover=null;coverId=null;
   }
-  async function uploadDocument(file:File,asCover=false) {
-    if(busy||!context.canEdit||!detail||!current||pendingLocale||(asCover&&!supportsCover))throw new Error(errorKey(null));
+  async function uploadDocument(file:File) {
+    if(busy||!context.canEdit||!detail||!current||pendingLocale||attached.length>=50)throw new Error(errorKey(null));
     busy=true;error='';notice=false;
     try {
       const data=new FormData();data.append('file',file);
       const result=(await boApi<{data:Attachment}>(documentPath(detail.id,current.locale),{method:'POST',body:data})).data;
       available=[result,...available.filter(item=>item.id!==result.id)];
-      if(asCover){
-        if(!isCoverImage(result))throw new Error(errorKey(null));
-        chooseCover(result);
-      }else attach(result);
+      attach(result);
       // Refresh the first page to keep cursor ordering canonical.
       await loadDocuments();
     } catch(cause) {error=errorKey(cause);throw cause;}
@@ -525,10 +528,7 @@
             {:else if coverId}<Alert kind="error">{t('coverUnavailable')}</Alert>
             {:else}<p>{t('noCover')}</p>{/if}
             {#if coverId}<Button variant="secondary" disabled={busy||!context.canEdit||pendingLocale} onclick={removeCover}>{t('removeCover')}</Button>{/if}
-            <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale} onUpload={file=>uploadDocument(file,true)}/>
-            <h3>{t('chooseCover')}</h3>
-            <DocumentSelector documents={available.filter(isCoverImage)} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} selectedId={coverId} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale} onSelect={chooseCover}/>
-            {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
+            {#if !coverId&&!pendingLocale}<small>{t('chooseCoverFromGallery')}</small>{/if}
           </section>
         {/if}
 {/if}
@@ -600,13 +600,13 @@
           </details>
           <details open={detail.kind!=='section'||attached.some(isCoverImage)}>
             <summary>{t('images')}</summary>
-            <div class="media-content">
+            <section class="media-content" aria-label={t('images')}>
               {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
               <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
               <DocumentSelector documents={available.filter(item=>isCoverImage(item)&&item.id!==coverId&&!attached.some(doc=>doc.id===item.id))} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
               <EditorialMediaList items={attached.filter(isCoverImage)} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
-                heading={t('attachedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} onRemove={detach} onMove={reorderMedia}/>
-            </div>
+                heading={t('attachedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} onRemove={detach} onMove={reorderMedia} onChooseCover={supportsCover?chooseCover:undefined}/>
+            </section>
           </details>
           {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
         </div>
@@ -683,7 +683,8 @@
   .media-groups summary {font-weight:600;cursor:pointer;}
   .media-content {padding-top:.75rem;}
   @media(max-width:850px) { .form-grid { grid-template-columns: minmax(0,1fr); } .form-main { grid-row:1; } }
-  .panel { display:grid; gap:1rem; padding:1.25rem; border:1px solid var(--bo-border); border-radius:14px; background:var(--bo-surface); }
+  .panel { display:grid; gap:.75rem; padding:1rem; border:1px solid var(--bo-border); border-radius:12px; background:var(--bo-surface); }
+  .panel h2,.panel h3,.panel p { margin-block:0; }
   .tabs { gap:0.5rem; }
   .breadcrumbs { font-size:0.9rem; }
   .actions,.entry { display:flex; flex-wrap:wrap; align-items:center; gap:0.75rem; }

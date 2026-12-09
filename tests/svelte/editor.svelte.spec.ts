@@ -126,7 +126,9 @@ describe('actual BO cover form',()=>{
     previewApi.mockResolvedValue(blob);
     const pdf={id:'c'.repeat(32),originalName:'manual.pdf',mimeType:'application/pdf',size:128,visibility:'private'};
     const identity={id,kind:'section',content_key:null,parent_id:null,sort_order:0,titles:{en:'Section A'}};
+    const second={...image,id:'d'.repeat(32),originalName:'second.png'};
     let cover_id:string|null=null;
+    let gallery=[image,second];
     let generation=1;
     const api=vi.mocked(boApi);
     api.mockReset();
@@ -134,12 +136,12 @@ describe('actual BO cover form',()=>{
       if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'en',name:'English',primary:true,active:true,pre_open:false}],multilingual:false,canEdit:true,canPublish:true}};
       if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:1,items:[identity],next:null}};
       if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,child_counts:{section:3,page:12},locales:[{locale:'en',slug:'section-a',generation,draft_revision:generation,published_revision:null}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
-      if(path.includes('/revisions/'))return {data:{revision:generation,title:'Section A',body:'<p>Text</p>',seo_title:'',seo_description:'',faq_items:null,attachments:[],cover_id,cover:cover_id?image:null}};
+      if(path.includes('/revisions/'))return {data:{revision:generation,title:'Section A',body:'<p>Text</p>',seo_title:'',seo_description:'',faq_items:null,attachments:gallery,cover_id,cover:cover_id===image.id?image:cover_id===second.id?second:null}};
       if(path.endsWith('/history'))return {data:[]};
-      if(path.endsWith('/documents'))return {data:[image,pdf]};
+      if(path.endsWith('/documents'))return {data:[image,second,pdf]};
       if(path.endsWith('/draft')&&init?.method==='PUT'){
         const body=JSON.parse(String(init.body));
-        cover_id=body.cover_id;generation++;
+        cover_id=body.cover_id;gallery=body.attachments.map((upload:string)=>[image,second].find(row=>row.id===upload)!);generation++;
         return {data:{generation,draft_revision:generation}};
       }
       throw new Error('Unexpected request: '+path);
@@ -149,15 +151,23 @@ describe('actual BO cover form',()=>{
     await expect.element(screen.getByRole('button',{name:'Subsections 3',exact:true})).toBeVisible();
     await expect.element(screen.getByRole('button',{name:'Articles 12',exact:true})).toBeVisible();
     const region=screen.getByRole('region',{name:'Cover image'});
-    await expect.element(region.getByText('cover.png',{exact:true})).toBeVisible();
-    expect(region.getByText('manual.pdf',{exact:true}).query()).toBeNull();
-    await region.getByRole('button',{name:'Select',exact:true}).click();
+    await expect.element(region.getByText('No cover.',{exact:true})).toBeVisible();
+    expect(region.getByText('cover.png',{exact:true}).query()).toBeNull();
+    expect(region.getByRole('button',{name:'Select',exact:true}).query()).toBeNull();
+    expect(region.getByRole('button',{name:'Upload',exact:true}).query()).toBeNull();
+    const images=screen.getByRole('region',{name:'Revision images',exact:true});
+    await images.getByRole('group',{name:'cover.png',exact:true}).getByRole('button',{name:'Select as cover',exact:true}).click();
     await expect.element(region.getByRole('button',{name:'Remove cover'})).toBeEnabled();
     await expect.element(region.getByRole('img',{name:'cover.png'}).first()).toBeVisible();
     await expect.poll(()=>document.querySelector<HTMLImageElement>('.cover-preview img')?.naturalWidth).toBe(1);
     expect(previewApi.mock.calls.some(([path])=>path===`/apibo/contents/${id}/en/documents/${image.id}/preview`)).toBe(true);
-    await screen.getByText('Images',{exact:true}).click();
-    expect(screen.getByRole('region',{name:'Revision images'}).getByText('cover.png',{exact:true}).query()).toBeNull();
+    expect(images.getByText('cover.png',{exact:true}).query()).toBeNull();
+    expect(screen.getByRole('region',{name:'Images',exact:true}).getByText('cover.png',{exact:true}).query()).toBeNull();
+    await images.getByRole('group',{name:'second.png',exact:true}).getByRole('button',{name:'Select as cover',exact:true}).click();
+    await expect.element(region.getByRole('img',{name:'second.png'})).toBeVisible();
+    await expect.element(images.getByRole('group',{name:'cover.png',exact:true})).toBeVisible();
+    expect(images.getByRole('group',{name:'second.png',exact:true}).query()).toBeNull();
+    await images.getByRole('group',{name:'cover.png',exact:true}).getByRole('button',{name:'Select as cover',exact:true}).click();
     await screen.getByText('Attachments',{exact:true}).click();
     await expect.element(screen.getByText('No attachments.',{exact:true})).toBeVisible();
     await screen.getByRole('button',{name:'Save draft'}).click();
@@ -165,7 +175,7 @@ describe('actual BO cover form',()=>{
     expect(cover_id).toBe(image.id);
     await expect.element(region.getByRole('img',{name:'cover.png'}).first()).toBeVisible();
     const saved=api.mock.calls.find(([path,init])=>path.endsWith('/draft')&&init?.method==='PUT');
-    expect(JSON.parse(String(saved?.[1]?.body)).attachments).toEqual([]);
+    expect(JSON.parse(String(saved?.[1]?.body)).attachments).toEqual([second.id]);
     await region.getByRole('button',{name:'Remove cover'}).click();
     await expect.poll(()=>document.querySelector('.cover-preview img')).toBeNull();
     await screen.getByRole('button',{name:'Save draft'}).click();
