@@ -1,5 +1,9 @@
 name: QA
-on: [push, pull_request]
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [dev, main]
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -8,5 +12,176 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
+          extensions: pdo_sqlite, fileinfo
+          coverage: none
       - run: composer install --no-interaction --prefer-dist
       - run: composer qa
+      - uses: actions/checkout@v4
+        with:
+          repository: Symsvel-Framework/symsvel-module-auth
+          ref: 0fe127762eca370870f5e848884dca0b6bdbcc52
+          path: auth-native
+      - name: Qualify native Auth acceptance adapter
+        env:
+          SYMSVEL_CONTENTS_NATIVE_AUTH: ${{ github.workspace }}/auth-native
+        run: vendor/bin/phpunit -c back/phpunit.xml.dist back/tests/Qualification/NativeAuthAcceptanceTest.php
+
+  database-matrix:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [postgres, mysql, mariadb]
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: symsvel_ci
+          POSTGRES_PASSWORD: symsvel_ci_only
+          POSTGRES_DB: symsvel_contents_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U symsvel_ci -d symsvel_contents_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: symsvel_ci_only
+          MYSQL_DATABASE: symsvel_contents_ci
+          MYSQL_USER: symsvel_ci
+          MYSQL_PASSWORD: symsvel_ci_only
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -psymsvel_ci_only"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mariadb:
+        image: mariadb:11.8
+        env:
+          MARIADB_ROOT_PASSWORD: symsvel_ci_only
+          MARIADB_DATABASE: symsvel_contents_ci
+          MARIADB_USER: symsvel_ci
+          MARIADB_PASSWORD: symsvel_ci_only
+        ports:
+          - 3307:3306
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: pdo_sqlite, pdo_pgsql, pdo_mysql, fileinfo
+          coverage: none
+      - run: composer install --no-interaction --prefer-dist
+      - name: Execute real database integration suite
+        env:
+          SYMSVEL_CONTENTS_TEST_ENGINE: ${{ matrix.engine }}
+          SYMSVEL_CONTENTS_TEST_PASSWORD: symsvel_ci_only
+        run: vendor/bin/phpunit -c back/phpunit.xml.dist --testsuite Integration
+
+  bo-integration:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Symsvel-Framework/symsvel-bo
+          ref: b31e2e7d1b496eee840cbcd1ed5bb14a93baef36
+          path: assembled
+      - uses: actions/checkout@v4
+        with:
+          repository: Symsvel-Framework/symsvel-module-documents
+          ref: 04b7cd4d0d403fe31139994276881e26df083bf0
+          path: documents-native
+      - uses: actions/checkout@v4
+        with:
+          repository: Symsvel-Framework/symsvel-module-menus
+          ref: 234e96a5f016eb2b92339f3bbddf5358292a9833
+          path: menus-native
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: assembled/package-lock.json
+      - name: Assemble BO sources using native module paths
+        run: |
+          mkdir -p assembled/src/lib/modules/contents/routes assembled/src/lib/translations/contents assembled/src/routes/contents
+          mkdir -p assembled/src/lib/modules/documents assembled/src/lib/translations/documents
+          cp -R documents-native/bo/src/lib/modules/documents/. assembled/src/lib/modules/documents/
+          cp -R documents-native/bo/src/lib/translations/. assembled/src/lib/translations/documents/
+          cp bo/src/lib/modules/contents/*.ts bo/src/lib/modules/contents/*.svelte assembled/src/lib/modules/contents/
+          cp tests/svelte/editor.svelte.spec.ts assembled/src/lib/modules/contents/
+          cp bo/src/lib/translations/*.ts assembled/src/lib/translations/contents/
+          cp -R bo/src/routes/contents assembled/src/lib/modules/contents/routes/
+          printf '<script lang="ts">import Page from "#lib/modules/contents/routes/contents/+page.svelte";</script>\n<Page />\n' > assembled/src/routes/contents/+page.svelte
+      - run: npm ci --no-audit --no-fund
+        working-directory: assembled
+      - run: npm run check
+        working-directory: assembled
+      - run: npx playwright install --with-deps chromium
+        working-directory: assembled
+      - run: npm run test:unit -- --run src/lib/modules/contents/editor.svelte.spec.ts
+        working-directory: assembled
+      - run: npm run build
+        working-directory: assembled
+        env:
+          PUBLIC_API_URL: https://api.example.test
+      - name: Assemble optional Menus selector
+        run: |
+          mkdir -p assembled/src/lib/modules/menus assembled/src/lib/translations/menus
+          cp menus-native/bo/src/lib/modules/menus/*.ts menus-native/bo/src/lib/modules/menus/*.svelte assembled/src/lib/modules/menus/
+          cp menus-native/bo/src/lib/translations/*.ts assembled/src/lib/translations/menus/
+      - run: npm run check
+        working-directory: assembled
+      - run: npm run build
+        working-directory: assembled
+        env:
+          PUBLIC_API_URL: https://api.example.test
+
+  public-svelte-integration:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [app, front]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: Symsvel-Framework/symsvel-${{ matrix.scope }}
+          ref: dev
+          path: assembled
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: assembled/package-lock.json
+      - name: Assemble public page like Tooling
+        env:
+          SCOPE: ${{ matrix.scope }}
+        run: |
+          mkdir -p assembled/src/lib/modules/contents/routes assembled/src/lib/translations/contents 'assembled/src/routes/pages/[locale]/[slug]'
+          cp "$SCOPE"/src/lib/modules/contents/* assembled/src/lib/modules/contents/
+          cp tests/svelte/public-cover.svelte.spec.ts assembled/src/lib/modules/contents/
+          if [ "$SCOPE" = app ]; then cp tests/svelte/profile-acceptances.svelte.spec.ts assembled/src/lib/modules/contents/; fi
+          cp "$SCOPE"/src/lib/translations/*.ts assembled/src/lib/translations/contents/
+          cp -R "$SCOPE"/src/routes/pages assembled/src/lib/modules/contents/routes/
+          printf '<script lang="ts">import ModulePage from "#lib/modules/contents/routes/pages/[locale]/[slug]/+page.svelte";</script>\n<ModulePage />\n' > 'assembled/src/routes/pages/[locale]/[slug]/+page.svelte'
+      - run: npm ci --no-audit --no-fund
+        working-directory: assembled
+      - run: npm run check
+        working-directory: assembled
+      - run: npx playwright install --with-deps chromium
+        working-directory: assembled
+      - run: npm run test:unit -- --run src/lib/modules/contents/public-cover.svelte.spec.ts
+        working-directory: assembled
+      - if: matrix.scope == 'app'
+        run: npm run test:unit -- --run src/lib/modules/contents/profile-acceptances.svelte.spec.ts
+        working-directory: assembled
+      - run: npm run build
+        working-directory: assembled
+        env:
+          PUBLIC_API_URL: https://api.example.test

@@ -1,0 +1,22 @@
+export default {
+  "loading": "Loading content…",
+  "unavailable": "This content is unavailable.",
+  "retry": "Try again",
+  "attachments": "Attachments",
+  "parentSection": "Parent section",
+  "subsections": "Subsections",
+  "articles": "Articles",
+  "more": "Show more",
+  "childrenUnavailable": "Could not load more content. Try again or reload the page.",
+  "acceptanceTitle": "My acceptances",
+  "acceptanceIntro": "Review the exact versions you accepted, including withdrawn content.",
+  "acceptanceEmpty": "No recorded acceptances.",
+  "acceptanceVersion": "Version",
+  "acceptanceDate": "Accepted on",
+  "acceptanceLanguage": "Language",
+  "acceptanceView": "View accepted document",
+  "acceptanceDownload": "Download",
+  "acceptanceClose": "Close",
+  "acceptanceUnavailable": "Unable to load your acceptances.",
+  "acceptanceRefresh": "Refresh"
+} as const;
