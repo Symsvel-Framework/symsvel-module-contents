@@ -102,6 +102,22 @@ final class EditorialDocumentsTest extends TestCase
         }
     }
 
+    public function testRevisionMediaOrderIsImmutableAndRestorable(): void
+    {
+        $id=$this->page();
+        $first=$this->editorial->upload($id,'fr',$this->file());
+        $second=$this->editorial->upload($id,'fr',$this->file());
+        $this->contents->saveDraft($id,'fr',0,'First','Body',attachments:[$first,$second]);
+        $this->contents->publish($id,'fr',1,1);
+        $this->contents->saveDraft($id,'fr',2,'Reordered','Body',attachments:[$second,$first]);
+        self::assertSame([$second,$first],array_column($this->contents->attachments($id,'fr',3),'id'));
+        self::assertSame([$first,$second],array_column($this->contents->attachments($id,'fr',1),'id'));
+        self::assertSame(1,(int)$this->contents->published($id,'fr')['revision']);
+        $this->contents->saveDraft($id,'fr',3,'Restored','Body',attachments:$this->contents->attachmentIds($id,'fr',1));
+        self::assertSame([$first,$second],$this->contents->attachmentIds($id,'fr',4));
+        self::assertSame([$second,$first],$this->contents->attachmentIds($id,'fr',3));
+    }
+
     public function testInvalidUploadAndPendingEvidenceNeverBecomeRevisionAttachments(): void
     {
         $id = $this->page();

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {editingLanguage,insertionBefore,isCoverImage,coverTypes,type StructureEntry,type EditorialContext} from './presentation';
+import {editingLanguage,insertionBefore,isCoverImage,coverTypes,reorderAttachments,type Attachment,type StructureEntry,type EditorialContext} from './presentation';
 
 describe('editorial collection and language context',()=>{
   const context:EditorialContext={multilingual:false,canEdit:true,canPublish:true,languages:[{iso_code:'de',name:'Deutsch',primary:true,active:true,pre_open:false},{iso_code:'fr',name:'Français',primary:false,active:false,pre_open:true}]};
@@ -129,6 +129,7 @@ describe('actual BO cover form',()=>{
     expect(region.getByText('manual.pdf',{exact:true}).query()).toBeNull();
     await region.getByRole('button',{name:'Select',exact:true}).click();
     await expect.element(region.getByRole('button',{name:'Remove cover'})).toBeEnabled();
+    await screen.getByText('Attachments',{exact:true}).click();
     await expect.element(screen.getByText('No attachments.',{exact:true})).toBeVisible();
     await screen.getByRole('button',{name:'Save draft'}).click();
     await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
@@ -182,6 +183,33 @@ describe('direct editorial creation and contextual history',()=>{
     await expect.element(screen.getByRole('button',{name:'View',exact:true})).toBeVisible();
     expect(api.mock.calls.some(([path])=>path.endsWith('/history'))).toBe(true);
     await screen.getByRole('button',{name:'Close',exact:true}).click();
-    await expect.element(screen.getByRole('dialog',{name:'Revision history'})).not.toBeVisible();
+    await expect.poll(()=>document.querySelector('dialog.drawer')?.hasAttribute('open')).toBe(false);
+  });
+});
+
+import EditorialMediaList from './EditorialMediaList.svelte';
+
+describe('revision media ordering',()=>{
+  const item=(id:string,mimeType:string):Attachment=>({id,originalName:id,mimeType,size:8,visibility:'private'});
+  const docs=[item('A.pdf','application/pdf'),item('X.png','image/png'),item('B.pdf','application/pdf'),item('Y.png','image/png')];
+  it('reorders one MIME group without changing the other and rejects cross-group drops',()=>{
+    expect(reorderAttachments(docs,'B.pdf','A.pdf',false).map(row=>row.id)).toEqual(['B.pdf','X.png','A.pdf','Y.png']);
+    expect(reorderAttachments(docs,'X.png','Y.png',true).map(row=>row.id)).toEqual(['A.pdf','Y.png','B.pdf','X.png']);
+    expect(reorderAttachments(docs,'X.png','A.pdf',false)).toEqual(docs);
+    expect(reorderAttachments(docs,'missing','A.pdf',false)).toEqual(docs);
+  });
+  it('supports keyboard positioning of selected images',async()=>{
+    const onMove=vi.fn();
+    const screen=render(EditorialMediaList,{items:docs.filter(isCoverImage),language:'en',busy:false,canEdit:true,heading:'Revision images',empty:'No images.',onPreview:vi.fn(),onRemove:vi.fn(),onMove});
+    await screen.getByRole('button',{name:'Move : Y.png'}).click();
+    await screen.getByRole('group',{name:'X.png'}).getByRole('button',{name:'Insert before'}).click();
+    expect(onMove).toHaveBeenCalledExactlyOnceWith('Y.png','X.png',false);
+  });
+  it('supports native drag handles and disables read-only reordering',async()=>{
+    const onMove=vi.fn();
+    const screen=render(EditorialMediaList,{items:docs.filter(row=>!isCoverImage(row)),language:'en',busy:false,canEdit:true,heading:'Revision documents',empty:'No attachments.',onPreview:vi.fn(),onRemove:vi.fn(),onMove});
+    await expect.element(screen.getByRole('button',{name:'Move : B.pdf'})).toHaveAttribute('draggable','true');
+    const readonly=render(EditorialMediaList,{items:docs.filter(isCoverImage),language:'en',busy:false,canEdit:false,heading:'Revision images',empty:'No images.',onPreview:vi.fn(),onRemove:vi.fn(),onMove});
+    await expect.element(readonly.getByRole('button',{name:'Move : X.png'})).toBeDisabled();
   });
 });

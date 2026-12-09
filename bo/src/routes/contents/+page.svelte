@@ -9,11 +9,12 @@
   import AdminLanguageBar from '../../../../components/AdminLanguageBar.svelte';
   import EditorialCollection from '../../EditorialCollection.svelte';
   import EditorialDestination from '../../EditorialDestination.svelte';
+  import EditorialMediaList from '../../EditorialMediaList.svelte';
   import Button from '../../../../components/Button.svelte';
   import Alert from '../../../../components/Alert.svelte';
   import Modal from '../../../../components/Modal.svelte';
   import RichTextEditor from '../../../../components/RichTextEditor.svelte';
-  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, type Kind, type Scope, type Structure, type StructureEntry, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext } from '../../presentation';
+  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, reorderAttachments, type Kind, type Scope, type Structure, type StructureEntry, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext } from '../../presentation';
 
   const menuComponents=import.meta.glob<Component<{contentId:string|null;disabled?:boolean}>>('../../../menus/ContentMenuSelector.svelte',{eager:true,import:'default'});
   // A Vite glob can be empty even though its inferred index signature is non-optional.
@@ -207,6 +208,15 @@
       await loadDocuments();
     } catch(cause) {error=errorKey(cause);throw cause;}
     finally {busy=false;}
+  }
+  function detach(item:Attachment) {
+    if(!context.canEdit||busy)return;
+    attached=attached.filter(doc=>doc.id!==item.id);
+    if(previewDocument?.id===item.id)previewDocument=null;
+  }
+  function reorderMedia(source:string,target:string,after:boolean) {
+    if(!context.canEdit||busy||pendingLocale)return;
+    attached=reorderAttachments(attached,source,target,after);
   }
   function preview(item:Attachment) {previewDocument=item;}
   async function loadPreview(item:DocumentItem,signal:AbortSignal) {
@@ -472,26 +482,30 @@
         <h2>{t('seo')}</h2>
         <label>{t('seoTitle')} <input bind:value={form.seo_title} maxlength="255" disabled={busy||!context.canEdit}/></label>
         <label>{t('seoDescription')} <textarea bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy||!context.canEdit}></textarea></label>
-        <h2>{t('attachments')}</h2>
-        <p>{t('attachHint')}</p>
-        {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
-        <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={documentAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
-        <DocumentSelector documents={available.filter(item=>!isCoverImage(item)&&!attached.some(doc=>doc.id===item.id))} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
-        <h2>{t('images')}</h2>
-        <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
-        <DocumentSelector documents={available.filter(item=>isCoverImage(item)&&!attached.some(doc=>doc.id===item.id))} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
-        {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
-        <h3>{t('attachedDocuments')}</h3>
-        {#if attached.length===0}<p>{t('noAttachments')}</p>{/if}
-        {#each attached as item (item.id)}
-          <div class="entry">
-            <span>{item.originalName}</span>
-            <div class="actions">
-              <Button variant="secondary" disabled={busy} onclick={()=>preview(item)}>{t('viewDocument')}</Button>
-              <Button variant="secondary" disabled={busy||!context.canEdit} onclick={()=>{attached=attached.filter(doc=>doc.id!==item.id);if(previewDocument?.id===item.id)previewDocument=null;}}>{t('detach')}</Button>
+        <div class="media-groups">
+          <details open={detail.kind!=='section'||attached.some(item=>!isCoverImage(item))}>
+            <summary>{t('attachments')}</summary>
+            <div class="media-content">
+              <p>{t('attachHint')}</p>
+              {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
+              <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={documentAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
+              <DocumentSelector documents={available.filter(item=>!isCoverImage(item)&&!attached.some(doc=>doc.id===item.id))} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
+              <EditorialMediaList items={attached.filter(item=>!isCoverImage(item))} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
+                heading={t('attachedDocuments')} empty={t('noAttachments')} onPreview={preview} onRemove={detach} onMove={reorderMedia}/>
             </div>
-          </div>
-        {/each}
+          </details>
+          <details open={detail.kind!=='section'||attached.some(isCoverImage)}>
+            <summary>{t('images')}</summary>
+            <div class="media-content">
+              {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
+              <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
+              <DocumentSelector documents={available.filter(item=>isCoverImage(item)&&!attached.some(doc=>doc.id===item.id))} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
+              <EditorialMediaList items={attached.filter(isCoverImage)} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
+                heading={t('attachedImages')} empty={t('noImages')} onPreview={preview} onRemove={detach} onMove={reorderMedia}/>
+            </div>
+          </details>
+          {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
+        </div>
         {#if dirty}<p>{t('unsaved')}</p>{/if}
         <div class="actions"><Button disabled={busy || !context.canEdit || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || !context.canPublish || dirty || current.draft_revision === null} onclick={() => run(publish)}>{t('publish')}</Button></div>
         {#if current.published_revision !== null}
@@ -558,8 +572,12 @@
   .form-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:1rem; align-items:start; }
   .form-sidebar,.form-main,.history-panel { display:grid; gap:1rem; min-width:0; align-content:start; }
   .panel { min-width:0; }
-  .form-heading .history-button { margin-inline-start:auto; }
-  .history-button :global(svg) { display:block; }
+  .form-heading :global(.history-button) { margin-inline-start:auto; }
+  .form-heading :global(.history-button svg) { display:block; }
+  .media-groups,.media-content {display:grid;gap:.75rem;min-width:0;}
+  .media-groups details {border:1px solid var(--bo-border);border-radius:8px;padding:.75rem;}
+  .media-groups summary {font-weight:600;cursor:pointer;}
+  .media-content {padding-top:.75rem;}
   @media(max-width:850px) { .form-grid { grid-template-columns: minmax(0,1fr); } .form-main { grid-row:1; } }
   .panel { display:grid; gap:1rem; padding:1.25rem; border:1px solid var(--bo-border); border-radius:14px; background:var(--bo-surface); }
   .tabs { gap:0.5rem; }

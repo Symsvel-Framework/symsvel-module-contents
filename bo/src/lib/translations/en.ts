@@ -153,5 +153,8 @@ export default {
   "newTranslation": "New translation",
   "saveBeforeMedia": "Save the draft first to add files and configure exposure.",
   "discardPending": "Discard unsaved changes?",
-  "images": "Images"
+  "images": "Images",
+  "attachedImages": "Revision images",
+  "noImages": "No images.",
+  "mediaReorderHint": "Drag items using their handles. With the keyboard, activate a handle then choose a destination. Save the draft to retain the order."
 } as const;

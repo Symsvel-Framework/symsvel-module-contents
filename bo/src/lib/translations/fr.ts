@@ -153,5 +153,8 @@ export default {
   "newTranslation": "Nouvelle traduction",
   "saveBeforeMedia": "Enregistrez d’abord le brouillon pour ajouter les fichiers et configurer la diffusion.",
   "discardPending": "Abandonner les modifications non enregistrées ?",
-  "images": "Images"
+  "images": "Images",
+  "attachedImages": "Images de la révision",
+  "noImages": "Aucune image.",
+  "mediaReorderHint": "Déplacez les éléments avec leur poignée. Au clavier, activez une poignée puis choisissez la destination. Enregistrez le brouillon pour conserver l’ordre."
 } as const;
