@@ -61,7 +61,7 @@ describe('rendered editorial collection',()=>{
 });
 
 import EditorialDestination from './EditorialDestination.svelte';
-import {boApi} from '../../api/session';
+import {boApi,boApiBlob} from '../../api/session';
 vi.mock('../../api/session',()=>({boApi:vi.fn(),boApiBlob:vi.fn()}));
 
 describe('rendered editorial destination',()=>{
@@ -118,7 +118,12 @@ afterEach(()=>{setUiLanguage(null);setTranslationLanguage(null);});
 describe('actual BO cover form',()=>{
   it('selects and removes a raster cover independently of attachments and saves the reference',async()=>{
     setUiLanguage('en');
-    const id='a'.repeat(32),image={id:'b'.repeat(32),originalName:'cover.png',mimeType:'image/png',size:64,visibility:'private'};
+    const png=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII='),char=>char.charCodeAt(0));
+    const blob=new Blob([png],{type:'image/png'});
+    const id='a'.repeat(32),image={id:'b'.repeat(32),originalName:'cover.png',mimeType:'image/png',size:blob.size,visibility:'private'};
+    const previewApi=vi.mocked(boApiBlob);
+    previewApi.mockReset();
+    previewApi.mockResolvedValue(blob);
     const pdf={id:'c'.repeat(32),originalName:'manual.pdf',mimeType:'application/pdf',size:128,visibility:'private'};
     const identity={id,kind:'section',content_key:null,parent_id:null,sort_order:0,titles:{en:'Section A'}};
     let cover_id:string|null=null;
@@ -146,14 +151,19 @@ describe('actual BO cover form',()=>{
     expect(region.getByText('manual.pdf',{exact:true}).query()).toBeNull();
     await region.getByRole('button',{name:'Select',exact:true}).click();
     await expect.element(region.getByRole('button',{name:'Remove cover'})).toBeEnabled();
+    await expect.element(region.getByRole('img',{name:'cover.png'})).toBeVisible();
+    await expect.poll(()=>document.querySelector<HTMLImageElement>('.cover-preview img')?.naturalWidth).toBe(1);
+    expect(previewApi.mock.calls.some(([path])=>path===`/apibo/contents/${id}/en/documents/${image.id}/preview`)).toBe(true);
     await screen.getByText('Attachments',{exact:true}).click();
     await expect.element(screen.getByText('No attachments.',{exact:true})).toBeVisible();
     await screen.getByRole('button',{name:'Save draft'}).click();
     await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
     expect(cover_id).toBe(image.id);
+    await expect.element(region.getByRole('img',{name:'cover.png'})).toBeVisible();
     const saved=api.mock.calls.find(([path,init])=>path.endsWith('/draft')&&init?.method==='PUT');
     expect(JSON.parse(String(saved?.[1]?.body)).attachments).toEqual([]);
     await region.getByRole('button',{name:'Remove cover'}).click();
+    await expect.poll(()=>document.querySelector('.cover-preview img')).toBeNull();
     await screen.getByRole('button',{name:'Save draft'}).click();
     await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
     expect(cover_id).toBeNull();

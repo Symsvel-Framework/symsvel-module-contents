@@ -515,7 +515,12 @@
             <p>{t('coverHint')}</p>
             {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
             {#if cover}
-              <div class="entry"><span>{cover.originalName}</span><Button variant="secondary" disabled={busy} onclick={()=>preview(cover!)}>{t('viewCover')}</Button></div>
+              <div class="cover-preview">
+                {#key detail.id+'/'+current.locale+'/'+cover.id}
+                  <DocumentViewer document={cover} language={$uiLanguage} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview}/>
+                {/key}
+              </div>
+              <Button variant="secondary" disabled={busy} onclick={()=>preview(cover!)}>{t('viewCover')}</Button>
             {:else if coverId}<Alert kind="error">{t('coverUnavailable')}</Alert>
             {:else}<p>{t('noCover')}</p>{/if}
             {#if coverId}<Button variant="secondary" disabled={busy||!context.canEdit||pendingLocale} onclick={removeCover}>{t('removeCover')}</Button>{/if}
@@ -686,6 +691,8 @@
   input,select,textarea { padding:0.5rem; border:1px solid var(--bo-border); border-radius:6px; background:var(--bo-surface); color:var(--bo-text); min-width:0; }
   textarea { width:100%; box-sizing:border-box; }
   .cover-field { gap:0.75rem; }
+  .cover-preview { min-width:0; overflow-wrap:anywhere; }
+  .cover-preview :global(img) { display:block; width:100%; max-height:16rem; object-fit:contain; border-radius:8px; background:var(--bo-surface-muted); }
   .strategy {display:flex;align-items:center;gap:.5rem;}
   .preview { overflow-wrap:anywhere; border:1px solid var(--bo-border); padding:1rem; }
 </style>
