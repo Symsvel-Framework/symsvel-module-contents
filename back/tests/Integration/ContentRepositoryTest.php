@@ -13,6 +13,7 @@ use DoctrineMigrations\Version20261207180000;
 use DoctrineMigrations\Version20261208163000;
 use DoctrineMigrations\Version20261208190000;
 use DoctrineMigrations\Version20261209080000;
+use DoctrineMigrations\Version20261209160000;
 use DoctrineMigrations\Version20261202120000;
 use DoctrineMigrations\Version20261202140000;
 use PHPUnit\Framework\TestCase;
@@ -187,11 +188,75 @@ final class ContentRepositoryTest extends TestCase
         self::assertSame(2, $this->repository->state($id, 'en')['generation']);
     }
 
+    public function testOfficialVersionsAreOptionalAndRetainTheirNumberAcrossPolicyChanges(): void
+    {
+        $r = $this->repository;
+        $id = $r->create('legal', 'project.terms');
+        $r->addLocale($id, 'fr', 'terms-fr');
+        $r->addLocale($id, 'en', 'terms-en');
+        self::assertSame(['revision' => false, 'revision_generation' => 0], $r->revisionMode($id));
+        $r->saveAndPublish($id, 'fr', 0, 'First', 'Ordinary');
+        self::assertSame([], $r->officialVersions($id, 'fr'));
+        $mode = $r->setRevisionMode($id, true, $r->revisionMode($id)['revision_generation']);
+        self::assertTrue($mode['revision']);
+        self::assertSame([], $r->officialVersions($id, 'fr'));
+        self::assertSame(3, $r->publish($id, 'fr', 2, 1));
+        $first = $r->officialVersions($id, 'fr')[0];
+        self::assertSame(1, $first['version_number']);
+        self::assertSame(1, $first['revision']);
+        self::assertNotEmpty($first['published_at']);
+        $r->publish($id, 'fr', 3, 1);
+        self::assertSame([$first], $r->officialVersions($id, 'fr'));
+        $r->saveDraft($id, 'fr', 4, 'Second', 'Draft');
+        self::assertSame([$first], $r->officialVersions($id, 'fr'));
+        $r->publish($id, 'fr', 5, 5);
+        self::assertSame([2, 1], array_column($r->officialVersions($id, 'fr'), 'version_number'));
+        self::assertSame([$first], $r->officialVersions($id, 'fr', 2));
+        $r->saveAndPublish($id, 'en', 0, 'Terms', 'English');
+        self::assertSame([1], array_column($r->officialVersions($id, 'en'), 'version_number'));
+        $generation = $r->revisionMode($id)['revision_generation'];
+        foreach ([[$generation, false], [$generation - 1, true]] as [$expected, $confirm]) {
+            try {
+                $r->setRevisionMode($id, false, $expected, $confirm);
+                self::fail('Expected protected mode conflict.');
+            } catch (\DomainException $error) {
+                self::assertSame('contents.revision.conflict', $error->getMessage());
+            }
+        }
+        self::assertTrue($r->revisionMode($id)['revision']);
+        $r->setRevisionMode($id, false, $generation, true);
+        $r->saveAndPublish($id, 'fr', 6, 'Third', 'Ordinary again');
+        self::assertSame([2, 1], array_column($r->officialVersions($id, 'fr'), 'version_number'));
+        $r->setRevisionMode($id, true, $r->revisionMode($id)['revision_generation']);
+        $r->publish($id, 'fr', 8, 7);
+        self::assertSame([3, 2, 1], array_column($r->officialVersions($id, 'fr'), 'version_number'));
+        self::assertSame($first, $r->officialVersions($id, 'fr')[2]);
+        $r->unpublish($id, 'fr', 9, 7);
+        $r->publish($id, 'fr', 10, 7);
+        self::assertSame([3, 2, 1], array_column($r->officialVersions($id, 'fr'), 'version_number'));
+    }
+
+    public function testOfficialVersionsSurviveTrashAndCannotBeRemovedByMigrationRollback(): void
+    {
+        $r = $this->repository;
+        $id = $r->create('page');
+        $r->addLocale($id, 'en', 'retained');
+        $r->setRevisionMode($id, true, 0);
+        $r->saveAndPublish($id, 'en', 0, 'Retained', 'Text');
+        $versions = $r->officialVersions($id, 'en');
+        $r->delete($id, 'trash', null, $r->structureGeneration());
+        self::assertSame($versions, $r->officialVersions($id, 'en'));
+        self::assertNull($r->published($id, 'en'));
+        $this->expectException(\Doctrine\Migrations\Exception\IrreversibleMigration::class);
+        (new Version20261209160000($this->connection, new NullLogger()))->down($this->connection->createSchemaManager()->introspectSchema());
+    }
+
     public function testMigrationDownAndUp(): void
     {
         $manager = $this->connection->createSchemaManager();
         $from = $manager->introspectSchema();
         $to = clone $from;
+        (new Version20261209160000($this->connection, new NullLogger()))->down($to);
         (new Version20261209080000($this->connection, new NullLogger()))->down($to);
         (new Version20261208190000($this->connection, new NullLogger()))->down($to);
         (new Version20261208163000($this->connection, new NullLogger()))->down($to);

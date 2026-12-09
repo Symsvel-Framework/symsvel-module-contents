@@ -374,6 +374,97 @@ final class ContentRepository
         return $row === false ? null : $row;
     }
 
+    /** Identity-wide editorial policy; independent of the selected language. */
+    public function revisionMode(string $id): array
+    {
+        if (!preg_match('/\\A[0-9a-f]{32}\\z/D', $id)) {
+            throw new \InvalidArgumentException('contents.identity.invalid');
+        }
+        $row = $this->connection->fetchAssociative(
+            'SELECT revision, revision_generation FROM symsvel_contents WHERE id = ? AND NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id = symsvel_contents.id)',
+            [$id],
+        );
+        if ($row === false) {
+            throw new \DomainException('contents.locale.not_found');
+        }
+        return [
+            'revision' => in_array($row['revision'], [true, 1, '1', 't', 'true'], true),
+            'revision_generation' => (int) $row['revision_generation'],
+        ];
+    }
+
+    /** Explicit policy change, never a deletion or a retroactive publication. */
+    public function setRevisionMode(string $id, bool $enabled, int $expected, bool $confirmDisable = false): array
+    {
+        return $this->connection->transactional(function () use ($id, $enabled, $expected, $confirmDisable): array {
+            $mode = $this->revisionMode($id);
+            if ($mode['revision_generation'] !== $expected || ($mode['revision'] && !$enabled && !$confirmDisable)) {
+                throw new \DomainException('contents.revision.conflict');
+            }
+            $next = self::next($expected);
+            if ($this->connection->executeStatement(
+                'UPDATE symsvel_contents SET revision = ?, revision_generation = ? WHERE id = ? AND revision_generation = ? AND NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id = symsvel_contents.id)',
+                [$enabled, $next, $id, $expected], [Types::BOOLEAN, Types::INTEGER, Types::STRING, Types::INTEGER],
+            ) !== 1) {
+                throw new \DomainException('contents.revision.conflict');
+            }
+            return ['revision' => $enabled, 'revision_generation' => $next];
+        });
+    }
+
+    /** Serialize official publication with policy changes, even across languages. */
+    private function reserveRevisionMode(string $id, array $mode): void
+    {
+        if ($this->connection->executeStatement(
+            'UPDATE symsvel_contents SET revision_generation = ? WHERE id = ? AND revision_generation = ? AND NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id = symsvel_contents.id)',
+            [self::next($mode['revision_generation']), $id, $mode['revision_generation']],
+        ) !== 1) {
+            throw new \DomainException('contents.revision.conflict');
+        }
+    }
+
+    /** Immutable official publication, distinct from a technical revision number. */
+    private function recordOfficialVersion(string $id, string $locale, int $revision): void
+    {
+        if ($this->connection->fetchOne(
+            'SELECT version_number FROM symsvel_content_official_versions WHERE content_id = ? AND locale = ? AND revision = ?',
+            [$id, $locale, $revision],
+        ) !== false) {
+            return;
+        }
+        $last = $this->connection->fetchOne(
+            'SELECT MAX(version_number) FROM symsvel_content_official_versions WHERE content_id = ? AND locale = ?',
+            [$id, $locale],
+        );
+        $this->connection->insert('symsvel_content_official_versions', [
+            'content_id' => $id, 'locale' => $locale, 'version_number' => self::next((int) $last),
+            'revision' => $revision, 'published_at' => new \DateTimeImmutable('now', new \DateTimeZone('UTC')),
+        ], ['published_at' => Types::DATETIME_IMMUTABLE]);
+    }
+
+    /** Internal evidence metadata; callers must enforce access, including for trashed content. */
+    public function officialVersions(string $id, string $locale, ?int $before = null): array
+    {
+        self::identity($id, $locale);
+        if ($before !== null && ($before < 1 || $before > 2147483647)) {
+            throw new \InvalidArgumentException('contents.revision.invalid');
+        }
+        $query = $this->connection->createQueryBuilder()
+            ->select('version_number', 'revision', 'published_at')
+            ->from('symsvel_content_official_versions')
+            ->where('content_id = :id AND locale = :locale')
+            ->setParameter('id', $id)->setParameter('locale', $locale)
+            ->orderBy('version_number', 'DESC')->setMaxResults(50);
+        if ($before !== null) {
+            $query->andWhere('version_number < :before')->setParameter('before', $before);
+        }
+        return array_map(static fn (array $row): array => [
+            'version_number' => (int) $row['version_number'],
+            'revision' => (int) $row['revision'],
+            'published_at' => $row['published_at'],
+        ], $query->executeQuery()->fetchAllAssociative());
+    }
+
     public function locales(string $id): array
     {
         if (!preg_match('/\A[0-9a-f]{32}\z/D', $id)) {
@@ -660,13 +751,21 @@ final class ContentRepository
             if ($current['generation'] !== $expectedGeneration) {
                 throw new \DomainException('contents.revision.conflict');
             }
-            if ($current['state']->draftRevision !== $expectedDraft || $this->revision($id, $locale, $expectedDraft) === null) {
+            $mode = $this->revisionMode($id);
+            $alreadyPublished = $mode['revision'] && $current['state']->draftRevision === null
+                && $current['state']->publishedRevision === $expectedDraft;
+            if ((!$alreadyPublished && $current['state']->draftRevision !== $expectedDraft)
+                || $this->revision($id, $locale, $expectedDraft) === null) {
                 throw new \DomainException('contents.revision.conflict');
             }
-            $published = $current['state']->publish($expectedDraft);
+            $published = $alreadyPublished ? $current['state'] : $current['state']->publish($expectedDraft);
             $this->compareAndSwap($id, $locale, $expectedGeneration, [
                 'generation' => $next, 'draft_revision' => null, 'published_revision' => $published->publishedRevision,
             ]);
+            $this->reserveRevisionMode($id, $mode);
+            if ($mode['revision']) {
+                $this->recordOfficialVersion($id, $locale, $expectedDraft);
+            }
 
             return $next;
         });

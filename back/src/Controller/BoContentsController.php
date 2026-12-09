@@ -241,13 +241,39 @@ final readonly class BoContentsController
                 }
             }
             unset($row);
-            return $content + [
+            return $content + $this->repository->revisionMode($id) + [
                 'parent_id' => $this->repository->structureEntry($id)['parent_id'],
                 'breadcrumbs' => $this->repository->breadcrumbs($id),
                 'child_counts' => $this->repository->childCounts($id),
                 'structure_generation' => $this->repository->structureGeneration(),
                 'locales' => $locales, 'exposure' => $this->exposure->settings($id),
             ];
+        });
+    }
+
+    #[Route('/{id<[a-f0-9]{32}>}/revision-mode', name: 'revision_mode', methods: ['PUT'])]
+    public function revisionMode(Request $request, string $id): JsonResponse
+    {
+        return $this->run($request, 'edit', function () use ($request, $id): array {
+            $body = self::body($request, ['revision', 'revision_generation'], ['confirm_disable']);
+            if (!is_bool($body['revision']) || !is_int($body['revision_generation'])
+                || (array_key_exists('confirm_disable', $body) && !is_bool($body['confirm_disable']))) {
+                throw new \InvalidArgumentException();
+            }
+            return $this->repository->setRevisionMode($id, $body['revision'], $body['revision_generation'], $body['confirm_disable'] ?? false);
+        }, 200, 'publish');
+    }
+
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/official-versions', name: 'official_versions', methods: ['GET'])]
+    public function officialVersions(Request $request, string $id, string $locale): JsonResponse
+    {
+        return $this->run($request, 'list', function () use ($request, $id, $locale): array {
+            $this->repository->state($id, $locale);
+            $before = $request->query->get('before');
+            if ($before !== null && (!is_string($before) || !ctype_digit($before) || strlen($before) > 10)) {
+                throw new \InvalidArgumentException();
+            }
+            return $this->repository->officialVersions($id, $locale, $before === null ? null : (int) $before);
         });
     }
 

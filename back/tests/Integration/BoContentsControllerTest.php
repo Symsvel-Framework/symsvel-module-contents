@@ -126,6 +126,31 @@ final class BoContentsControllerTest extends TestCase
         self::assertStringContainsString('Answer', $this->repository->published($faq, 'en')['body']);
     }
 
+    public function testRevisionModeRequiresBothPermissionsAndExplicitCurrentConfirmation(): void
+    {
+        $id = $this->repository->create('legal');
+        $this->repository->addLocale($id, 'en', 'terms-versioned');
+        $enable = ['revision' => true, 'revision_generation' => 0];
+        foreach ([['edit'], ['publish']] as $grants) {
+            $this->grants = $grants;
+            self::assertSame(403, $this->controller->revisionMode(self::request($enable), $id)->getStatusCode());
+        }
+        $this->grants = ['edit', 'publish', 'list'];
+        self::assertSame(200, $this->controller->revisionMode(self::request($enable), $id)->getStatusCode());
+        $this->repository->saveAndPublish($id, 'en', 0, 'Terms', 'Text');
+        $detail = json_decode($this->controller->detail(Request::create('/'), $id)->getContent(), true)['data'];
+        self::assertTrue($detail['revision']);
+        $disable = ['revision' => false, 'revision_generation' => $detail['revision_generation']];
+        self::assertSame(409, $this->controller->revisionMode(self::request($disable), $id)->getStatusCode());
+        self::assertSame(400, $this->controller->revisionMode(self::request($disable + ['confirm_disable' => 'true']), $id)->getStatusCode());
+        self::assertSame(200, $this->controller->revisionMode(self::request($disable + ['confirm_disable' => true]), $id)->getStatusCode());
+        $versions = $this->controller->officialVersions(Request::create('/'), $id, 'en');
+        self::assertSame(200, $versions->getStatusCode());
+        self::assertSame([1], array_column(json_decode($versions->getContent(), true)['data'], 'version_number'));
+        $this->grants = [];
+        self::assertSame(403, $this->controller->officialVersions(Request::create('/'), $id, 'en')->getStatusCode());
+    }
+
     public function testSlugPreviewUsesTheNativeGeneratorWithoutReservingAnIdentity(): void
     {
         $request=Request::create('/','GET',['locale'=>'fr','title'=>'Été à Paris']);
