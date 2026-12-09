@@ -103,6 +103,38 @@ final class BoContentsControllerTest extends TestCase
         self::assertStringContainsString('<strong>world</strong>', $this->repository->published($id, 'en')['body']);
     }
 
+    public function testInitialDraftUsesConfiguredPrimaryAndReservesUniqueStableSlugs(): void
+    {
+        $body=['kind'=>'section','locale'=>'fr','title'=>'Été à Paris','body'=>'<p>Text</p>','seo_title'=>'','seo_description'=>''];
+        self::assertSame(403,$this->controller->initialDraft(self::request($body))->getStatusCode());
+        $this->grants=['edit','list'];
+        self::assertSame(409,$this->controller->initialDraft(self::request(array_replace($body,['locale'=>'en'])))->getStatusCode());
+        self::assertSame(400,$this->controller->initialDraft(self::request(array_replace($body,['title'=>''])))->getStatusCode());
+        self::assertSame([],$this->repository->list());
+        self::assertSame(0,$this->repository->structureGeneration());
+        $first=$this->controller->initialDraft(self::request($body));
+        self::assertSame(201,$first->getStatusCode());
+        $first=json_decode($first->getContent(),true)['data'];
+        $id=$first['id'];
+        self::assertSame('fr',$first['locale']);
+        self::assertSame('ete-a-paris',$first['slug']);
+        self::assertSame(1,$first['draft_revision']);
+        self::assertNull($this->repository->published($id,'fr'));
+        $second=$this->controller->initialDraft(self::request($body));
+        self::assertSame(201,$second->getStatusCode());
+        $second=json_decode($second->getContent(),true)['data'];
+        self::assertSame('ete-a-paris-'.substr($second['id'],0,8),$second['slug']);
+        self::assertNotSame($first['slug'],$second['slug']);
+        $translation=['title'=>'Summer in Paris','body'=>'<p>English</p>','seo_title'=>'','seo_description'=>''];
+        self::assertSame(201,$this->controller->translationDraft(self::request($translation),$id,'en')->getStatusCode());
+        self::assertSame(409,$this->controller->translationDraft(self::request($translation),$id,'en')->getStatusCode());
+        self::assertSame('summer-in-paris',array_column($this->repository->locales($id),'slug','locale')['en']);
+        self::assertSame(200,$this->controller->draft(self::request(['generation'=>1,'title'=>'Changed title','body'=>'<p>Text</p>','seo_title'=>'','seo_description'=>'']),$id,'fr')->getStatusCode());
+        self::assertSame('ete-a-paris',array_column($this->repository->locales($id),'slug','locale')['fr']);
+        self::assertSame(400,$this->controller->initialDraft(self::request(array_replace($body,['kind'=>'page','parent_id'=>str_repeat('f',32)])))->getStatusCode());
+        self::assertCount(2,$this->repository->list());
+    }
+
     public function testEditorialStructureApiUsesNativePermissionsAndPreservesLegacyList(): void
     {
         $root = $this->repository->create('section');

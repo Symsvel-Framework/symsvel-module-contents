@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {editingLanguage,insertionBefore,isCoverImage,coverTypes,type StructureEntry,type EditorialContext} from './presentation';
+import {editingLanguage,insertionBefore,isCoverImage,coverTypes,reorderAttachments,type Attachment,type StructureEntry,type EditorialContext} from './presentation';
 
 describe('editorial collection and language context',()=>{
   const context:EditorialContext={multilingual:false,canEdit:true,canPublish:true,languages:[{iso_code:'de',name:'Deutsch',primary:true,active:true,pre_open:false},{iso_code:'fr',name:'Français',primary:false,active:false,pre_open:true}]};
@@ -129,6 +129,7 @@ describe('actual BO cover form',()=>{
     expect(region.getByText('manual.pdf',{exact:true}).query()).toBeNull();
     await region.getByRole('button',{name:'Select',exact:true}).click();
     await expect.element(region.getByRole('button',{name:'Remove cover'})).toBeEnabled();
+    await screen.getByText('Attachments',{exact:true}).click();
     await expect.element(screen.getByText('No attachments.',{exact:true})).toBeVisible();
     await screen.getByRole('button',{name:'Save draft'}).click();
     await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
@@ -139,5 +140,76 @@ describe('actual BO cover form',()=>{
     await screen.getByRole('button',{name:'Save draft'}).click();
     await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
     expect(cover_id).toBeNull();
+  });
+});
+
+
+describe('direct editorial creation and contextual history',()=>{
+  it('opens the full form in the configured primary and reserves nothing until first save',async()=>{
+    setUiLanguage('en');setTranslationLanguage('en');
+    const api=vi.mocked(boApi);api.mockReset();
+    const id='d'.repeat(32);
+    let created=false;
+    const identity={id,kind:'section',content_key:null,parent_id:null,sort_order:0,titles:{fr:'Nouvelle rubrique'}};
+    api.mockImplementation(async(path,init)=>{
+      if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'fr',name:'Français',primary:true,active:true,pre_open:false},{iso_code:'en',name:'English',primary:false,active:true,pre_open:false}],multilingual:true,canEdit:true,canPublish:true}};
+      if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:created?1:0,items:created?[identity]:[],next:null}};
+      if(path==='/apibo/contents/initial-draft'){
+        expect(init?.method).toBe('POST');
+        expect(JSON.parse(String(init?.body))).toEqual({kind:'section',parent_id:null,locale:'fr',title:'Nouvelle rubrique',body:'',seo_title:'',seo_description:''});
+        created=true;return {data:{id,locale:'fr',slug:'nouvelle-rubrique',generation:1,draft_revision:1}};
+      }
+      if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,locales:[{locale:'fr',slug:'nouvelle-rubrique',generation:1,draft_revision:1,published_revision:null}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
+      if(path.includes('/revisions/'))return {data:{revision:1,title:'Nouvelle rubrique',body:'',seo_title:'',seo_description:'',faq_items:null,attachments:[],cover_id:null,cover:null}};
+      if(path.endsWith('/documents'))return {data:[]};
+      if(path.endsWith('/history'))return {data:[{revision:1,title:'Nouvelle rubrique',created_at:'2026-12-09 07:00:00'}]};
+      throw new Error('Unexpected request: '+path);
+    });
+    const screen=render(ContentsPage);
+    await screen.getByRole('button',{name:'Create section',exact:true}).click();
+    await expect.element(screen.getByText('First version in the primary language:',{exact:false})).toBeVisible();
+    expect(screen.getByRole('textbox',{name:'Slug'}).query()).toBeNull();
+    expect(api.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);
+    await screen.getByRole('button',{name:'Cancel',exact:true}).click();
+    await screen.getByRole('button',{name:'Create section',exact:true}).click();
+    expect(api.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);
+    await screen.getByRole('textbox',{name:'Title',exact:true}).fill('Nouvelle rubrique');
+    await screen.getByRole('button',{name:'Save draft'}).click();
+    await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
+    expect(created).toBe(true);
+    expect(api.mock.calls.some(([path])=>path.endsWith('/history'))).toBe(false);
+    await screen.getByRole('button',{name:'Revision history'}).click();
+    await expect.element(screen.getByRole('dialog',{name:'Revision history'})).toBeVisible();
+    await expect.element(screen.getByRole('button',{name:'View',exact:true})).toBeVisible();
+    expect(api.mock.calls.some(([path])=>path.endsWith('/history'))).toBe(true);
+    await screen.getByRole('button',{name:'Close',exact:true}).click();
+    await expect.poll(()=>document.querySelector('dialog.drawer')?.hasAttribute('open')).toBe(false);
+  });
+});
+
+import EditorialMediaList from './EditorialMediaList.svelte';
+
+describe('revision media ordering',()=>{
+  const item=(id:string,mimeType:string):Attachment=>({id,originalName:id,mimeType,size:8,visibility:'private'});
+  const docs=[item('A.pdf','application/pdf'),item('X.png','image/png'),item('B.pdf','application/pdf'),item('Y.png','image/png')];
+  it('reorders one MIME group without changing the other and rejects cross-group drops',()=>{
+    expect(reorderAttachments(docs,'B.pdf','A.pdf',false).map(row=>row.id)).toEqual(['B.pdf','X.png','A.pdf','Y.png']);
+    expect(reorderAttachments(docs,'X.png','Y.png',true).map(row=>row.id)).toEqual(['A.pdf','Y.png','B.pdf','X.png']);
+    expect(reorderAttachments(docs,'X.png','A.pdf',false)).toEqual(docs);
+    expect(reorderAttachments(docs,'missing','A.pdf',false)).toEqual(docs);
+  });
+  it('supports keyboard positioning of selected images',async()=>{
+    const onMove=vi.fn();
+    const screen=render(EditorialMediaList,{items:docs.filter(isCoverImage),language:'en',busy:false,canEdit:true,heading:'Revision images',empty:'No images.',onPreview:vi.fn(),onRemove:vi.fn(),onMove});
+    await screen.getByRole('button',{name:'Move : Y.png'}).click();
+    await screen.getByRole('group',{name:'X.png'}).getByRole('button',{name:'Insert before'}).click();
+    expect(onMove).toHaveBeenCalledExactlyOnceWith('Y.png','X.png',false);
+  });
+  it('supports native drag handles and disables read-only reordering',async()=>{
+    const onMove=vi.fn();
+    const screen=render(EditorialMediaList,{items:docs.filter(row=>!isCoverImage(row)),language:'en',busy:false,canEdit:true,heading:'Revision documents',empty:'No attachments.',onPreview:vi.fn(),onRemove:vi.fn(),onMove});
+    await expect.element(screen.getByRole('button',{name:'Move : B.pdf'})).toHaveAttribute('draggable','true');
+    const readonly=render(EditorialMediaList,{items:docs.filter(isCoverImage),language:'en',busy:false,canEdit:false,heading:'Revision images',empty:'No images.',onPreview:vi.fn(),onRemove:vi.fn(),onMove});
+    await expect.element(readonly.getByRole('button',{name:'Move : X.png'})).toBeDisabled();
   });
 });

@@ -9,11 +9,12 @@
   import AdminLanguageBar from '../../../../components/AdminLanguageBar.svelte';
   import EditorialCollection from '../../EditorialCollection.svelte';
   import EditorialDestination from '../../EditorialDestination.svelte';
+  import EditorialMediaList from '../../EditorialMediaList.svelte';
   import Button from '../../../../components/Button.svelte';
   import Alert from '../../../../components/Alert.svelte';
   import Modal from '../../../../components/Modal.svelte';
   import RichTextEditor from '../../../../components/RichTextEditor.svelte';
-  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, type Kind, type Scope, type Structure, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext } from '../../presentation';
+  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, reorderAttachments, type Kind, type Scope, type Structure, type StructureEntry, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext } from '../../presentation';
 
   const menuComponents=import.meta.glob<Component<{contentId:string|null;disabled?:boolean}>>('../../../menus/ContentMenuSelector.svelte',{eager:true,import:'default'});
   // A Vite glob can be empty even though its inferred index signature is non-optional.
@@ -29,7 +30,10 @@
   let definitions = $state<Definition[]>([]);
   let detail = $state<Detail | null>(null);
   let current = $state<LocaleRow | null>(null);
+  const newIdentity = $derived(detail!==null&&detail.id==='');
+  const pendingLocale = $derived(current!==null&&current.slug==='');
   let saved = $state<Revision | null>(null);
+  let historyOpen = $state(false);
   let historyRows = $state<HistoryRow[]>([]);
   let inspected = $state<Revision | null>(null);
   let restorePending = $state(false);
@@ -44,11 +48,10 @@
   let previewDocument = $state<Attachment|null>(null);
   const maxDocumentBytes = 10*1024*1024;
   const coverAccept = coverTypes.join(',');
-  const documentAccept = coverAccept+',application/pdf,text/plain';
+  const documentAccept = 'application/pdf,text/plain';
   const faqValid = $derived(faqItems.length > 0 && faqItems.every(item => item.question.trim() && item.answer.trim()));
   let form = $state({ title: '', body: '', seo_title: '', seo_description: '' });
   let exposureChoice = $state<Record<Scope, 'hidden' | 'public'>>({app:'hidden',front:'hidden'});
-  let slug = $state('');
   let busy = $state(false);
   let error = $state('');
   let notice = $state(false);
@@ -77,12 +80,12 @@
   }
   async function root(value:Kind|'declared'=rootTab) {
     rootTab=value;
-    moving=false;
+    moving=false;historyOpen=false;
     detail=null;current=null;saved=null;detailTab='info';
     if(value==='declared')await loadDefinitions();else await list(value,null);
   }
   async function showTab(value:'info'|'section'|'page') {
-    if(!detail||dirty)return;
+    if(!detail||dirty||newIdentity)return;
     detailTab=value;moving=false;
     if(value!=='info')await list(value,detail.id);
   }
@@ -114,8 +117,8 @@
     await root();
   }
   async function chooseLanguage(value:string) {
-    if(!context.multilingual||dirty||!context.languages.some(row=>row.iso_code===value))return;
-    editLocale=value;setTranslationLanguage(value);slug='';
+    if(!context.multilingual||dirty||newIdentity||!context.languages.some(row=>row.iso_code===value))return;
+    editLocale=value;setTranslationLanguage(value);
     if(detail)await selectLocale(detail.locales.find(row=>row.locale===value)??null);
   }
   async function loadDefinitions() {
@@ -135,9 +138,12 @@
   }
   async function selectLocale(row: LocaleRow|null) {
     // Clear the previous locale before awaiting: a failed load must not expose stale editable state.
-    current = null; saved = null; historyRows = []; inspected = null; restorePending = false; unpublishPending = false; faqItems = []; attached=[]; coverId=null; cover=null; available=[]; documentCursor=null; previewDocument=null;
+    current = null; saved = null; historyOpen=false; historyRows = []; inspected = null; restorePending = false; unpublishPending = false; faqItems = []; attached=[]; coverId=null; cover=null; available=[]; documentCursor=null; previewDocument=null;
     form = { title:'', body:'', seo_title:'', seo_description:'' };
-    if(!row)return;
+    if(!row){
+      if(detail&&editLocale&&context.canEdit)current={locale:editLocale,slug:'',generation:0,draft_revision:null,published_revision:null};
+      return;
+    }
     const revision = row.draft_revision ?? row.published_revision;
     if (revision !== null && detail) {
       saved = (await boApi<{data: Revision}>(`/apibo/contents/${detail.id}/${row.locale}/revisions/${revision}`)).data;
@@ -148,18 +154,17 @@
       cover=saved.cover??null;
     }
     current = row;
-    await loadHistory();
     await loadDocuments();
   }
   async function open(id: string) {
     current = null; saved = null; detail = null;
     form = { title:'', body:'', seo_title:'', seo_description:'' };
-    detailTab='info';slug='';moving=false;
+    detailTab='info';moving=false;
     const loaded = await loadDetail(id);
     await selectLocale(loaded.locales.find(row=>row.locale===editLocale)??null);
   }
   async function reload() {
-    if (!detail) return;
+    if (!detail||newIdentity||pendingLocale) return;
     current = null;
     const loaded = await loadDetail(detail.id);
     await selectLocale(loaded.locales.find(item=>item.locale===editLocale)??null);
@@ -168,7 +173,7 @@
     return `/apibo/contents/${id}/${locale}/documents`;
   }
   async function loadDocuments(after:string|null=null) {
-    if(!detail||!current)return;
+    if(!detail||!current||pendingLocale)return;
     const result=(await boApi<{data:Attachment[]}>(documentPath(detail.id,current.locale)+(after?'?after='+encodeURIComponent(after):''))).data;
     available=after?[...available,...result]:result;
     documentCursor=result.length===100?result[99].id:null;
@@ -189,7 +194,7 @@
     cover=null;coverId=null;
   }
   async function uploadDocument(file:File,asCover=false) {
-    if(busy||!context.canEdit||!detail||!current||(asCover&&!supportsCover))throw new Error(errorKey(null));
+    if(busy||!context.canEdit||!detail||!current||pendingLocale||(asCover&&!supportsCover))throw new Error(errorKey(null));
     busy=true;error='';notice=false;
     try {
       const data=new FormData();data.append('file',file);
@@ -203,6 +208,15 @@
       await loadDocuments();
     } catch(cause) {error=errorKey(cause);throw cause;}
     finally {busy=false;}
+  }
+  function detach(item:Attachment) {
+    if(!context.canEdit||busy)return;
+    attached=attached.filter(doc=>doc.id!==item.id);
+    if(previewDocument?.id===item.id)previewDocument=null;
+  }
+  function reorderMedia(source:string,target:string,after:boolean) {
+    if(!context.canEdit||busy||pendingLocale)return;
+    attached=reorderAttachments(attached,source,target,after);
   }
   function preview(item:Attachment) {previewDocument=item;}
   async function loadPreview(item:DocumentItem,signal:AbortSignal) {
@@ -220,8 +234,14 @@
     document.body.append(link);
     try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   }
+  async function openHistory() {
+    if(!current||pendingLocale||newIdentity)return;
+    historyOpen=true;inspected=null;restorePending=false;historyRows=[];
+    await loadHistory();
+  }
+  function closeHistory(){historyOpen=false;inspected=null;restorePending=false;}
   async function loadHistory(before: number | null = null) {
-    if (!detail || !current) return;
+    if (!detail || !current || pendingLocale) return;
     const result = await boApi<{data:HistoryRow[]}>(`/apibo/contents/${detail.id}/${current.locale}/history` + (before === null ? '' : '?before=' + before));
     historyRows = result.data;
   }
@@ -237,16 +257,26 @@
   }
   async function create(kind:Kind,parent:string|null) {
     if(!context.canEdit)return;
-    const result = await boApi<{data:{id:string}}>('/apibo/contents', { method:'POST', body:JSON.stringify({kind,parent_id:parent}) });
-    await open(result.data.id); notice = true;
+    const primary=context.languages.find(row=>row.primary)?.iso_code;
+    if(!primary){error='noPrimary';return;}
+    const ancestors:StructureEntry[]=parent&&detail?.id===parent?[...detail.breadcrumbs,{
+      id:detail.id,kind:detail.kind,content_key:detail.content_key,parent_id:detail.parent_id,
+      sort_order:0,titles:form.title?{[editLocale]:form.title}:{}
+    }]:[];
+    editLocale=primary;setTranslationLanguage(primary);
+    detail={id:'',kind,content_key:null,parent_id:parent,breadcrumbs:ancestors,structure_generation:0,locales:[],
+      exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}};
+    exposureChoice={app:'hidden',front:'hidden'};
+    detailTab='info';moving=false;
+    await selectLocale(null);
   }
-  async function addLocale() {
-    if (!detail || !editLocale || !context.canEdit) return;
-    await boApi('/apibo/contents/' + detail.id + '/locales', { method:'POST', body:JSON.stringify({locale:editLocale, slug}) });
-    const loaded = await loadDetail(detail.id);
-    slug = '';
-    await selectLocale(loaded.locales.find(item=>item.locale===editLocale)??null);
-    notice = true;
+  async function discardPending() {
+    if(!pendingLocale)return;
+    if(dirty&&!window.confirm(t('discardPending')))return;
+    if(newIdentity){await back();return;}
+    const existing=detail?.locales.find(row=>row.locale===context.languages.find(language=>language.primary)?.iso_code)??detail?.locales[0];
+    if(existing){editLocale=existing.locale;setTranslationLanguage(editLocale);await selectLocale(existing);}
+    else await back();
   }
   function moveFaq(index:number,direction:-1|1) {
     const next=index+direction;
@@ -258,6 +288,19 @@
   async function save() {
     if (!detail || !current || !context.canEdit) return;
     const faq=detail.kind==='faq';
+    if(pendingLocale){
+      const initial={...form,...(faq?{items:faqItems}:{})};
+      if(newIdentity){
+        const result=(await boApi<{data:{id:string;locale:string}}>('/apibo/contents/initial-draft',{method:'POST',
+          body:JSON.stringify({...initial,kind:detail.kind,parent_id:detail.parent_id,locale:editLocale})})).data;
+        editLocale=result.locale;setTranslationLanguage(editLocale);
+        await open(result.id);
+      }else{
+        await boApi('/apibo/contents/'+detail.id+'/'+current.locale+'/initial-draft',{method:'POST',body:JSON.stringify(initial)});
+        await open(detail.id);
+      }
+      notice=true;return;
+    }
     const payload=faq?{generation:current.generation,title:form.title,items:faqItems,seo_title:form.seo_title,seo_description:form.seo_description}:{generation:current.generation,...form};
     await boApi(`/apibo/contents/${detail.id}/${current.locale}/${faq?'faq-draft':'draft'}`, { method:'PUT', body:JSON.stringify({...payload,attachments:attached.map(item=>item.id),...(supportsCover?{cover_id:coverId}:{})}) });
     await reload(); notice = true;
@@ -273,7 +316,7 @@
     await reload(); notice=true;
   }
   async function changeExposure(scope: Scope) {
-    if (!detail||!context.canPublish) return;
+    if (!detail||newIdentity||!context.canPublish) return;
     await boApi(`/apibo/contents/${detail.id}/exposure/${scope}`, {method:'PUT',body:JSON.stringify({generation:detail.exposure[scope].generation,visibility:exposureChoice[scope]})});
     await loadDetail(detail.id); notice = true;
   }
@@ -290,7 +333,7 @@
     <Button variant="secondary" disabled={busy} onclick={()=>run(initialize)}>{t('refresh')}</Button>
   {:else}
     {#if context.multilingual}
-      <AdminLanguageBar value={editLocale} languages={context.languages} onChange={value=>run(()=>chooseLanguage(value))} disabled={busy||dirty||moving}/>
+      <AdminLanguageBar value={editLocale} languages={context.languages} onChange={value=>run(()=>chooseLanguage(value))} disabled={busy||dirty||moving||newIdentity}/>
     {/if}
     {#if !detail}
       <nav class="actions tabs" aria-label={t('title')}>
@@ -322,9 +365,22 @@
           {/each}
           <span aria-hidden="true">/</span><strong>{form.title||detail.content_key||t('kinds.'+detail.kind)}</strong>
         </nav>
-        <div class="actions"><Button variant="secondary" disabled={busy||dirty||moving} onclick={()=>run(back)}>{t('back')}</Button>
-          <h2>{t('kinds.'+detail.kind)}{#if form.title} : {form.title}{/if}</h2></div>
-        {#if detail.kind==='section'&&!detail.content_key}
+        <div class="actions form-heading">
+          {#if pendingLocale}
+            <Button variant="secondary" disabled={busy||moving} onclick={()=>run(discardPending)}>{t('cancel')}</Button>
+          {:else}
+            <Button variant="secondary" disabled={busy||dirty||moving} onclick={()=>run(back)}>{t('back')}</Button>
+          {/if}
+          <h2>{t((newIdentity?'createKind.':'kinds.')+detail.kind)}{#if form.title} : {form.title}{/if}</h2>
+          {#if current&&!pendingLocale&&detailTab==='info'}
+            <Button class="history-button" variant="secondary" aria-label={t('history')} title={t('history')} disabled={busy||moving} onclick={()=>run(openHistory)}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 1 3 6.7M3 12V6m0 6h6M12 7v5l3 2"/>
+              </svg>
+            </Button>
+          {/if}
+        </div>
+        {#if detail.kind==='section'&&!detail.content_key&&!newIdentity}
           <nav class="actions tabs" aria-label={t('sectionTabs')}>
             {#each ['info','section','page'] as value}
               <Button variant={detailTab===value?'primary':'secondary'} aria-pressed={detailTab===value} disabled={busy||dirty||moving} onclick={()=>run(()=>showTab(value as 'info'|'section'|'page'))}>{t('sectionTab.'+value)}</Button>
@@ -338,7 +394,7 @@
           onRefresh={()=>run(()=>list(detailTab as Kind,detail!.id))} onMore={()=>run(()=>list(detailTab as Kind,detail!.id,collection.next))}
           onMove={(id,before,generation)=>run(()=>move(id,detailTab as Kind,detail!.id,before,generation))}/>
       {:else}
-        {#if !detail.content_key&&(detail.kind==='page'||detail.kind==='section')}
+        {#if !detail.content_key&&(detail.kind==='page'||detail.kind==='section')&&!newIdentity}
           <section class="panel">
             <h2>{t('location')}</h2>
             <p>{detail.breadcrumbs.length?detail.breadcrumbs.map(row=>contentTitle(editLocale,row)).join(' / '):t('rootLocation')}</p>
@@ -353,20 +409,56 @@
         {/if}
         {#if !moving}
         {#if !current}
-          <section class="panel">
-            <h2>{t('sectionTab.info')}</h2>
-            <p>{t(editLocale?'missingTranslation':'noPrimary')}</p>
-            {#if editLocale}
-              <label>{t('slug')} <input bind:value={slug} maxlength="160" disabled={busy||!context.canEdit}/></label>
-              <Button disabled={busy||!context.canEdit||!slug.trim()} onclick={()=>run(addLocale)}>{t('addLocale')}</Button>
-            {/if}
+          <section class="panel"><h2>{t('sectionTab.info')}</h2><p>{t(editLocale?'missingTranslation':'noPrimary')}</p></section>
+        {/if}
+    <div class="form-grid">
+      <aside class="form-sidebar">
+      {#if current}        {#if supportsCover}
+          <section class="panel cover-field" aria-label={t('cover')}>
+            <h2>{t('cover')}</h2>
+            <p>{t('coverHint')}</p>
+            {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
+            {#if cover}
+              <div class="entry"><span>{cover.originalName}</span><Button variant="secondary" disabled={busy} onclick={()=>preview(cover!)}>{t('viewCover')}</Button></div>
+            {:else if coverId}<Alert kind="error">{t('coverUnavailable')}</Alert>
+            {:else}<p>{t('noCover')}</p>{/if}
+            {#if coverId}<Button variant="secondary" disabled={busy||!context.canEdit||pendingLocale} onclick={removeCover}>{t('removeCover')}</Button>{/if}
+            <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale} onUpload={file=>uploadDocument(file,true)}/>
+            <h3>{t('chooseCover')}</h3>
+            <DocumentSelector documents={available.filter(isCoverImage)} selectedId={coverId} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale} onSelect={chooseCover}/>
+            {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
           </section>
         {/if}
-    {#if current}
+{/if}
+    <section class="panel">
+      <h2>{t('exposure')}</h2>
+      {#if newIdentity}<small>{t('saveBeforeMedia')}</small>{/if}
+      {#each scopes as scope}
+        <div class="actions">
+          <label>{t('scopes.'+scope)} <select bind:value={exposureChoice[scope]} disabled={busy || newIdentity || !context.canPublish || dirty}><option value="hidden">{t('hidden')}</option><option value="public" disabled={!detail.exposure[scope].eligible}>{t('public')}</option></select></label>
+          {#if !detail.exposure[scope].eligible}<small>{t('ineligible')}</small>{/if}
+          <Button disabled={busy || newIdentity || !context.canPublish || dirty || exposureChoice[scope] === detail.exposure[scope].visibility} onclick={() => run(() => changeExposure(scope))}>{t('apply')}</Button>
+        </div>
+      {/each}
+    </section>
+    {#if MenuSelector&&menuReadable&&!detail.content_key&&(detail.kind==='section'||detail.kind==='page'||detail.kind==='legal')}
       <section class="panel">
-        <div class="actions"><strong>{t('draft')}: {current.draft_revision ?? '–'} · {t('published')}: {current.published_revision ?? t('notPublished')}</strong><Button variant="secondary" disabled={busy} onclick={() => run(reload)}>{t('reload')}</Button></div>
+        {#key detail.id}<MenuSelector contentId={detail.id||null} disabled={busy||moving||!context.canEdit||newIdentity}/>{/key}
+        <small>{t('menuSaveSeparate')}</small>
+        {#if detail.kind==='page'&&detail.parent_id!==null}<small>{t('attachedMenuHint')}</small>{/if}
+      </section>
+    {/if}
+
+      </aside>
+      <div class="form-main">
+        {#if current}
+      <section class="panel editor-panel">
+        {#if pendingLocale}
+          <p>{t(newIdentity?'primaryVersion':'newTranslation')}: <strong>{context.languages.find(row=>row.iso_code===editLocale)?.name??editLocale}</strong></p>
+        {:else}
+          <div class="actions"><strong>{t('draft')}: {current.draft_revision ?? '–'} · {t('published')}: {current.published_revision ?? t('notPublished')}</strong><Button variant="secondary" disabled={busy||dirty} onclick={() => run(reload)}>{t('reload')}</Button></div>
+        {/if}
         <h2>{t('sectionTab.info')}</h2>
-        <p>{t('slug')} : {current.slug}</p>
         <label>{t('titleField')} <input bind:value={form.title} disabled={busy||!context.canEdit} maxlength="255"/></label>
         {#if detail.kind==='faq'}
           <p>{t('faqHint')}</p>
@@ -390,38 +482,30 @@
         <h2>{t('seo')}</h2>
         <label>{t('seoTitle')} <input bind:value={form.seo_title} maxlength="255" disabled={busy||!context.canEdit}/></label>
         <label>{t('seoDescription')} <textarea bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy||!context.canEdit}></textarea></label>
-        {#if supportsCover}
-          <section class="cover-field" aria-label={t('cover')}>
-            <h2>{t('cover')}</h2>
-            <p>{t('coverHint')}</p>
-            {#if cover}
-              <div class="entry"><span>{cover.originalName}</span><Button variant="secondary" disabled={busy} onclick={()=>preview(cover!)}>{t('viewCover')}</Button></div>
-            {:else if coverId}<Alert kind="error">{t('coverUnavailable')}</Alert>
-            {:else}<p>{t('noCover')}</p>{/if}
-            {#if coverId}<Button variant="secondary" disabled={busy||!context.canEdit} onclick={removeCover}>{t('removeCover')}</Button>{/if}
-            <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit} onUpload={file=>uploadDocument(file,true)}/>
-            <h3>{t('chooseCover')}</h3>
-            <DocumentSelector documents={available.filter(isCoverImage)} selectedId={coverId} language={$uiLanguage} disabled={busy||!context.canEdit} onSelect={chooseCover}/>
-            {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
-          </section>
-        {/if}
-        <h2>{t('attachments')}</h2>
-        <p>{t('attachHint')}</p>
-        <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={documentAccept} disabled={busy||!context.canEdit||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
-        <h3>{t('availableDocuments')}</h3>
-        <DocumentSelector documents={available.filter(item=>!attached.some(doc=>doc.id===item.id))} language={$uiLanguage} disabled={busy||!context.canEdit||attached.length>=50} onSelect={attach}/>
-        {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
-        <h3>{t('attachedDocuments')}</h3>
-        {#if attached.length===0}<p>{t('noAttachments')}</p>{/if}
-        {#each attached as item (item.id)}
-          <div class="entry">
-            <span>{item.originalName}</span>
-            <div class="actions">
-              <Button variant="secondary" disabled={busy} onclick={()=>preview(item)}>{t('viewDocument')}</Button>
-              <Button variant="secondary" disabled={busy||!context.canEdit} onclick={()=>{attached=attached.filter(doc=>doc.id!==item.id);if(previewDocument?.id===item.id)previewDocument=null;}}>{t('detach')}</Button>
+        <div class="media-groups">
+          <details open={detail.kind!=='section'||attached.some(item=>!isCoverImage(item))}>
+            <summary>{t('attachments')}</summary>
+            <div class="media-content">
+              <p>{t('attachHint')}</p>
+              {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
+              <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={documentAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
+              <DocumentSelector documents={available.filter(item=>!isCoverImage(item)&&!attached.some(doc=>doc.id===item.id))} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
+              <EditorialMediaList items={attached.filter(item=>!isCoverImage(item))} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
+                heading={t('attachedDocuments')} empty={t('noAttachments')} onPreview={preview} onRemove={detach} onMove={reorderMedia}/>
             </div>
-          </div>
-        {/each}
+          </details>
+          <details open={detail.kind!=='section'||attached.some(isCoverImage)}>
+            <summary>{t('images')}</summary>
+            <div class="media-content">
+              {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
+              <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
+              <DocumentSelector documents={available.filter(item=>isCoverImage(item)&&!attached.some(doc=>doc.id===item.id))} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
+              <EditorialMediaList items={attached.filter(isCoverImage)} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
+                heading={t('attachedImages')} empty={t('noImages')} onPreview={preview} onRemove={detach} onMove={reorderMedia}/>
+            </div>
+          </details>
+          {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
+        </div>
         {#if dirty}<p>{t('unsaved')}</p>{/if}
         <div class="actions"><Button disabled={busy || !context.canEdit || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || !context.canPublish || dirty || current.draft_revision === null} onclick={() => run(publish)}>{t('publish')}</Button></div>
         {#if current.published_revision !== null}
@@ -440,10 +524,16 @@
           <article class="preview"><h3>{saved.title}</h3>{#if saved.cover}<p>{t('cover')}: {saved.cover.originalName} <Button variant="secondary" disabled={busy} onclick={()=>preview(saved!.cover!)}>{t('viewCover')}</Button></p>{/if}<!-- Server-sanitized saved revision only. -->{@html saved.body}</article>
         {:else}<p>{t('emptyRevision')}</p>{/if}
       </section>
-      <section class="panel">
-        <h2>{t('history')}</h2>
+
+        {/if}
+      </div>
+    </div>
+    {#if current&&!pendingLocale}
+      <Modal open={historyOpen} title={t('history')} placement="right" onClose={closeHistory}>
+        <div class="history-panel">
+        {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
         <Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadHistory())}>{t('refresh')}</Button>
-        {#if historyRows.length===0}<p>{t('noHistory')}</p>{/if}
+        {#if busy&&historyRows.length===0}<p role="status">{t('loading')}</p>{:else if historyRows.length===0}<p>{t('noHistory')}</p>{/if}
         {#each historyRows as row (row.revision)}
           <div class="entry"><span>{t('revision')} {row.revision} · {row.title} · {row.created_at}</span><Button variant="secondary" disabled={busy} onclick={()=>run(()=>inspect(row.revision))}>{t('inspect')}</Button></div>
         {/each}
@@ -460,7 +550,8 @@
             <Button disabled={busy||!context.canEdit||dirty} onclick={()=>restorePending=true}>{t('restore')}</Button>
           {/if}
         {/if}
-      </section>
+        </div>
+      </Modal>
       <Modal open={previewDocument!==null} title={t('viewDocument')} onClose={()=>previewDocument=null}>
         {#if previewDocument}
           {#key previewDocument.id}
@@ -468,24 +559,8 @@
           {/key}
         {/if}
       </Modal>
+
     {/if}
-    {#if MenuSelector&&menuReadable&&!detail.content_key&&(detail.kind==='section'||detail.kind==='page'||detail.kind==='legal')}
-      <section class="panel">
-        {#key detail.id}<MenuSelector contentId={detail.id} disabled={busy||moving||!context.canEdit}/>{/key}
-        <small>{t('menuSaveSeparate')}</small>
-        {#if detail.kind==='page'&&detail.parent_id!==null}<small>{t('attachedMenuHint')}</small>{/if}
-      </section>
-    {/if}
-    <section class="panel">
-      <h2>{t('exposure')}</h2>
-      {#each scopes as scope}
-        <div class="actions">
-          <label>{t('scopes.'+scope)} <select bind:value={exposureChoice[scope]} disabled={busy || !context.canPublish || dirty}><option value="hidden">{t('hidden')}</option><option value="public" disabled={!detail.exposure[scope].eligible}>{t('public')}</option></select></label>
-          {#if !detail.exposure[scope].eligible}<small>{t('ineligible')}</small>{/if}
-          <Button disabled={busy || !context.canPublish || dirty || exposureChoice[scope] === detail.exposure[scope].visibility} onclick={() => run(() => changeExposure(scope))}>{t('apply')}</Button>
-        </div>
-      {/each}
-    </section>
         {/if}
       {/if}
     {/if}
@@ -493,7 +568,17 @@
 </div>
 
 <style>
-  .page { display:grid; gap:1rem; max-width:1100px; margin:auto; }
+  .page { display:grid; gap:1rem; max-width:1440px; margin:auto; }
+  .form-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:1rem; align-items:start; }
+  .form-sidebar,.form-main,.history-panel { display:grid; gap:1rem; min-width:0; align-content:start; }
+  .panel { min-width:0; }
+  .form-heading :global(.history-button) { margin-inline-start:auto; }
+  .form-heading :global(.history-button svg) { display:block; }
+  .media-groups,.media-content {display:grid;gap:.75rem;min-width:0;}
+  .media-groups details {border:1px solid var(--bo-border);border-radius:8px;padding:.75rem;}
+  .media-groups summary {font-weight:600;cursor:pointer;}
+  .media-content {padding-top:.75rem;}
+  @media(max-width:850px) { .form-grid { grid-template-columns: minmax(0,1fr); } .form-main { grid-row:1; } }
   .panel { display:grid; gap:1rem; padding:1.25rem; border:1px solid var(--bo-border); border-radius:14px; background:var(--bo-surface); }
   .tabs { gap:0.5rem; }
   .breadcrumbs { font-size:0.9rem; }
@@ -502,6 +587,6 @@
   label { display:grid; gap:0.3rem; }
   input,select,textarea { padding:0.5rem; border:1px solid var(--bo-border); border-radius:6px; background:var(--bo-surface); color:var(--bo-text); min-width:0; }
   textarea { width:100%; box-sizing:border-box; }
-  .cover-field { display:grid; gap:0.75rem; border-block:1px solid var(--bo-border); padding-block:1rem; }
+  .cover-field { gap:0.75rem; }
   .preview { overflow-wrap:anywhere; border:1px solid var(--bo-border); padding:1rem; }
 </style>

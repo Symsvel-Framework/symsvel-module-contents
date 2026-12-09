@@ -8,6 +8,7 @@
         "symfony/framework-bundle": "^8.1",
         "doctrine/dbal": "^4.0",
         "symfony/html-sanitizer": "^8.1",
+        "symfony/string": "^8.1",
         "symsvel-framework/module-acls": "^1.0",
         "symsvel-framework/module-languages": "^1.0",
         "symsvel-framework/module-documents": "^1.0"

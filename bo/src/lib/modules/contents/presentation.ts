@@ -58,3 +58,15 @@ export function errorKey(error: unknown): string {
   }
   return 'errors.unavailable';
 }
+
+/** Reorder only members of the selected list, leaving other MIME groups in place. */
+export function reorderAttachments(items:readonly Attachment[],source:string,target:string,after:boolean):Attachment[] {
+  const item=items.find(row=>row.id===source),destination=items.find(row=>row.id===target);
+  if(!item||!destination||source===target||isCoverImage(item)!==isCoverImage(destination))return [...items];
+  const image=isCoverImage(item);
+  const group=items.filter(row=>isCoverImage(row)===image&&row.id!==source);
+  const index=group.findIndex(row=>row.id===target);
+  group.splice(index+(after?1:0),0,item);
+  let next=0;
+  return items.map(row=>isCoverImage(row)===image?group[next++]:row);
+}

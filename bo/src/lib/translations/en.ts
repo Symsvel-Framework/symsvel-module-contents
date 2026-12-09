@@ -126,7 +126,7 @@ export default {
     "legal": "Create legal content"
   },
   "breadcrumb": "Breadcrumb",
-  "missingTranslation": "This language has no content yet. Create its version with a slug.",
+  "missingTranslation": "This language has no version yet.",
   "noPrimary": "No editorial language is available. Check the native language configuration.",
   "seo": "Search engine optimization",
   "untitled": "Untitled in this language",
@@ -148,5 +148,13 @@ export default {
   "chooseCover": "Choose an uploaded image",
   "viewCover": "View cover",
   "removeCover": "Remove cover",
-  "attachedMenuHint": "An attached article is browsed from its section. Existing menu links remain available and can be removed; no new direct membership is offered."
+  "attachedMenuHint": "An attached article is browsed from its section. Existing menu links remain available and can be removed; no new direct membership is offered.",
+  "primaryVersion": "First version in the primary language",
+  "newTranslation": "New translation",
+  "saveBeforeMedia": "Save the draft first to add files and configure exposure.",
+  "discardPending": "Discard unsaved changes?",
+  "images": "Images",
+  "attachedImages": "Revision images",
+  "noImages": "No images.",
+  "mediaReorderHint": "Drag items using their handles. With the keyboard, activate a handle then choose a destination. Save the draft to retain the order."
 } as const;

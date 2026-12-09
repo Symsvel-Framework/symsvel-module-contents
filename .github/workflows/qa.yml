@@ -80,7 +80,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Symsvel-Framework/symsvel-bo
-          ref: 26fd21dd2f369241b9c2e4b477515069a61cb0ca
+          ref: 76b61dbbb580ee0e7a89f6f3fffbdebfba0eb98d
           path: assembled
       - uses: actions/checkout@v4
         with:
@@ -90,7 +90,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Symsvel-Framework/symsvel-module-menus
-          ref: 3ff7ff059467a719e9df3ebe3c6387e2ea1c85b3
+          ref: 234e96a5f016eb2b92339f3bbddf5358292a9833
           path: menus-native
       - uses: actions/setup-node@v4
         with:
