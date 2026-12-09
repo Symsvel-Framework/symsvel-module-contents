@@ -140,6 +140,7 @@ final class BoContentsControllerTest extends TestCase
         $this->repository->saveAndPublish($id, 'en', 0, 'Terms', 'Text');
         $detail = json_decode($this->controller->detail(Request::create('/'), $id)->getContent(), true)['data'];
         self::assertTrue($detail['revision']);
+        self::assertSame(1, $detail['locales'][0]['official_version']);
         $disable = ['revision' => false, 'revision_generation' => $detail['revision_generation']];
         self::assertSame(409, $this->controller->revisionMode(self::request($disable), $id)->getStatusCode());
         self::assertSame(400, $this->controller->revisionMode(self::request($disable + ['confirm_disable' => 'true']), $id)->getStatusCode());

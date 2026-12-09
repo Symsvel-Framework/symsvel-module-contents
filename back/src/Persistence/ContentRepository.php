@@ -465,6 +465,17 @@ final class ContentRepository
         ], $query->executeQuery()->fetchAllAssociative());
     }
 
+    /** Current published revision's official number, if it has one. */
+    public function currentOfficialVersion(string $id, string $locale): ?int
+    {
+        self::identity($id, $locale);
+        $number = $this->connection->fetchOne(
+            'SELECT v.version_number FROM symsvel_content_locales l JOIN symsvel_content_official_versions v ON v.content_id = l.content_id AND v.locale = l.locale AND v.revision = l.published_revision WHERE l.content_id = ? AND l.locale = ?',
+            [$id, $locale],
+        );
+        return $number === false ? null : (int) $number;
+    }
+
     public function locales(string $id): array
     {
         if (!preg_match('/\A[0-9a-f]{32}\z/D', $id)) {

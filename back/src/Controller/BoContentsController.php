@@ -239,6 +239,7 @@ final readonly class BoContentsController
                 foreach (['generation', 'draft_revision', 'published_revision'] as $key) {
                     $row[$key] = $row[$key] === null ? null : (int) $row[$key];
                 }
+                $row['official_version'] = $this->repository->currentOfficialVersion($id, $row['locale']);
             }
             unset($row);
             return $content + $this->repository->revisionMode($id) + [

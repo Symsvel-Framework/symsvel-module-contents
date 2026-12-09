@@ -9,6 +9,12 @@ describe('editorial collection and language context',()=>{
     expect(label('fr','unsaved')).toBe('Vous avez des modifications non enregistrées.');
     expect(label('en','unsaved')).toBe('You have unsaved changes.');
     expect(label('xx','unsaved')).toBe('You have unsaved changes.');
+    expect(label('fr','revisionMode')).toBe('Versionnement');
+    expect(label('en','revisionMode')).toBe('Versioning');
+    expect(label('xx','revisionMode')).toBe('Versioning');
+    for(const key of ['disableRevisionTitle','disableRevisionHint','confirmDisableRevision','officialVersion','noOfficialVersion']){
+      expect(label('fr',key)).not.toBe(key);expect(label('en',key)).not.toBe(key);expect(label('xx',key)).toBe(label('en',key));
+    }
   });
   const context:EditorialContext={multilingual:false,canEdit:true,canPublish:true,languages:[{iso_code:'de',name:'Deutsch',primary:true,active:true,pre_open:false},{iso_code:'fr',name:'Français',primary:false,active:false,pre_open:true}]};
   it('uses the configured primary in monolingual mode without a hardcoded editorial fallback',()=>{
@@ -235,6 +241,8 @@ describe('direct editorial creation and contextual history',()=>{
     const api=vi.mocked(boApi);api.mockReset();
     const id='d'.repeat(32);
     let created=false;
+    let versioned=false;
+    let revisionGeneration=0;
     const identity={id,kind:'section',content_key:null,parent_id:null,sort_order:0,titles:{fr:'Nouvelle rubrique'}};
     api.mockImplementation(async(path,init)=>{
       if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'fr',name:'Français',primary:true,active:true,pre_open:false},{iso_code:'en',name:'English',primary:false,active:true,pre_open:false}],multilingual:true,canEdit:true,canPublish:true}};
@@ -249,10 +257,17 @@ describe('direct editorial creation and contextual history',()=>{
         expect(JSON.parse(String(init?.body))).toEqual({kind:'section',parent_id:null,locale:'fr',title:'Nouvelle rubrique',body:'',seo_title:'Titre personnalisé',seo_description:''});
         created=true;return {data:{id,locale:'fr',slug:'nouvelle-rubrique-duplicate',generation:1,draft_revision:1}};
       }
-      if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,locales:[{locale:'fr',slug:'nouvelle-rubrique-duplicate',generation:1,draft_revision:1,published_revision:null}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
+      if(path==='/apibo/contents/'+id)return {data:{...identity,revision:versioned,revision_generation:revisionGeneration,breadcrumbs:[],structure_generation:1,locales:[{locale:'fr',slug:'nouvelle-rubrique-duplicate',generation:1,draft_revision:1,published_revision:null}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
       if(path.includes('/revisions/'))return {data:{revision:1,title:'Nouvelle rubrique',body:'',seo_title:'Titre personnalisé',seo_description:'',faq_items:null,attachments:[],cover_id:null,cover:null}};
       if(path.endsWith('/documents'))return {data:[]};
-      if(path.endsWith('/history'))return {data:[{revision:1,title:'Nouvelle rubrique',created_at:'2026-12-09 07:00:00'}]};
+      if(path.endsWith('/revision-mode')&&init?.method==='PUT'){
+        const data=JSON.parse(String(init.body));
+        expect(data.revision_generation).toBe(revisionGeneration);
+        if(!data.revision)expect(data.confirm_disable).toBe(true);
+        versioned=data.revision;revisionGeneration++;
+        return {data:{revision:versioned,revision_generation:revisionGeneration}};
+      }
+      if(path.endsWith('/official-versions'))return {data:[]};
       throw new Error('Unexpected request: '+path);
     });
     const screen=render(ContentsPage);
@@ -277,13 +292,29 @@ describe('direct editorial creation and contextual history',()=>{
     await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
     expect(created).toBe(true);
     await expect.element(slug).toHaveValue('nouvelle-rubrique-duplicate');
-    expect(api.mock.calls.some(([path])=>path.endsWith('/history'))).toBe(false);
-    await screen.getByRole('button',{name:'Revision history'}).click();
-    await expect.element(screen.getByRole('dialog',{name:'Revision history'})).toBeVisible();
-    await expect.element(screen.getByRole('button',{name:'View',exact:true})).toBeVisible();
-    expect(api.mock.calls.some(([path])=>path.endsWith('/history'))).toBe(true);
+    const history=screen.getByRole('button',{name:'Version history'});
+    expect(history.query()).toBeNull();
+    const mode=screen.getByRole('checkbox',{name:'Versioning',exact:true});
+    await mode.click();
+    await expect.element(mode).toBeChecked();
+    expect(api.mock.calls.some(([path])=>path.endsWith('/official-versions'))).toBe(false);
+    await history.click();
+    await expect.element(screen.getByRole('dialog',{name:'Version history'})).toBeVisible();
+    await expect.element(screen.getByText('No official versions.',{exact:true})).toBeVisible();
+    expect(api.mock.calls.some(([path])=>path.endsWith('/official-versions'))).toBe(true);
     await screen.getByRole('button',{name:'Close',exact:true}).click();
     await expect.poll(()=>document.querySelector('dialog.drawer')?.hasAttribute('open')).toBe(false);
+    await mode.click();
+    const confirm=screen.getByRole('dialog',{name:'Disable versioning?'});
+    await expect.element(confirm).toBeVisible();
+    await confirm.getByRole('button',{name:'Cancel',exact:true}).click();
+    await expect.element(mode).toBeChecked();
+    expect(revisionGeneration).toBe(1);
+    await mode.click();
+    await confirm.getByRole('button',{name:'Disable versioning',exact:true}).click();
+    await expect.element(mode).not.toBeChecked();
+    expect(revisionGeneration).toBe(2);
+    expect(history.query()).toBeNull();
   });
 });
 
