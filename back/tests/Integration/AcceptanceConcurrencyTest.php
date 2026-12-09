@@ -57,7 +57,7 @@ final class AcceptanceConcurrencyTest extends TestCase
         $stale = $this->spawn($id, 1);
         $this->assertWaiting($stale);
         $this->connection->commit();
-        self::assertSame(['status'=>'conflict','code'=>'contents.acceptance.conflict'], $this->result($stale));
+        self::assertSame(['status'=>'conflict','code'=>'contents.acceptance.conflict'], $this->readWorkerResult($stale));
         self::assertSame(0, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_acceptances'));
 
         // Two independent acceptances for the same holder/version queue behind
@@ -69,8 +69,8 @@ final class AcceptanceConcurrencyTest extends TestCase
         $this->assertWaiting($first);
         $this->assertWaiting($second);
         $this->connection->commit();
-        $a = $this->result($first);
-        $b = $this->result($second);
+        $a = $this->readWorkerResult($first);
+        $b = $this->readWorkerResult($second);
         self::assertSame('accepted', $a['status']);
         self::assertSame($a, $b);
         self::assertSame(2, $a['proof']['version_number']);
@@ -84,7 +84,7 @@ final class AcceptanceConcurrencyTest extends TestCase
         $disabled = $this->spawn($id, 2);
         $this->assertWaiting($disabled);
         $this->connection->commit();
-        self::assertSame(['status'=>'conflict','code'=>'contents.acceptance.conflict'], $this->result($disabled));
+        self::assertSame(['status'=>'conflict','code'=>'contents.acceptance.conflict'], $this->readWorkerResult($disabled));
         self::assertSame(1, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_acceptances'));
     }
 
@@ -109,7 +109,7 @@ final class AcceptanceConcurrencyTest extends TestCase
         self::assertSame(0, stream_select($read,$write,$except,0,200000), 'Worker completed while the parent held the write lock.');
     }
 
-    private function result(int $index): array
+    private function readWorkerResult(int $index): array
     {
         $line = fgets($this->workers[$index][1][1]);
         self::assertIsString($line, 'Acceptance worker did not return a result.');
