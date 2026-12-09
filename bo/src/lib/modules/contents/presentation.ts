@@ -75,3 +75,10 @@ export function reorderAttachments(items:readonly Attachment[],source:string,tar
 export type DeletionPlan={generation:number;sections:number;articles:number};
 export type TrashEntry=ContentIdentity&{batch_id:string;deleted_at:string};
 export type TrashPage={generation:number;items:TrashEntry[];next:string|null};
+
+/** Recover metadata only for the explicitly selected revision cover. Never guess from gallery order. */
+export function revisionMedia(revision:Revision,inventory:readonly Attachment[]=[]):{coverId:string|null;cover:Attachment|null;attachments:Attachment[]} {
+  const coverId=revision.cover_id===undefined?(revision.cover?.id??null):revision.cover_id;
+  const cover=coverId===null?null:([revision.cover,...revision.attachments,...inventory].find(item=>item?.id===coverId&&isCoverImage(item))??null);
+  return {coverId,cover,attachments:revision.attachments.filter(item=>item.id!==coverId)};
+}

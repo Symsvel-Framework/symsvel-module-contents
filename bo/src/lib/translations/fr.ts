@@ -145,7 +145,7 @@ export default {
   "cover": "Image de couverture",
   "coverHint": "Facultative, liée à la révision et à la langue. Enregistrez puis publiez pour la rendre visible.",
   "noCover": "Aucune couverture.",
-  "coverUnavailable": "La couverture référencée n’est plus disponible.",
+  "coverUnavailable": "La couverture enregistrée n’est plus disponible. Sélectionnez une image de la galerie pour la remplacer.",
   "chooseCover": "Choisir une image déjà importée",
   "viewCover": "Voir la couverture",
   "removeCover": "Retirer la couverture",

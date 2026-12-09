@@ -145,7 +145,7 @@ export default {
   "cover": "Cover image",
   "coverHint": "Optional, tied to the revision and language. Save and publish to make it visible.",
   "noCover": "No cover.",
-  "coverUnavailable": "The referenced cover is unavailable.",
+  "coverUnavailable": "The saved cover is unavailable. Select an image from the gallery to replace it.",
   "chooseCover": "Choose an uploaded image",
   "viewCover": "View cover",
   "removeCover": "Remove cover",

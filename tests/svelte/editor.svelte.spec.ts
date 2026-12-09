@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {contentTitle,editingLanguage,insertionBefore,isCoverImage,coverTypes,reorderAttachments,type Attachment,type StructureEntry,type EditorialContext} from './presentation';
+import {revisionMedia,contentTitle,editingLanguage,insertionBefore,isCoverImage,coverTypes,reorderAttachments,type Attachment,type StructureEntry,type EditorialContext} from './presentation';
 
 describe('editorial collection and language context',()=>{
   const context:EditorialContext={multilingual:false,canEdit:true,canPublish:true,languages:[{iso_code:'de',name:'Deutsch',primary:true,active:true,pre_open:false},{iso_code:'fr',name:'Français',primary:false,active:false,pre_open:true}]};
@@ -115,6 +115,19 @@ import {setUiLanguage,setTranslationLanguage} from '../../api/locales';
 import {afterEach} from 'vitest';
 afterEach(()=>{setUiLanguage(null);setTranslationLanguage(null);});
 
+describe('stored cover normalization',()=>{
+  const image:Attachment={id:'a'.repeat(32),originalName:'cover.png',mimeType:'image/png',size:10,visibility:'private'};
+  const other:Attachment={...image,id:'b'.repeat(32),originalName:'other.png'};
+  const base={revision:1,title:'Article',body:'',seo_title:'',seo_description:'',faq_items:null,attachments:[image,other]};
+  it('uses the saved cover ID even if the historical attachment list duplicated it',()=>{
+    expect(revisionMedia({...base,cover_id:image.id,cover:null})).toEqual({coverId:image.id,cover:image,attachments:[other]});
+  });
+  it('resolves a missing cover only by its explicit ID in the private inventory',()=>{
+    expect(revisionMedia({...base,cover_id:image.id,cover:null,attachments:[other]},[image])).toEqual({coverId:image.id,cover:image,attachments:[other]});
+    expect(revisionMedia({...base,cover_id:null,cover:null},[image])).toEqual({coverId:null,cover:null,attachments:[image,other]});
+  });
+});
+
 describe('actual BO cover form',()=>{
   it('selects and removes a raster cover independently of attachments and saves the reference',async()=>{
     setUiLanguage('en');
@@ -150,6 +163,10 @@ describe('actual BO cover form',()=>{
     await screen.getByRole('button',{name:'Open',exact:true}).click();
     await expect.element(screen.getByRole('button',{name:'Subsections 3',exact:true})).toBeVisible();
     await expect.element(screen.getByRole('button',{name:'Articles 12',exact:true})).toBeVisible();
+    const location=screen.getByRole('region',{name:'Editorial location'});
+    await expect.element(location.getByRole('button',{name:'Move to another section'})).toBeVisible();
+    expect(document.querySelector('.form-sidebar')?.contains(document.querySelector('[aria-label="Editorial location"]'))).toBe(true);
+    expect(screen.getByText('Saved revision preview',{exact:true}).query()).toBeNull();
     const region=screen.getByRole('region',{name:'Cover image'});
     await expect.element(region.getByText('No cover.',{exact:true})).toBeVisible();
     expect(region.getByText('cover.png',{exact:true}).query()).toBeNull();

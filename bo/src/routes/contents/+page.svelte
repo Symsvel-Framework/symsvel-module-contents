@@ -14,7 +14,7 @@
   import Alert from '../../../../components/Alert.svelte';
   import Modal from '../../../../components/Modal.svelte';
   import RichTextEditor from '../../../../components/RichTextEditor.svelte';
-  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, reorderAttachments, type Kind, type Scope, type Structure, type StructureEntry, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext, type DeletionPlan, type TrashPage } from '../../presentation';
+  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, reorderAttachments, revisionMedia, type Kind, type Scope, type Structure, type StructureEntry, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext, type DeletionPlan, type TrashPage } from '../../presentation';
 
   const menuComponents=import.meta.glob<Component<{contentId:string|null;disabled?:boolean}>>('../../../menus/ContentMenuSelector.svelte',{eager:true,import:'default'});
   // A Vite glob can be empty even though its inferred index signature is non-optional.
@@ -48,6 +48,7 @@
   let coverId = $state<string|null>(null);
   let cover = $state<Attachment|null>(null);
   const supportsCover = $derived(detail?.kind==='section'||detail?.kind==='page');
+  const gallery = $derived(attached.filter(item=>isCoverImage(item)&&item.id!==coverId));
   let available = $state<Attachment[]>([]);
   let documentCursor = $state<string|null>(null);
   let previewDocument = $state<Attachment|null>(null);
@@ -86,7 +87,7 @@
   let error = $state('');
   let notice = $state(false);
   const t = $derived((key: string) => label($uiLanguage, key));
-  const dirty = $derived(context.canEdit && current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? [])) || coverId !== (saved?.cover_id??null) || JSON.stringify(attached.map(item=>item.id)) !== JSON.stringify((saved?.attachments??[]).map(item=>item.id))));
+  const dirty = $derived(context.canEdit && current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? [])) || coverId !== (saved?revisionMedia(saved).coverId:null) || JSON.stringify(attached.map(item=>item.id)) !== JSON.stringify((saved?revisionMedia(saved).attachments:[]).map(item=>item.id))));
 
   async function run(operation: () => Promise<void>): Promise<void> {
     if (busy) return;
@@ -204,9 +205,10 @@
       form = { title:saved.title, body:saved.body, seo_title:saved.seo_title, seo_description:saved.seo_description };
       followSeoTitle=!saved.seo_title||saved.seo_title===saved.title;
       faqItems = (saved.faq_items ?? []).map(item=>({...item}));
-      attached = (saved.attachments ?? []).filter(item=>item.id!==saved?.cover_id).map(item=>({...item}));
-      coverId=saved.cover_id??null;
-      cover=saved.cover??null;
+      const media=revisionMedia(saved);
+      coverId=media.coverId;
+      cover=media.cover;
+      attached=media.attachments.map(item=>({...item}));
     }
     current = row;
     await loadDocuments();
@@ -231,6 +233,10 @@
     if(!detail||!current||pendingLocale)return;
     const result=(await boApi<{data:Attachment[]}>(documentPath(detail.id,current.locale)+(after?'?after='+encodeURIComponent(after):''))).data;
     available=after?[...available,...result]:result;
+    if(coverId&&!cover){
+      const match=available.find(item=>item.id===coverId&&isCoverImage(item));
+      if(match)cover=match;
+    }
     documentCursor=result.length===100?result[99].id:null;
   }
   function attach(item:DocumentItem) {
@@ -239,7 +245,7 @@
   }
   function chooseCover(item:Attachment) {
     const candidate=attached.find(doc=>doc.id===item.id);
-    if(busy||pendingLocale||!context.canEdit||!supportsCover||!candidate||!isCoverImage(candidate))return;
+    if(busy||pendingLocale||!context.canEdit||!supportsCover||!candidate||candidate.id===coverId||!isCoverImage(candidate))return;
     const former=cover;
     if(previewDocument?.id===coverId)previewDocument=null;
     // Swap the previous cover into the selected image's position, preserving gallery order and capacity.
@@ -494,25 +500,25 @@
           onRefresh={()=>run(()=>list(detailTab as Kind,detail!.id))} onMore={()=>run(()=>list(detailTab as Kind,detail!.id,collection.next))}
           onMove={(id,before,generation)=>run(()=>move(id,detailTab as Kind,detail!.id,before,generation))}/>
       {:else}
-        {#if !detail.content_key&&(detail.kind==='page'||detail.kind==='section')&&!newIdentity}
-          <section class="panel">
-            <h2>{t('location')}</h2>
-            <p>{detail.breadcrumbs.length?detail.breadcrumbs.map(row=>contentTitle(editLocale,row,$uiLanguage)).join(' / '):t('rootLocation')}</p>
-            {#if moving}
-              <EditorialDestination source={detail.id} sourceParent={detail.parent_id} generation={detail.structure_generation}
-                language={$uiLanguage} locale={editLocale} {busy}
-                onMove={(parent,generation)=>run(()=>relocate(parent,generation))} onCancel={()=>moving=false}/>
-            {:else}
-              <Button variant="secondary" disabled={busy||dirty||!context.canEdit} onclick={()=>moving=true}>{t('changeParent')}</Button>
-            {/if}
-          </section>
-        {/if}
-        {#if !moving}
         {#if !current}
           <section class="panel"><h2>{t('sectionTab.info')}</h2><p>{t(editLocale?'missingTranslation':'noPrimary')}</p></section>
         {/if}
     <div class="form-grid">
       <aside class="form-sidebar">
+        {#if !detail.content_key&&(detail.kind==='page'||detail.kind==='section')&&!newIdentity}
+          <section class="panel" aria-label={t('location')}>
+            <h2>{t('location')}</h2>
+            <p>{detail.breadcrumbs.length?detail.breadcrumbs.map(row=>contentTitle(editLocale,row,$uiLanguage)).join(' / '):t('rootLocation')}</p>
+            <Button variant="secondary" disabled={busy||dirty||moving||!context.canEdit} onclick={()=>moving=true}>{t('changeParent')}</Button>
+          </section>
+          <Modal open={moving} title={t('changeParent')} onClose={()=>{if(!busy)moving=false;}}>
+            {#if moving}
+              <EditorialDestination source={detail.id} sourceParent={detail.parent_id} generation={detail.structure_generation}
+                language={$uiLanguage} locale={editLocale} {busy}
+                onMove={(parent,generation)=>run(()=>relocate(parent,generation))} onCancel={()=>moving=false}/>
+            {/if}
+          </Modal>
+        {/if}
       {#if current}        {#if supportsCover}
           <section class="panel cover-field" aria-label={t('cover')}>
             <h2>{t('cover')}</h2>
@@ -598,13 +604,13 @@
                 heading={t('attachedDocuments')} empty={t('noAttachments')} onPreview={preview} onRemove={detach} onMove={reorderMedia}/>
             </div>
           </details>
-          <details open={detail.kind!=='section'||attached.some(isCoverImage)}>
+          <details open={detail.kind!=='section'||gallery.length>0}>
             <summary>{t('images')}</summary>
             <section class="media-content" aria-label={t('images')}>
               {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
               <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
               <DocumentSelector documents={available.filter(item=>isCoverImage(item)&&item.id!==coverId&&!attached.some(doc=>doc.id===item.id))} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
-              <EditorialMediaList items={attached.filter(isCoverImage)} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
+              <EditorialMediaList items={gallery} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
                 heading={t('attachedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} onRemove={detach} onMove={reorderMedia} onChooseCover={supportsCover?chooseCover:undefined}/>
             </section>
           </details>
@@ -623,10 +629,6 @@
             <Button variant="secondary" disabled={busy||!context.canPublish||dirty} onclick={()=>unpublishPending=true}>{t('unpublish')}</Button>
           {/if}
         {/if}
-        <h2>{t('preview')}</h2>
-        {#if saved}
-          <article class="preview"><h3>{saved.title}</h3>{#if saved.cover}<p>{t('cover')}: {saved.cover.originalName} <Button variant="secondary" disabled={busy} onclick={()=>preview(saved!.cover!)}>{t('viewCover')}</Button></p>{/if}<!-- Server-sanitized saved revision only. -->{@html saved.body}</article>
-        {:else}<p>{t('emptyRevision')}</p>{/if}
       </section>
 
         {/if}
@@ -665,7 +667,6 @@
       </Modal>
 
     {/if}
-        {/if}
       {/if}
     {/if}
   {/if}
