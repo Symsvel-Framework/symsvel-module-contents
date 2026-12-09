@@ -1,7 +1,15 @@
 import { describe, it, expect } from 'vitest';
-import {revisionMedia,contentTitle,editingLanguage,insertionBefore,isCoverImage,coverTypes,reorderAttachments,type Attachment,type StructureEntry,type EditorialContext} from './presentation';
+import {revisionMedia,contentTitle,editingLanguage,insertionBefore,isCoverImage,coverTypes,reorderAttachments,label,type Attachment,type StructureEntry,type EditorialContext} from './presentation';
 
 describe('editorial collection and language context',()=>{
+  it('uses the direct publication wording in French, English and the English fallback',()=>{
+    expect(label('fr','publish')).toBe('Publier');
+    expect(label('en','publish')).toBe('Publish');
+    expect(label('xx','publish')).toBe('Publish');
+    expect(label('fr','unsaved')).toBe('Vous avez des modifications non enregistrées.');
+    expect(label('en','unsaved')).toBe('You have unsaved changes.');
+    expect(label('xx','unsaved')).toBe('You have unsaved changes.');
+  });
   const context:EditorialContext={multilingual:false,canEdit:true,canPublish:true,languages:[{iso_code:'de',name:'Deutsch',primary:true,active:true,pre_open:false},{iso_code:'fr',name:'Français',primary:false,active:false,pre_open:true}]};
   it('uses the configured primary in monolingual mode without a hardcoded editorial fallback',()=>{
     expect(editingLanguage(context,'fr','fr')).toBe('de');
