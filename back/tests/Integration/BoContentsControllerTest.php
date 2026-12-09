@@ -284,6 +284,13 @@ final class BoContentsControllerTest extends TestCase
         self::assertNull($this->exposure->byId('front','fr',$child));
         self::assertSame(404,$this->controller->detail(Request::create('/'),$root)->getStatusCode());
         self::assertSame(404,$this->controller->revision(Request::create('/'),$child,'fr',1)->getStatusCode());
+        self::assertSame(['app'=>false,'front'=>false],$this->exposure->menuScopes($child));
+        $trash=json_decode($this->controller->trash(Request::create('/'))->getContent(),true)['data'];
+        self::assertCount(2,$trash['items']);
+        self::assertSame(200,$this->controller->restoreTrash(self::request(['generation'=>$trash['generation']]),$root)->getStatusCode());
+        self::assertSame(['app'=>false,'front'=>false],array_map(static fn(array $scope):bool=>$scope['visibility']==='public',$this->exposure->settings($child)));
+        self::assertSame([], $this->exposure->publicLinks('front','fr',[$root,$child]));
+        self::assertSame($root,$r->structureEntry($child)['parent_id']);
     }
 
     public function testPublicChildPaginationIsBoundedAndOrdered(): void

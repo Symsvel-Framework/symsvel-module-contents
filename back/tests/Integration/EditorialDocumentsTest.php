@@ -102,6 +102,22 @@ final class EditorialDocumentsTest extends TestCase
         }
     }
 
+    public function testTrashRevokesDocumentAccessAndRestorationPreservesTheReservation(): void
+    {
+        $id=$this->page();
+        $upload=$this->editorial->upload($id,'fr',$this->file());
+        $this->contents->saveDraft($id,'fr',0,'Title','Body',attachments:[$upload]);
+        $this->contents->publish($id,'fr',1,1);
+        $evidence=$this->editorial->inspect($upload);
+        $this->contents->delete($id,'trash',null,$this->contents->structureGeneration());
+        self::assertNull($this->editorial->ownedDocument($id,'fr',$upload));
+        self::assertSame($evidence['reservation'],$this->editorial->inspect($upload)['reservation']);
+        $this->contents->restoreTrash($id,$this->contents->structureGeneration());
+        self::assertNotNull($this->editorial->ownedDocument($id,'fr',$upload));
+        self::assertSame([$upload],$this->contents->attachmentIds($id,'fr',1));
+        self::assertNull($this->contents->published($id,'fr'));
+    }
+
     public function testRevisionMediaOrderIsImmutableAndRestorable(): void
     {
         $id=$this->page();
