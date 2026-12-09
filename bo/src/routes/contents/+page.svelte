@@ -42,7 +42,6 @@
   let historyRows = $state<OfficialVersion[]>([]);
   let disableRevisionOpen = $state(false);
   const versioned = $derived(detail?.revision === true);
-  const canChangeRevision = $derived(!newIdentity && !dirty && !moving && context.canEdit && context.canPublish && typeof detail?.revision_generation === 'number');
   const publishTarget = $derived(current?.draft_revision ?? (versioned && current?.official_version == null ? current?.published_revision ?? null : null));
   let inspected = $state<Revision | null>(null);
   let restorePending = $state(false);
@@ -92,6 +91,7 @@
   let notice = $state(false);
   const t = $derived((key: string) => label($uiLanguage, key));
   const dirty = $derived(context.canEdit && current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? [])) || coverId !== (saved?revisionMedia(saved).coverId:null) || JSON.stringify(attached.map(item=>item.id)) !== JSON.stringify((saved?revisionMedia(saved).attachments:[]).map(item=>item.id))));
+  const canChangeRevision = $derived(!newIdentity && !dirty && !moving && context.canEdit && context.canPublish && typeof detail?.revision_generation === 'number');
 
   async function run(operation: () => Promise<void>): Promise<void> {
     if (busy) return;
@@ -727,7 +727,7 @@
   .media-content {padding-top:.75rem;}
   @media(max-width:850px) { .form-grid { grid-template-columns: minmax(0,1fr); } .form-main { grid-row:1; } }
   .panel { display:grid; gap:.75rem; padding:1rem; border:1px solid var(--bo-border); border-radius:12px; background:var(--bo-surface); }
-  .panel h2,.panel h3,.panel p { margin-block:0; }
+  .panel h2,.panel p { margin-block:0; }
   .tabs { gap:0.5rem; }
   .breadcrumbs { font-size:0.9rem; }
   .actions,.entry { display:flex; flex-wrap:wrap; align-items:center; gap:0.75rem; }
