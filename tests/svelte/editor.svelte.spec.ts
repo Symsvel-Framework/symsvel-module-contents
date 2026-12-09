@@ -143,15 +143,24 @@ describe('actual BO cover form',()=>{
     let cover_id:string|null=null;
     let gallery=[image,second];
     let generation=1;
+    let publishedRevision:number|null=null;
+    let title='Section A';
     const api=vi.mocked(boApi);
     api.mockReset();
     api.mockImplementation(async (path,init)=>{
       if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'en',name:'English',primary:true,active:true,pre_open:false}],multilingual:false,canEdit:true,canPublish:true}};
       if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:1,items:[identity],next:null}};
-      if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,child_counts:{section:3,page:12},locales:[{locale:'en',slug:'section-a',generation,draft_revision:generation,published_revision:null}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
-      if(path.includes('/revisions/'))return {data:{revision:generation,title:'Section A',body:'<p>Text</p>',seo_title:'',seo_description:'',faq_items:null,attachments:gallery,cover_id,cover:cover_id===image.id?image:cover_id===second.id?second:null}};
+      if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,child_counts:{section:3,page:12},locales:[{locale:'en',slug:'section-a',generation,draft_revision:publishedRevision===null?generation:null,published_revision:publishedRevision}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
+      if(path.includes('/revisions/'))return {data:{revision:publishedRevision??generation,title,body:'<p>Text</p>',seo_title:'',seo_description:'',faq_items:null,attachments:gallery,cover_id,cover:cover_id===image.id?image:cover_id===second.id?second:null}};
       if(path.endsWith('/history'))return {data:[]};
       if(path.endsWith('/documents'))return {data:[image,second,pdf]};
+      if(path.endsWith('/publish-draft')&&init?.method==='PUT'){
+        const body=JSON.parse(String(init.body));
+        expect(body.generation).toBe(generation);
+        title=body.title;
+        publishedRevision=generation+1;generation+=2;
+        return {data:{generation,draft_revision:null,published_revision:publishedRevision}};
+      }
       if(path.endsWith('/draft')&&init?.method==='PUT'){
         const body=JSON.parse(String(init.body));
         cover_id=body.cover_id;gallery=body.attachments.map((upload:string)=>[image,second].find(row=>row.id===upload)!);generation++;
@@ -198,6 +207,16 @@ describe('actual BO cover form',()=>{
     await screen.getByRole('button',{name:'Save draft'}).click();
     await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
     expect(cover_id).toBeNull();
+    await screen.getByRole('textbox',{name:'Title',exact:true}).fill('Updated section');
+    await expect.element(screen.getByRole('button',{name:'Publish',exact:true})).toBeEnabled();
+    await screen.getByRole('button',{name:'Publish',exact:true}).click();
+    await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
+    expect(publishedRevision).not.toBeNull();
+    const direct=api.mock.calls.filter(([path,init])=>path.endsWith('/publish-draft')&&init?.method==='PUT');
+    expect(direct).toHaveLength(1);
+    expect(JSON.parse(String(direct[0][1]?.body)).title).toBe('Updated section');
+    expect(api.mock.calls.filter(([path,init])=>path.endsWith('/draft')&&init?.method==='PUT')).toHaveLength(2);
+    expect(api.mock.calls.some(([path])=>path.endsWith('/publish'))).toBe(false);
   });
 });
 
