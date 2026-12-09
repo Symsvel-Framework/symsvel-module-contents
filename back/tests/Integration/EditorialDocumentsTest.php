@@ -14,6 +14,9 @@ use SymSvel\Module\Contents\Acceptance\AcceptanceSubject;
 use SymSvel\Module\Contents\Acceptance\ContentAcceptance;
 use DoctrineMigrations\Version20261209180000;
 use Psr\Log\NullLogger;
+use Symfony\Component\HttpFoundation\Request;
+use SymSvel\Module\Contents\Acceptance\AcceptanceRequestSubject;
+use SymSvel\Module\Contents\Controller\AppAcceptanceController;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Documents\DocumentService;
 use SymSvel\Module\Documents\Document;
@@ -140,6 +143,35 @@ final class EditorialDocumentsTest extends TestCase
         } finally {
             fclose($stream);
         }
+        $resolver = new class($holder) implements AcceptanceRequestSubject {
+            public function __construct(public ?AcceptanceSubject $subject) {}
+            public function resolve(Request $request): ?AcceptanceSubject { return $this->subject; }
+        };
+        $controller = new AppAcceptanceController($service, new NullLogger(), $resolver);
+        $request = Request::create('/?subject_key='.$other->key);
+        $list = $controller->index($request);
+        self::assertSame(200, $list->getStatusCode());
+        self::assertTrue($list->headers->hasCacheControlDirective('no-store'));
+        $items = json_decode($list->getContent(), true)['data']['items'];
+        self::assertSame([['content_id'=>$id,'locale'=>'fr','version_number'=>1,'accepted_at'=>$proof['accepted_at'],'title'=>'First']], $items);
+        self::assertSame([], $service->listEvidence($holder, $id.':fr:1')['items']);
+        self::assertSame(400, $controller->index(Request::create('/?after=invalid'))->getStatusCode());
+        self::assertSame($proof, json_decode($controller->show($request,$id,'fr',1)->getContent(), true)['data']);
+        $download = $controller->media($request,$id,'fr',1,$upload);
+        self::assertSame(200, $download->getStatusCode());
+        self::assertSame('nosniff', $download->headers->get('X-Content-Type-Options'));
+        self::assertTrue($download->headers->hasCacheControlDirective('no-store'));
+        ob_start();
+        try { $download->sendContent(); self::assertSame('Editorial document.', ob_get_contents()); }
+        finally { ob_end_clean(); }
+        self::assertSame(404, $controller->media($request,$id,'fr',1,$otherUpload)->getStatusCode());
+        $resolver->subject = $other;
+        self::assertSame([], json_decode($controller->index($request)->getContent(), true)['data']['items']);
+        self::assertSame(404, $controller->show($request,$id,'fr',1)->getStatusCode());
+        self::assertSame(404, $controller->media($request,$id,'fr',1,$upload)->getStatusCode());
+        $resolver->subject = null;
+        self::assertSame(401, $controller->index($request)->getStatusCode());
+        self::assertSame(401, (new AppAcceptanceController($service,new NullLogger()))->index($request)->getStatusCode());
         $this->expectException(\Doctrine\Migrations\Exception\IrreversibleMigration::class);
         (new Version20261209180000($this->connection, new NullLogger()))->down($this->connection->createSchemaManager()->introspectSchema());
     }

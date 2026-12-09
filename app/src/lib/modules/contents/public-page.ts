@@ -3,7 +3,7 @@ export type PublicAttachment = {id:string;originalName:string;mimeType:string;si
 export type PublicLink = {id:string;kind:'section'|'page';title:string;slug:string};
 export type ChildPage = {items:PublicLink[];next:number|null};
 export type PublicNavigation = {parent:PublicLink|null;sections:ChildPage|null;articles:ChildPage|null};
-export type EditorialPage = { navigation?:PublicNavigation; cover?: PublicAttachment|null; attachments?: PublicAttachment[]; faq_items?: {question:string;answer:string}[] | null; id:string; kind:string; locale:string; slug:string; revision:number; title:string; body:string; seo_title:string; seo_description:string };
+export type EditorialPage = { navigation?:PublicNavigation; cover?: PublicAttachment|null; attachments?: PublicAttachment[]; faq_items?: {question:string;answer:string}[] | null; id:string; kind:string; locale:string; slug:string; revision:number; versioning?:boolean; official_version?:number|null; title:string; body:string; seo_title:string; seo_description:string };
 export async function fetchPage(locale:string,slug:string,signal:AbortSignal):Promise<EditorialPage>{
   if(!/^[a-z]{2,4}$/.test(locale)||slug.length>160||!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error('Invalid content path');
   const path='/apiopen/contents/app/'+encodeURIComponent(locale)+'/pages/'+encodeURIComponent(slug);

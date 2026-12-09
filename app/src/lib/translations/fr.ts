@@ -7,5 +7,16 @@ export default {
   "subsections": "Sous-rubriques",
   "articles": "Articles",
   "more": "Afficher la suite",
-  "childrenUnavailable": "Impossible de charger la suite. Réessayez ou rechargez la page."
+  "childrenUnavailable": "Impossible de charger la suite. Réessayez ou rechargez la page.",
+  "acceptanceTitle": "Mes acceptations",
+  "acceptanceIntro": "Consultez les versions exactes que vous avez acceptées, même après leur retrait.",
+  "acceptanceEmpty": "Aucune acceptation enregistrée.",
+  "acceptanceVersion": "Version",
+  "acceptanceDate": "Accepté le",
+  "acceptanceLanguage": "Langue",
+  "acceptanceView": "Consulter le document accepté",
+  "acceptanceDownload": "Télécharger",
+  "acceptanceClose": "Fermer",
+  "acceptanceUnavailable": "Impossible de charger vos acceptations.",
+  "acceptanceRefresh": "Actualiser"
 } as const;

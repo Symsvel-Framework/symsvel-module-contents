@@ -98,6 +98,41 @@ final readonly class ContentAcceptance
         });
     }
 
+    /** Holder-only keyset catalogue. New acceptances never invalidate existing cursors. */
+    public function listEvidence(AcceptanceSubject $subject, ?string $after = null): array
+    {
+        $query = $this->connection->createQueryBuilder()
+            ->select('content_id', 'locale', 'version_number', 'accepted_at', 'snapshot', 'snapshot_sha256')
+            ->from('symsvel_content_acceptances')
+            ->where('subject_key = :subject')->setParameter('subject', $subject->key)
+            ->orderBy('content_id', 'ASC')->addOrderBy('locale', 'ASC')->addOrderBy('version_number', 'ASC')
+            ->setMaxResults(51);
+        if ($after !== null) {
+            $parts = explode(':', $after);
+            if (count($parts) !== 3 || !preg_match('/\A[1-9][0-9]{0,9}\z/D', $parts[2])) {
+                throw new \InvalidArgumentException('contents.acceptance.invalid');
+            }
+            [$id, $locale, $version] = $parts;
+            self::validate($id, $locale, (int) $version);
+            $query->andWhere('(content_id > :id OR (content_id = :id AND (locale > :locale OR (locale = :locale AND version_number > :version))))')
+                ->setParameter('id', $id)->setParameter('locale', $locale)->setParameter('version', (int) $version);
+        }
+        $rows = $query->executeQuery()->fetchAllAssociative();
+        $items = [];
+        foreach (array_slice($rows, 0, 50) as $row) {
+            if (!hash_equals($row['snapshot_sha256'], hash('sha256', $row['snapshot']))) {
+                throw new \RuntimeException('contents.acceptance.integrity');
+            }
+            $snapshot = json_decode($row['snapshot'], true, 32, JSON_THROW_ON_ERROR);
+            $items[] = [
+                'content_id'=>$row['content_id'], 'locale'=>$row['locale'], 'version_number'=>(int) $row['version_number'],
+                'accepted_at'=>self::utc($row['accepted_at']), 'title'=>$snapshot['title'],
+            ];
+        }
+        $last = $items === [] ? null : $items[array_key_last($items)];
+        return ['items'=>$items, 'next'=>count($rows) > 50 && $last !== null ? $last['content_id'].':'.$last['locale'].':'.$last['version_number'] : null];
+    }
+
     /** Exact holder-scoped historical proof, even after withdrawal/disable/trash. */
     public function evidence(AcceptanceSubject $subject, string $id, string $locale, int $version): ?array
     {
