@@ -55,6 +55,30 @@ final class ContentRepositoryTest extends TestCase
         self::assertNull($this->repository->published($id, 'en'));
     }
 
+    public function testDirectPublicationUsesOneTransactionAndPreservesPreviousPublicationOnFailure(): void
+    {
+        $id = $this->repository->create('page');
+        $this->repository->addLocale($id, 'en', 'direct');
+        self::assertSame(2, $this->repository->saveAndPublish($id, 'en', 0, 'First', 'Published'));
+        self::assertSame(3, $this->repository->saveDraft($id, 'en', 2, 'Draft', 'Unpublished'));
+        foreach ([2, 3] as $generation) {
+            try {
+                $this->repository->saveAndPublish($id, 'en', $generation, 'Invalid', 'Unpublished', attachments: [str_repeat('f', 32)]);
+                self::fail('Expected stale generation or invalid attachment.');
+            } catch (\DomainException | \InvalidArgumentException $error) {
+                self::assertContains($error->getMessage(), ['contents.revision.conflict', 'contents.documents.invalid']);
+            }
+            self::assertSame(3, $this->repository->state($id, 'en')['generation']);
+            self::assertSame(3, $this->repository->state($id, 'en')['state']->draftRevision);
+            self::assertSame('Published', $this->repository->published($id, 'en')['body']);
+            self::assertNull($this->repository->revision($id, 'en', 4));
+        }
+        self::assertSame(5, $this->repository->saveAndPublish($id, 'en', 3, 'Final', 'Updated'));
+        self::assertSame('Updated', $this->repository->published($id, 'en')['body']);
+        self::assertNull($this->repository->state($id, 'en')['state']->draftRevision);
+        self::assertSame('Published', $this->repository->revision($id, 'en', 1)['body']);
+    }
+
     public function testWithdrawalIsAtomicAndDoesNotDiscardDraftOrAnotherLocale(): void
     {
         $id = $this->repository->create('page');

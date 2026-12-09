@@ -41,3 +41,7 @@ The flag enables versioning and acceptance tracking; it does not globally block 
 
 ### Required qualification
 FR/EN and EN fallback, ordinary mode, activation, atomic direct publication, official version versus drafts, retention after disabling, cancellation, server confirmation and ACLs, concurrency conflicts, counter continuation, exact timestamped evidence, holder access and third-party denial, no automatic acceptance, trash and media retention. Four SQL databases, assembled interfaces, user local crash tests. No business logic changes to Core/Back, CLI or Tooling. This ADR does not claim delivery.
+
+## Implementation progress / Avancement
+
+FR : première passe, publication directe atomique des traductions existantes (pages, rubriques, contenus légaux et FAQ). Première création, booléen, versions officielles, acceptations et conservation protégée restent à implémenter. Qualification CI et CT en attente. EN: first pass, atomic direct publication for existing translations (pages, sections, legal content and FAQ). Initial creation, flag, official versions, acceptances and protected retention remain pending. CI and local qualification pending.

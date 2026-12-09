@@ -287,9 +287,10 @@ final readonly class BoContentsController
     }
 
     #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/draft', name: 'draft', methods: ['PUT'])]
-    public function draft(Request $request, string $id, string $locale): JsonResponse
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/publish-draft', name: 'publish_draft', defaults: ['directPublish' => true], methods: ['PUT'])]
+    public function draft(Request $request, string $id, string $locale, bool $directPublish = false): JsonResponse
     {
-        return $this->run($request, 'edit', function () use ($request, $id, $locale): array {
+        return $this->run($request, 'edit', function () use ($request, $id, $locale, $directPublish): array {
             if (($this->repository->find($id)['kind'] ?? null) === 'faq') {
                 throw new \InvalidArgumentException('contents.faq.invalid');
             }
@@ -303,17 +304,21 @@ final readonly class BoContentsController
                 }
             }
             $this->assertEditorialLanguage($locale);
-            $generation = $this->repository->saveDraft(
+            $operation = $directPublish ? 'saveAndPublish' : 'saveDraft';
+            $generation = $this->repository->{$operation}(
                 $id, $locale, $body['generation'], $body['title'], $this->html->sanitize($body['body']), $body['seo_title'], $body['seo_description'], null, self::attachments($body), self::cover($body),
             );
-            return ['generation' => $generation, 'draft_revision' => $generation];
-        });
+            return $directPublish
+                ? ['generation' => $generation, 'draft_revision' => null, 'published_revision' => $generation - 1]
+                : ['generation' => $generation, 'draft_revision' => $generation];
+        }, 200, $directPublish ? 'publish' : null);
     }
 
     #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/faq-draft', name: 'faq_draft', methods: ['PUT'])]
-    public function faqDraft(Request $request, string $id, string $locale): JsonResponse
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/publish-faq-draft', name: 'publish_faq_draft', defaults: ['directPublish' => true], methods: ['PUT'])]
+    public function faqDraft(Request $request, string $id, string $locale, bool $directPublish = false): JsonResponse
     {
-        return $this->run($request, 'edit', function () use ($request, $id, $locale): ?array {
+        return $this->run($request, 'edit', function () use ($request, $id, $locale, $directPublish): ?array {
             $content = $this->repository->find($id);
             if ($content === null) {
                 return null;
@@ -332,12 +337,15 @@ final readonly class BoContentsController
             }
             $this->assertEditorialLanguage($locale);
             $items = FaqItems::normalize($body['items']);
-            $generation = $this->repository->saveDraft(
+            $operation = $directPublish ? 'saveAndPublish' : 'saveDraft';
+            $generation = $this->repository->{$operation}(
                 $id, $locale, $body['generation'], $body['title'], $this->html->sanitize(FaqItems::html($items)),
                 $body['seo_title'], $body['seo_description'], $items, self::attachments($body),
             );
-            return ['generation' => $generation, 'draft_revision' => $generation];
-        });
+            return $directPublish
+                ? ['generation' => $generation, 'draft_revision' => null, 'published_revision' => $generation - 1]
+                : ['generation' => $generation, 'draft_revision' => $generation];
+        }, 200, $directPublish ? 'publish' : null);
     }
 
     #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/publish', name: 'publish', methods: ['POST'])]
@@ -426,11 +434,20 @@ final readonly class BoContentsController
         }
     }
 
-    private function run(Request $request, string $action, callable $operation, int $status = 200): JsonResponse
+    private function run(Request $request, string $action, callable $operation, int $status = 200, ?string $alsoAction = null): JsonResponse
     {
         $decision = $this->gate->check($request, 'contents', $action);
         if (!$decision->allowed()) {
             return self::fail($decision->status);
+        }
+        if ($alsoAction !== null) {
+            $also = $this->gate->check($request, 'contents', $alsoAction);
+            if (!$also->allowed()) {
+                return self::fail($also->status);
+            }
+            if ($decision->actorId !== $also->actorId) {
+                return self::fail(403);
+            }
         }
         try {
             $data = $operation();

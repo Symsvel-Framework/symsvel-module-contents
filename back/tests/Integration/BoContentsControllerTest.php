@@ -103,6 +103,29 @@ final class BoContentsControllerTest extends TestCase
         self::assertStringContainsString('<strong>world</strong>', $this->repository->published($id, 'en')['body']);
     }
 
+    public function testDirectPublicationRequiresBothPermissionsAndSanitizesPageAndFaq(): void
+    {
+        $id = $this->repository->create('page');
+        $this->repository->addLocale($id, 'en', 'direct');
+        $payload = ['generation' => 0, 'title' => 'Help', 'body' => '<p onclick="alert(1)">Hello</p>', 'seo_title' => '', 'seo_description' => ''];
+        foreach ([['edit'], ['publish']] as $grants) {
+            $this->grants = $grants;
+            self::assertSame(403, $this->controller->draft(self::request($payload), $id, 'en', true)->getStatusCode());
+            self::assertSame(0, $this->repository->state($id, 'en')['generation']);
+        }
+        $this->grants = ['edit', 'publish'];
+        $response = $this->controller->draft(self::request($payload), $id, 'en', true);
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame(['generation' => 2, 'draft_revision' => null, 'published_revision' => 1], json_decode($response->getContent(), true)['data']);
+        self::assertStringNotContainsString('onclick', $this->repository->published($id, 'en')['body']);
+        self::assertSame(409, $this->controller->draft(self::request($payload), $id, 'en', true)->getStatusCode());
+        $faq = $this->repository->create('faq');
+        $this->repository->addLocale($faq, 'en', 'direct-faq');
+        $response = $this->controller->faqDraft(self::request(['generation' => 0, 'title' => 'FAQ', 'items' => [['question' => 'Question?', 'answer' => 'Answer']], 'seo_title' => '', 'seo_description' => '']), $faq, 'en', true);
+        self::assertSame(200, $response->getStatusCode());
+        self::assertStringContainsString('Answer', $this->repository->published($faq, 'en')['body']);
+    }
+
     public function testSlugPreviewUsesTheNativeGeneratorWithoutReservingAnIdentity(): void
     {
         $request=Request::create('/','GET',['locale'=>'fr','title'=>'Été à Paris']);

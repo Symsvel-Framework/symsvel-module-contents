@@ -534,6 +534,15 @@ final class ContentRepository
         });
     }
 
+    /** Save and promote using the existing revision engine in one outer transaction. */
+    public function saveAndPublish(string $id, string $locale, int $expectedGeneration, string $title, string $body, string $seoTitle = '', string $seoDescription = '', ?array $faqItems = null, ?array $attachments = null, string|false|null $cover = false): int
+    {
+        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $title, $body, $seoTitle, $seoDescription, $faqItems, $attachments, $cover): int {
+            $draft = $this->saveDraft($id, $locale, $expectedGeneration, $title, $body, $seoTitle, $seoDescription, $faqItems, $attachments, $cover);
+            return $this->publish($id, $locale, $draft, $draft);
+        });
+    }
+
     /** Exact revision reference, including historical unavailable files. */
     public function coverId(string $id, string $locale, int $revision): ?string
     {

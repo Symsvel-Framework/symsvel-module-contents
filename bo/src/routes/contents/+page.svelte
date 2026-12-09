@@ -350,10 +350,11 @@
     [copy[index],copy[next]]=[copy[next],copy[index]];
     faqItems=copy;
   }
-  async function save() {
+  async function save(directPublish=false) {
     if (!detail || !current || !context.canEdit) return;
     const faq=detail.kind==='faq';
     if(pendingLocale){
+      if(directPublish)return;
       const initial={...form,...(faq?{items:faqItems}:{})};
       if(newIdentity){
         const result=(await boApi<{data:{id:string;locale:string}}>('/apibo/contents/initial-draft',{method:'POST',
@@ -367,11 +368,16 @@
       notice=true;return;
     }
     const payload=faq?{generation:current.generation,title:form.title,items:faqItems,seo_title:form.seo_title,seo_description:form.seo_description}:{generation:current.generation,...form};
-    await boApi(`/apibo/contents/${detail.id}/${current.locale}/${faq?'faq-draft':'draft'}`, { method:'PUT', body:JSON.stringify({...payload,attachments:attached.map(item=>item.id),...(supportsCover?{cover_id:coverId}:{})}) });
+    await boApi(`/apibo/contents/${detail.id}/${current.locale}/${directPublish?(faq?'publish-faq-draft':'publish-draft'):(faq?'faq-draft':'draft')}`, { method:'PUT', body:JSON.stringify({...payload,attachments:attached.map(item=>item.id),...(supportsCover?{cover_id:coverId}:{})}) });
     await reload(); notice = true;
   }
   async function publish() {
-    if (!detail || !current || !context.canPublish || current.draft_revision === null || dirty) return;
+    if (!detail || !current || !context.canPublish || pendingLocale) return;
+    if (dirty) {
+      if (!context.canEdit || !form.title.trim() || (detail.kind==='faq' && !faqValid)) return;
+      await save(true); return;
+    }
+    if (current.draft_revision === null) return;
     await boApi(`/apibo/contents/${detail.id}/${current.locale}/publish`, { method:'POST', body:JSON.stringify({generation:current.generation,draft_revision:current.draft_revision}) });
     await reload(); notice = true;
   }
@@ -617,7 +623,7 @@
           {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
         </div>
         {#if dirty}<p>{t('unsaved')}</p>{/if}
-        <div class="actions"><Button disabled={busy || !context.canEdit || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || !context.canPublish || dirty || current.draft_revision === null} onclick={() => run(publish)}>{t('publish')}</Button></div>
+        <div class="actions"><Button disabled={busy || !context.canEdit || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || !context.canPublish || pendingLocale || (dirty ? (!context.canEdit || !form.title.trim() || (detail.kind==='faq' && !faqValid)) : current.draft_revision === null)} onclick={() => run(publish)}>{t('publish')}</Button></div>
         {#if current.published_revision !== null}
           {#if unpublishPending}
             <p>{t('unpublishHint')}</p>
