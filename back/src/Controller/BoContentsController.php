@@ -246,6 +246,7 @@ final readonly class BoContentsController
                     $row[$key] = $row[$key] === null ? null : (int) $row[$key];
                 }
                 $row['official_version'] = $this->repository->currentOfficialVersion($id, $row['locale']);
+                $row['has_official_versions'] = $row['official_version'] !== null || $this->repository->hasOfficialVersions($id, $row['locale']);
             }
             unset($row);
             return $content + $this->repository->revisionMode($id) + [

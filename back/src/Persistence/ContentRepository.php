@@ -466,6 +466,15 @@ final class ContentRepository
     }
 
     /** Current published revision's official number, if it has one. */
+    public function hasOfficialVersions(string $id, string $locale): bool
+    {
+        self::identity($id, $locale);
+        return $this->connection->fetchOne(
+            'SELECT 1 FROM symsvel_content_official_versions WHERE content_id = ? AND locale = ?',
+            [$id, $locale],
+        ) !== false;
+    }
+
     public function currentOfficialVersion(string $id, string $locale): ?int
     {
         self::identity($id, $locale);

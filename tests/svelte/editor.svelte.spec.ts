@@ -251,6 +251,7 @@ describe('direct editorial creation and contextual history',()=>{
     const api=vi.mocked(boApi);api.mockReset();
     const id='e'.repeat(32);
     let created=false;
+    let versioned=true;
     const identity={id,kind:'section',content_key:null,parent_id:null,sort_order:0,titles:{en:'New terms'}};
     api.mockImplementation(async(path,init)=>{
       if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'en',name:'English',primary:true,active:true,pre_open:false}],multilingual:false,canEdit:true,canPublish:true}};
@@ -259,7 +260,11 @@ describe('direct editorial creation and contextual history',()=>{
       if(path==='/apibo/contents/initial-publish'){
         created=true;return {data:{id,locale:'en',slug:'new-terms',generation:2,draft_revision:null,published_revision:1}};
       }
-      if(path==='/apibo/contents/'+id)return {data:{...identity,revision:true,revision_generation:2,breadcrumbs:[],structure_generation:1,locales:[{locale:'en',slug:'new-terms',generation:2,draft_revision:null,published_revision:1,official_version:1}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
+      if(path==='/apibo/contents/'+id)return {data:{...identity,revision:versioned,revision_generation:2,breadcrumbs:[],structure_generation:1,locales:[{locale:'en',slug:'new-terms',generation:2,draft_revision:null,published_revision:1,official_version:1,has_official_versions:true}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
+      if(path.endsWith('/revision-mode')&&init?.method==='PUT'){
+        versioned=false;return {data:{revision:false,revision_generation:3}};
+      }
+      if(path.endsWith('/official-versions'))return {data:[{version_number:1,revision:1,published_at:'2026-12-09 16:00:00'}]};
       if(path.includes('/revisions/'))return {data:{revision:1,title:'New terms',body:'',seo_title:'New terms',seo_description:'',faq_items:null,attachments:[],cover_id:null,cover:null}};
       if(path.endsWith('/documents'))return {data:[]};
       throw new Error('Unexpected request: '+path);
@@ -283,6 +288,12 @@ describe('direct editorial creation and contextual history',()=>{
     expect(JSON.parse(String(request?.[1]?.body))).toEqual({kind:'section',parent_id:null,locale:'en',title:'New terms',body:'',seo_title:'New terms',seo_description:'',revision:true});
     expect(created).toBe(true);
     await expect.element(screen.getByText('Published · Version 1',{exact:true})).toBeVisible();
+    await mode.click();
+    await screen.getByRole('dialog',{name:'Disable versioning?'}).getByRole('button',{name:'Disable versioning',exact:true}).click();
+    await expect.element(mode).not.toBeChecked();
+    await screen.getByRole('button',{name:'Version history'}).click();
+    await expect.element(screen.getByRole('dialog',{name:'Version history'})).toBeVisible();
+    await expect.element(screen.getByText('Version 1 · 2026-12-09 16:00:00 UTC',{exact:true})).toBeVisible();
   });
   it('opens the full form in the configured primary and reserves nothing until first save',async()=>{
     setUiLanguage('en');setTranslationLanguage('en');

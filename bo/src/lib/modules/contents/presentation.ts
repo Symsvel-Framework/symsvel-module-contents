@@ -15,7 +15,7 @@ export function contentTitle(locale:string|null,content:ContentIdentity,language
 }
 export type Definition = {key:string;kind:Kind;scopes:string[];labelKey:string;id:string|null};
 export function definitionLabel(language:string|null,definition:Definition):string {return generatedTranslation(language,definition.labelKey)??definition.key;}
-export type LocaleRow = { locale: string; slug: string; generation: number; draft_revision: number | null; published_revision: number | null; official_version?: number | null };
+export type LocaleRow = { locale: string; slug: string; generation: number; draft_revision: number | null; published_revision: number | null; official_version?: number | null; has_official_versions?: boolean };
 export type Exposure = { visibility: 'hidden' | 'public'; generation: number; eligible: boolean };
 export type StructureEntry = ContentIdentity & { parent_id:string|null; sort_order:number };
 export type Structure = { generation:number; items:StructureEntry[]; next:string|null };

@@ -42,6 +42,7 @@
   let historyRows = $state<OfficialVersion[]>([]);
   let disableRevisionOpen = $state(false);
   const versioned = $derived(detail?.revision === true);
+  const historyAvailable = $derived(versioned || current?.has_official_versions === true || current?.official_version != null);
   const publishTarget = $derived(current?.draft_revision ?? (versioned && current?.official_version == null ? current?.published_revision ?? null : null));
   let inspected = $state<Revision | null>(null);
   let restorePending = $state(false);
@@ -321,13 +322,13 @@
     void run(()=>changeRevisionMode(true));
   }
   async function openHistory() {
-    if(!current||pendingLocale||newIdentity||!versioned)return;
+    if(!current||pendingLocale||newIdentity||!historyAvailable)return;
     historyOpen=true;inspected=null;restorePending=false;historyRows=[];
     await loadHistory();
   }
   function closeHistory(){historyOpen=false;inspected=null;restorePending=false;}
   async function loadHistory(before: number | null = null) {
-    if (!detail || !current || pendingLocale || !versioned) return;
+    if (!detail || !current || pendingLocale || !historyAvailable) return;
     const result = await boApi<{data:OfficialVersion[]}>(`/apibo/contents/${detail.id}/${current.locale}/official-versions` + (before === null ? '' : '?before=' + before));
     historyRows = result.data;
   }
@@ -485,7 +486,7 @@
           {#if !newIdentity&&!detail.content_key&&context.canEdit&&context.canPublish}
             <Button variant="danger" disabled={busy||dirty||moving} onclick={()=>run(beginDelete)}>{t('deleteContent')}</Button>
           {/if}
-          {#if current&&!pendingLocale&&detailTab==='info'&&versioned}
+          {#if current&&!pendingLocale&&detailTab==='info'&&historyAvailable}
             <Button class="history-button" variant="secondary" aria-label={t('history')} title={t('history')} disabled={busy||moving} onclick={()=>run(openHistory)}>
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M3 12a9 9 0 1 1 3 6.7M3 12V6m0 6h6M12 7v5l3 2"/>
@@ -676,7 +677,7 @@
       </div>
     </div>
     {#if current&&!pendingLocale}
-      {#if versioned}
+      {#if historyAvailable}
       <Modal open={historyOpen} title={t('history')} placement="right" onClose={closeHistory}>
         <div class="history-panel">
         {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
