@@ -296,6 +296,7 @@ final class BoContentsControllerTest extends TestCase
             $this->exposure->change($id,'front','public',0);
         }
         $this->grants=['list','edit'];
+        self::assertSame(['section'=>0,'page'=>1],json_decode($this->controller->detail(Request::create('/'),$root)->getContent(),true)['data']['child_counts']);
         $plan=json_decode($this->controller->deletionPlan(Request::create('/'),$root)->getContent(),true)['data'];
         self::assertSame(1,$plan['articles']);
         $request=self::request(['strategy'=>'trash','target'=>null,'generation'=>$plan['generation']]);
@@ -449,7 +450,8 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame(404,$api->read(Request::create('/'),$other,'fr',$upload,'download')->getStatusCode());
             self::assertSame(404,$api->published('front','fr',$id,1,$upload)->getStatusCode());
             $draft = ['generation'=>0,'title'=>'Help','body'=>'<p>Text</p>','seo_title'=>'','seo_description'=>'','attachments'=>[$upload]];
-            self::assertSame(200,$this->controller->draft(self::request($draft),$id,'fr')->getStatusCode());
+            self::assertSame(200,$this->controller->draft(self::request($draft+['attachments'=>[$cover]]),$id,'fr')->getStatusCode());
+            self::assertSame([],$this->repository->attachmentIds($id,'fr',1));
             self::assertSame([$item],json_decode($this->controller->revision(Request::create('/'),$id,'fr',1)->getContent(),true)['data']['attachments']);
             self::assertSame(200,$this->controller->publish(self::request(['generation'=>1,'draft_revision'=>1]),$id,'fr')->getStatusCode());
             self::assertSame(404,$api->published('front','fr',$id,1,$upload)->getStatusCode());

@@ -1,8 +1,11 @@
 <script lang="ts">
   import Button from '../../components/Button.svelte';
+  import DocumentViewer from '../documents/DocumentViewer.svelte';
+  import type {DocumentItem} from '../documents/types';
   import {label,type Attachment} from './presentation';
-  let {items,language,busy,canEdit,heading,empty,onPreview,onRemove,onMove}:{
+  let {items,language,busy,canEdit,heading,empty,onPreview,onRemove,onMove,loadPrivatePreview,maxPreviewBytes=0}:{
     items:Attachment[];language:string|null;busy:boolean;canEdit:boolean;heading:string;empty:string;
+    loadPrivatePreview?:(item:DocumentItem,signal:AbortSignal)=>Promise<Blob>;maxPreviewBytes?:number;
     onPreview:(item:Attachment)=>void;onRemove:(item:Attachment)=>void;onMove:(source:string,target:string,after:boolean)=>void;
   }=$props();
   let selected=$state<string|null>(null);
@@ -18,7 +21,7 @@
     clear();selected=id;pointer=true;
     event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',id);
   }
-  function side(event:DragEvent){const rect=(event.currentTarget as HTMLElement).getBoundingClientRect();return event.clientY>=rect.top+rect.height/2;}
+  function side(event:DragEvent){const rect=(event.currentTarget as HTMLElement).getBoundingClientRect();return event.clientX>=rect.left+rect.width/2;}
   function over(event:DragEvent,id:string){
     if(!pointer||!valid(id)){preview=null;return;}
     event.preventDefault();if(event.dataTransfer)event.dataTransfer.dropEffect='move';preview={id,after:side(event)};
@@ -40,16 +43,22 @@
   {#if sortable}<small>{t('mediaReorderHint')}</small>{/if}
   {#if selected&&!pointer}<Button variant="secondary" onclick={clear}>{t('cancel')}</Button>{/if}
   {#if !items.length}<p>{empty}</p>{/if}
+  <div class="media-cards">
   {#each items as item (item.id)}
     <div class="media-row" role="group" aria-label={item.originalName}
       class:source={pointer&&selected===item.id} class:before={preview?.id===item.id&&!preview.after}
       class:after={preview?.id===item.id&&preview.after}
       ondragover={event=>over(event,item.id)} ondrop={event=>nativeDrop(event,item.id)} ondragleave={leave}>
-      <div class="actions">
-        {#if items.length>1}<button type="button" class="handle" disabled={!sortable} draggable={sortable}
+      {#if items.length>1}<div class="media-top"><Button variant="secondary" class="handle" disabled={!sortable} draggable={sortable}
           aria-label={t('drag')+' : '+item.originalName} aria-pressed={selected===item.id}
-          ondragstart={event=>start(event,item.id)} ondragend={clear} onclick={()=>choose(item.id)}><span aria-hidden="true">⠿</span></button>{/if}
-        <span class="filename">{item.originalName}</span>
+          ondragstart={event=>start(event,item.id)} ondragend={clear} onclick={()=>choose(item.id)}><span aria-hidden="true">⠿</span></Button></div>{/if}
+      {#if loadPrivatePreview}
+        <DocumentViewer document={item} {language} {loadPrivatePreview} {maxPreviewBytes} thumbnail/>
+      {:else}
+        <div class="document-icon"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M5 2h9l5 5v15H5z M14 2v6h5 M8 13h8 M8 17h8"/></svg></div>
+      {/if}
+      <span class="filename">{item.originalName}</span>
+      <div class="actions">
         <Button variant="secondary" disabled={busy} onclick={()=>{clear();onPreview(item);}}>{t('viewDocument')}</Button>
         <Button variant="secondary" disabled={busy||!canEdit} onclick={()=>{clear();onRemove(item);}}>{t('detach')}</Button>
       </div>
@@ -61,15 +70,19 @@
       {/if}
     </div>
   {/each}
+  </div>
 </section>
 <style>
   .media-list,.media-row{display:grid;gap:.5rem;min-width:0;}
-  .media-row{border:1px solid var(--bo-border);border-radius:8px;padding:.75rem;}
+  .media-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,13rem),1fr));gap:.75rem;align-items:start;}
+  .media-row{border:1px solid var(--bo-border);border-radius:10px;padding:.75rem;align-content:start;background:var(--bo-surface);}
+  .media-top{display:flex;justify-content:flex-end;}
+  .document-icon{display:grid;place-items:center;min-height:4rem;background:var(--bo-surface-muted);border-radius:8px;}
   .actions{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;}
   .filename{flex:1;overflow-wrap:anywhere;min-width:0;}
-  .handle{cursor:grab;font-size:1.6rem;line-height:1;padding:.35rem .6rem;}
-  .handle:disabled{cursor:default;}
+  .media-top :global(.handle){cursor:grab;font-size:1.6rem;line-height:1;padding:.35rem .6rem;}
+  .media-top :global(.handle:disabled){cursor:default;}
   .source{opacity:.55;}
-  .before{box-shadow:inset 0 3px 0 var(--bo-primary);}
-  .after{box-shadow:inset 0 -3px 0 var(--bo-primary);}
+  .before{box-shadow:inset 3px 0 0 var(--bo-primary);}
+  .after{box-shadow:inset -3px 0 0 var(--bo-primary);}
 </style>

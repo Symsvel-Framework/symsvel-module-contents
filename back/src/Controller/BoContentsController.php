@@ -244,6 +244,7 @@ final readonly class BoContentsController
             return $content + [
                 'parent_id' => $this->repository->structureEntry($id)['parent_id'],
                 'breadcrumbs' => $this->repository->breadcrumbs($id),
+                'child_counts' => $this->repository->childCounts($id),
                 'structure_generation' => $this->repository->structureGeneration(),
                 'locales' => $locales, 'exposure' => $this->exposure->settings($id),
             ];

@@ -259,6 +259,22 @@ final class ContentRepository
         });
     }
 
+    /** Exact direct active child counts, independent of list pagination and locale. */
+    public function childCounts(string $id): array
+    {
+        $entry=$this->structureEntry($id);
+        $counts=['section'=>0,'page'=>0];
+        if ($entry===null || $entry['kind']!=='section' || $entry['content_key']!==null) return $counts;
+        $rows=$this->connection->fetchAllAssociative(
+            'SELECT c.kind, COUNT(*) AS total FROM symsvel_content_positions p
+             JOIN symsvel_contents c ON c.id=p.content_id
+             WHERE p.parent_id=? AND c.kind IN (?,?) AND c.content_key IS NULL
+             AND NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id=c.id)
+             GROUP BY c.kind',[$id,'section','page']);
+        foreach ($rows as $row) $counts[$row['kind']]=(int)$row['total'];
+        return $counts;
+    }
+
     /** Read one sibling collection with keyset pagination. Declared identities retain their dedicated catalogue. */
     public function structure(string $kind, ?string $parent, ?string $after = null): array
     {
@@ -498,6 +514,8 @@ final class ContentRepository
             $selected = $attachments ?? ($source === null ? [] : $this->attachmentIds($id, $locale, $source));
             // Omission preserves the previous cover; explicit null removes it.
             $selectedCover = $cover === false ? ($source === null ? null : $this->coverId($id, $locale, $source)) : $cover;
+            // A cover is a dedicated media role, not a second gallery entry.
+            if ($selectedCover !== null && array_is_list($selected)) $selected = array_values(array_filter($selected,static fn ($upload):bool=>$upload!==$selectedCover));
             // Reserve the next generation with a compare-and-swap before inserting the revision.
             $this->compareAndSwap($id, $locale, $expectedGeneration, [
                 'generation' => $next, 'draft_revision' => $next,
@@ -580,6 +598,7 @@ final class ContentRepository
              JOIN symsvel_content_uploads u ON u.id = r.upload_id AND u.content_id = r.content_id AND u.locale = r.locale
              JOIN symsvel_documents d ON d.id = u.document_id
              WHERE r.content_id = ? AND r.locale = ? AND r.revision = ? AND d.visibility = ? AND d.state = ?
+             AND NOT EXISTS (SELECT 1 FROM symsvel_content_revision_covers cv WHERE cv.content_id=r.content_id AND cv.locale=r.locale AND cv.revision=r.revision AND cv.upload_id=r.upload_id)
              ORDER BY r.sort_order',
             [$id, $locale, $revision, 'private', 'ready'],
         );
