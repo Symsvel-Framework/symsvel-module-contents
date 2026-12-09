@@ -171,13 +171,18 @@ describe('direct editorial creation and contextual history',()=>{
     api.mockImplementation(async(path,init)=>{
       if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'fr',name:'Français',primary:true,active:true,pre_open:false},{iso_code:'en',name:'English',primary:false,active:true,pre_open:false}],multilingual:true,canEdit:true,canPublish:true}};
       if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:created?1:0,items:created?[identity]:[],next:null}};
+      if(path.startsWith('/apibo/contents/slug-preview?')){
+        const query=new URLSearchParams(path.split('?')[1]);
+        expect(query.get('locale')).toBe('fr');
+        return {data:{slug:query.get('title')==='Nouvelle rubrique'?'nouvelle-rubrique':'autre-titre'}};
+      }
       if(path==='/apibo/contents/initial-draft'){
         expect(init?.method).toBe('POST');
-        expect(JSON.parse(String(init?.body))).toEqual({kind:'section',parent_id:null,locale:'fr',title:'Nouvelle rubrique',body:'',seo_title:'',seo_description:''});
-        created=true;return {data:{id,locale:'fr',slug:'nouvelle-rubrique',generation:1,draft_revision:1}};
+        expect(JSON.parse(String(init?.body))).toEqual({kind:'section',parent_id:null,locale:'fr',title:'Nouvelle rubrique',body:'',seo_title:'Titre personnalisé',seo_description:''});
+        created=true;return {data:{id,locale:'fr',slug:'nouvelle-rubrique-duplicate',generation:1,draft_revision:1}};
       }
-      if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,locales:[{locale:'fr',slug:'nouvelle-rubrique',generation:1,draft_revision:1,published_revision:null}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
-      if(path.includes('/revisions/'))return {data:{revision:1,title:'Nouvelle rubrique',body:'',seo_title:'',seo_description:'',faq_items:null,attachments:[],cover_id:null,cover:null}};
+      if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,locales:[{locale:'fr',slug:'nouvelle-rubrique-duplicate',generation:1,draft_revision:1,published_revision:null}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
+      if(path.includes('/revisions/'))return {data:{revision:1,title:'Nouvelle rubrique',body:'',seo_title:'Titre personnalisé',seo_description:'',faq_items:null,attachments:[],cover_id:null,cover:null}};
       if(path.endsWith('/documents'))return {data:[]};
       if(path.endsWith('/history'))return {data:[{revision:1,title:'Nouvelle rubrique',created_at:'2026-12-09 07:00:00'}]};
       throw new Error('Unexpected request: '+path);
@@ -185,15 +190,25 @@ describe('direct editorial creation and contextual history',()=>{
     const screen=render(ContentsPage);
     await screen.getByRole('button',{name:'Create section',exact:true}).click();
     await expect.element(screen.getByText('First version in the primary language:',{exact:false})).toBeVisible();
-    expect(screen.getByRole('textbox',{name:'Slug'}).query()).toBeNull();
+    await expect.element(screen.getByRole('textbox',{name:'Slug (URL)',exact:true})).toBeDisabled();
     expect(api.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);
     await screen.getByRole('button',{name:'Cancel',exact:true}).click();
     await screen.getByRole('button',{name:'Create section',exact:true}).click();
     expect(api.mock.calls.some(([,init])=>init?.method==='POST')).toBe(false);
-    await screen.getByRole('textbox',{name:'Title',exact:true}).fill('Nouvelle rubrique');
+    const title=screen.getByRole('textbox',{name:'Title',exact:true});
+    const meta=screen.getByRole('textbox',{name:'SEO title',exact:true});
+    const slug=screen.getByRole('textbox',{name:'Slug (URL)',exact:true});
+    await title.fill('Autre titre');
+    await expect.element(meta).toHaveValue('Autre titre');
+    await meta.fill('Titre personnalisé');
+    await title.fill('Nouvelle rubrique');
+    await expect.element(meta).toHaveValue('Titre personnalisé');
+    await expect.element(slug).toHaveValue('nouvelle-rubrique');
+    await expect.element(slug).toBeDisabled();
     await screen.getByRole('button',{name:'Save draft'}).click();
     await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
     expect(created).toBe(true);
+    await expect.element(slug).toHaveValue('nouvelle-rubrique-duplicate');
     expect(api.mock.calls.some(([path])=>path.endsWith('/history'))).toBe(false);
     await screen.getByRole('button',{name:'Revision history'}).click();
     await expect.element(screen.getByRole('dialog',{name:'Revision history'})).toBeVisible();

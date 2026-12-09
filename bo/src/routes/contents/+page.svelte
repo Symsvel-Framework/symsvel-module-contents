@@ -56,6 +56,31 @@
   const documentAccept = 'application/pdf,text/plain';
   const faqValid = $derived(faqItems.length > 0 && faqItems.every(item => item.question.trim() && item.answer.trim()));
   let form = $state({ title: '', body: '', seo_title: '', seo_description: '' });
+  let followSeoTitle=$state(true);
+  let slugPreview=$state('');
+  let slugPreviewFailed=$state(false);
+  function changeTitle(value:string) {
+    form.title=value;
+    if(followSeoTitle)form.seo_title=value;
+  }
+  function changeSeoTitle(value:string) {
+    form.seo_title=value;
+    followSeoTitle=value===form.title;
+  }
+  // The actual saved slug always comes from the server. Preview is advisory.
+  $effect(()=>{
+    const title=form.title,locale=editLocale,preview=pendingLocale&&context.canEdit;
+    slugPreview='';slugPreviewFailed=false;
+    if(!preview||!locale||!title.trim())return;
+    const controller=new AbortController();
+    const timer=setTimeout(()=>{
+      const query=new URLSearchParams({locale,title});
+      void boApi<{data:{slug:string}}>('/apibo/contents/slug-preview?'+query,{signal:controller.signal})
+        .then(result=>{if(!controller.signal.aborted)slugPreview=result.data.slug;})
+        .catch(()=>{if(!controller.signal.aborted)slugPreviewFailed=true;});
+    },180);
+    return ()=>{clearTimeout(timer);controller.abort();};
+  });
   let exposureChoice = $state<Record<Scope, 'hidden' | 'public'>>({app:'hidden',front:'hidden'});
   let busy = $state(false);
   let error = $state('');
@@ -168,6 +193,7 @@
     // Clear the previous locale before awaiting: a failed load must not expose stale editable state.
     current = null; saved = null; historyOpen=false; historyRows = []; inspected = null; restorePending = false; unpublishPending = false; faqItems = []; attached=[]; coverId=null; cover=null; available=[]; documentCursor=null; previewDocument=null;
     form = { title:'', body:'', seo_title:'', seo_description:'' };
+    followSeoTitle=true;
     if(!row){
       if(detail&&editLocale&&context.canEdit)current={locale:editLocale,slug:'',generation:0,draft_revision:null,published_revision:null};
       return;
@@ -176,6 +202,7 @@
     if (revision !== null && detail) {
       saved = (await boApi<{data: Revision}>(`/apibo/contents/${detail.id}/${row.locale}/revisions/${revision}`)).data;
       form = { title:saved.title, body:saved.body, seo_title:saved.seo_title, seo_description:saved.seo_description };
+      followSeoTitle=!saved.seo_title||saved.seo_title===saved.title;
       faqItems = (saved.faq_items ?? []).map(item=>({...item}));
       attached = (saved.attachments ?? []).map(item=>({...item}));
       coverId=saved.cover_id??null;
@@ -528,7 +555,9 @@
           <div class="actions"><strong>{t('draft')}: {current.draft_revision ?? '–'} · {t('published')}: {current.published_revision ?? t('notPublished')}</strong><Button variant="secondary" disabled={busy||dirty} onclick={() => run(reload)}>{t('reload')}</Button></div>
         {/if}
         <h2>{t('sectionTab.info')}</h2>
-        <label>{t('titleField')} <input bind:value={form.title} disabled={busy||!context.canEdit} maxlength="255"/></label>
+        <label>{t('titleField')} <input value={form.title} oninput={event=>changeTitle(event.currentTarget.value)} disabled={busy||!context.canEdit} maxlength="255"/></label>
+        <label>{t('slug')} <input value={pendingLocale?slugPreview:current.slug} disabled/></label>
+        <small>{t(pendingLocale?(slugPreviewFailed?'slugPreviewUnavailable':'slugPreviewHint'):'slugStableHint')}</small>
         {#if detail.kind==='faq'}
           <p>{t('faqHint')}</p>
           {#if saved && saved.faq_items===null}<Alert kind="error">{t('faqLegacy')}</Alert>{/if}
@@ -549,7 +578,7 @@
         <small>{t('bodyHint')}</small>
         {/if}
         <h2>{t('seo')}</h2>
-        <label>{t('seoTitle')} <input bind:value={form.seo_title} maxlength="255" disabled={busy||!context.canEdit}/></label>
+        <label>{t('seoTitle')} <input value={form.seo_title} oninput={event=>changeSeoTitle(event.currentTarget.value)} maxlength="255" disabled={busy||!context.canEdit}/></label>
         <label>{t('seoDescription')} <textarea bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy||!context.canEdit}></textarea></label>
         <div class="media-groups">
           <details open={detail.kind!=='section'||attached.some(item=>!isCoverImage(item))}>

@@ -416,12 +416,25 @@ final class ContentRepository
         });
     }
 
-    private function reserveGeneratedSlug(string $id,string $locale,string $title): string
+    /** Read-only preview: the final reservation still owns uniqueness. */
+    public function previewSlug(string $locale,string $title): string
     {
-        // Native Symfony transliteration. The technical fallback is not a UI string.
+        self::identity(str_repeat('0',32),$locale);
+        self::text($title,255,true);
+        return rtrim(substr(self::slugBase($locale,$title),0,160),'-');
+    }
+
+    private static function slugBase(string $locale,string $title): string
+    {
+        // Native Symfony transliteration, shared by preview and reservation.
         $base = (new AsciiSlugger())->slug($title,'-',$locale)->lower()->toString();
         $base = trim((string) preg_replace('/[^a-z0-9]+/','-',$base),'-');
-        if ($base === '') $base = 'content';
+        return $base === '' ? 'content' : $base;
+    }
+
+    private function reserveGeneratedSlug(string $id,string $locale,string $title): string
+    {
+        $base = self::slugBase($locale,$title);
         for ($attempt=0;$attempt<4;++$attempt) {
             $suffix = match ($attempt) {0=>'',1=>'-'.substr($id,0,8),2=>'-'.$id,default=>'-'.$id.'-2'};
             $slug = rtrim(substr($base,0,160-strlen($suffix)),'-').$suffix;

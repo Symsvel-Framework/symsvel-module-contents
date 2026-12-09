@@ -23,7 +23,7 @@ export default {
   "none": "Aucun contenu.",
   "back": "Retour à la liste",
   "locale": "Langue",
-  "slug": "Slug",
+  "slug": "Slug (URL)",
   "addLocale": "Ajouter une langue",
   "selectLocale": "Choisir une langue",
   "draft": "Brouillon",
@@ -169,5 +169,8 @@ export default {
   "trashHint": "Les contenus supprimés ne sont plus publics. La restauration d'un lot rétablit ses contenus en brouillon, sans republication automatique.",
   "restoreTrash": "Restaurer le lot",
   "restoreTrashConfirm": "Restaurer les contenus de cette suppression en brouillon ?",
-  "trashMenus": "Liens de menus conservés"
+  "trashMenus": "Liens de menus conservés",
+  "slugPreviewHint": "Aperçu de l’URL. Le slug définitif est réservé et son unicité vérifiée à l’enregistrement.",
+  "slugStableHint": "L’URL enregistrée reste stable si le titre change.",
+  "slugPreviewUnavailable": "Aperçu indisponible. Le slug sera généré à l’enregistrement."
 } as const;

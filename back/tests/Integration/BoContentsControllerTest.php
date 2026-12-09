@@ -103,6 +103,28 @@ final class BoContentsControllerTest extends TestCase
         self::assertStringContainsString('<strong>world</strong>', $this->repository->published($id, 'en')['body']);
     }
 
+    public function testSlugPreviewUsesTheNativeGeneratorWithoutReservingAnIdentity(): void
+    {
+        $request=Request::create('/','GET',['locale'=>'fr','title'=>'Été à Paris']);
+        self::assertSame(403,$this->controller->slugPreview($request)->getStatusCode());
+        $this->grants=['edit','list'];
+        $preview=$this->controller->slugPreview($request);
+        self::assertSame(200,$preview->getStatusCode());
+        self::assertSame('ete-a-paris',json_decode($preview->getContent(),true)['data']['slug']);
+        self::assertTrue($preview->headers->hasCacheControlDirective('no-store'));
+        self::assertSame([], $this->repository->list());
+        self::assertSame(0,$this->repository->structureGeneration());
+        self::assertSame(400,$this->controller->slugPreview(Request::create('/','GET',['locale'=>'zzzz','title'=>'Title']))->getStatusCode());
+        self::assertSame(400,$this->controller->slugPreview(Request::create('/','GET',['locale'=>'fr','title'=>' ']))->getStatusCode());
+        $body=['kind'=>'section','locale'=>'fr','title'=>'Été à Paris','body'=>'','seo_title'=>'Été à Paris','seo_description'=>''];
+        $first=json_decode($this->controller->initialDraft(self::request($body))->getContent(),true)['data'];
+        $second=json_decode($this->controller->initialDraft(self::request($body))->getContent(),true)['data'];
+        self::assertSame('ete-a-paris',$first['slug']);
+        self::assertNotSame($first['slug'],$second['slug']);
+        self::assertSame('ete-a-paris',json_decode($this->controller->slugPreview($request)->getContent(),true)['data']['slug']);
+        self::assertSame('Été à Paris',$this->repository->revision($first['id'],'fr',1)['seo_title']);
+    }
+
     public function testInitialDraftUsesConfiguredPrimaryAndReservesUniqueStableSlugs(): void
     {
         $body=['kind'=>'section','locale'=>'fr','title'=>'Été à Paris','body'=>'<p>Text</p>','seo_title'=>'','seo_description'=>''];

@@ -23,7 +23,7 @@ export default {
   "none": "No content.",
   "back": "Back to list",
   "locale": "Language",
-  "slug": "Slug",
+  "slug": "Slug (URL)",
   "addLocale": "Add language",
   "selectLocale": "Select a language",
   "draft": "Draft",
@@ -169,5 +169,8 @@ export default {
   "trashHint": "Deleted contents are no longer public. Restoring a batch restores its contents as drafts, without automatic republication.",
   "restoreTrash": "Restore batch",
   "restoreTrashConfirm": "Restore the contents of this deletion as drafts?",
-  "trashMenus": "Retained menu links"
+  "trashMenus": "Retained menu links",
+  "slugPreviewHint": "URL preview. The final slug is reserved and checked for uniqueness when saved.",
+  "slugStableHint": "The saved URL remains stable if the title changes.",
+  "slugPreviewUnavailable": "Preview unavailable. The slug will be generated when saved."
 } as const;

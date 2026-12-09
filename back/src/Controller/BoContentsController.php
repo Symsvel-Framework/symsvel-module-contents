@@ -97,6 +97,19 @@ final readonly class BoContentsController
         }, 201);
     }
 
+    #[Route('/slug-preview', name: 'slug_preview', methods: ['GET'])]
+    public function slugPreview(Request $request): JsonResponse
+    {
+        return $this->run($request,'edit',function () use ($request): array {
+            $query=$request->query->all();
+            $locale=$query['locale']??null;
+            $title=$query['title']??null;
+            if (!is_string($locale)||!is_string($title)) throw new \InvalidArgumentException();
+            $this->assertEditorialLanguage($locale);
+            return ['slug'=>$this->repository->previewSlug($locale,$title)];
+        });
+    }
+
     #[Route('/initial-draft', name: 'initial_draft', methods: ['POST'])]
     public function initialDraft(Request $request): JsonResponse
     {
