@@ -11,6 +11,7 @@ use DoctrineMigrations\Version20261207154000;
 use DoctrineMigrations\Version20261207170000;
 use DoctrineMigrations\Version20261207180000;
 use DoctrineMigrations\Version20261208163000;
+use DoctrineMigrations\Version20261208190000;
 use DoctrineMigrations\Version20261202120000;
 use DoctrineMigrations\Version20261202140000;
 use PHPUnit\Framework\TestCase;
@@ -166,6 +167,7 @@ final class ContentRepositoryTest extends TestCase
         $manager = $this->connection->createSchemaManager();
         $from = $manager->introspectSchema();
         $to = clone $from;
+        (new Version20261208190000($this->connection, new NullLogger()))->down($to);
         (new Version20261208163000($this->connection, new NullLogger()))->down($to);
         (new Version20261207180000($this->connection, new NullLogger()))->down($to);
         (new Version20261207170000($this->connection, new NullLogger()))->down($to);
@@ -178,6 +180,7 @@ final class ContentRepositoryTest extends TestCase
         }
         self::assertSame([], $manager->listTableNames());
         DatabaseFixture::migrate($this->connection);
+        self::assertTrue($manager->tablesExist(['symsvel_content_revision_covers']));
         self::assertNotEmpty($this->repository->create('section'));
     }
 }
