@@ -126,7 +126,7 @@ export default {
     "legal": "Créer un contenu légal"
   },
   "breadcrumb": "Fil d’Ariane",
-  "missingTranslation": "Cette langue ne possède pas encore de contenu. Créez sa version avec un slug.",
+  "missingTranslation": "Cette langue ne possède pas encore de version.",
   "noPrimary": "Aucune langue éditoriale disponible. Vérifiez la configuration native des langues.",
   "seo": "Référencement",
   "untitled": "Sans titre dans cette langue",
@@ -148,5 +148,10 @@ export default {
   "chooseCover": "Choisir une image déjà importée",
   "viewCover": "Voir la couverture",
   "removeCover": "Retirer la couverture",
-  "attachedMenuHint": "Un article rattaché se consulte depuis sa rubrique. Les liens de menus déjà enregistrés restent disponibles et peuvent être retirés ; aucune nouvelle association directe n’est proposée."
+  "attachedMenuHint": "Un article rattaché se consulte depuis sa rubrique. Les liens de menus déjà enregistrés restent disponibles et peuvent être retirés ; aucune nouvelle association directe n’est proposée.",
+  "primaryVersion": "Première version dans la langue principale",
+  "newTranslation": "Nouvelle traduction",
+  "saveBeforeMedia": "Enregistrez d’abord le brouillon pour ajouter les fichiers et configurer la diffusion.",
+  "discardPending": "Abandonner les modifications non enregistrées ?",
+  "images": "Images"
 } as const;
