@@ -127,7 +127,7 @@ final readonly class ContentExposure
              JOIN symsvel_content_exposure e ON e.content_id = c.id
              JOIN symsvel_content_locales l ON l.content_id = c.id
              JOIN symsvel_content_revisions r ON r.content_id = l.content_id AND r.locale = l.locale AND r.revision = l.published_revision
-             WHERE e.scope = ? AND e.visibility = ? AND l.locale = ? AND c.id IN (?)',
+             WHERE NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id = c.id) AND e.scope = ? AND e.visibility = ? AND l.locale = ? AND c.id IN (?)',
             [$scope, 'public', $locale, array_values(array_unique($ids))],
             [\Doctrine\DBAL\ParameterType::STRING, \Doctrine\DBAL\ParameterType::STRING,
                 \Doctrine\DBAL\ParameterType::STRING, \Doctrine\DBAL\ArrayParameterType::STRING],
@@ -180,7 +180,7 @@ final readonly class ContentExposure
             ->innerJoin('c','symsvel_content_exposure','e','e.content_id = c.id')
             ->innerJoin('c','symsvel_content_locales','l','l.content_id = c.id')
             ->innerJoin('l','symsvel_content_revisions','r','r.content_id = l.content_id AND r.locale = l.locale AND r.revision = l.published_revision')
-            ->where('p.parent_id = :parent AND c.kind = :kind AND c.content_key IS NULL AND e.scope = :scope AND e.visibility = :visibility AND l.locale = :locale')
+            ->where('NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id = c.id) AND p.parent_id = :parent AND c.kind = :kind AND c.content_key IS NULL AND e.scope = :scope AND e.visibility = :visibility AND l.locale = :locale')
             ->setParameters(['parent'=>$parent,'kind'=>$kind,'scope'=>$scope,'visibility'=>'public','locale'=>$locale])
             ->orderBy('p.sort_order','ASC')->addOrderBy('c.id','ASC')
             ->setFirstResult($offset)->setMaxResults(51);
@@ -209,7 +209,7 @@ final readonly class ContentExposure
              JOIN symsvel_content_exposure e ON e.content_id = c.id
              JOIN symsvel_content_locales l ON l.content_id = c.id
              JOIN symsvel_content_revisions r ON r.content_id = l.content_id AND r.locale = l.locale AND r.revision = l.published_revision
-             WHERE e.scope = ? AND e.visibility = ? AND l.locale = ? AND '.$column.' = ?',
+             WHERE NOT EXISTS (SELECT 1 FROM symsvel_content_trash t WHERE t.content_id = c.id) AND e.scope = ? AND e.visibility = ? AND l.locale = ? AND '.$column.' = ?',
             [$scope, 'public', $locale, $value],
         );
         if ($row === false || !$this->eligible($row, $scope)) {

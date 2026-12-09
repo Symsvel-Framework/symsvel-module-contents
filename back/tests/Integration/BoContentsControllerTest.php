@@ -262,6 +262,30 @@ final class BoContentsControllerTest extends TestCase
         self::assertSame(['app'=>true,'front'=>true],$this->exposure->menuScopes($article));
     }
 
+    public function testSectionDeletionRevokesPublishedLinksAndRequiresBothCapabilities(): void
+    {
+        $r=$this->repository;
+        $root=$r->create('section');
+        $child=$r->create('page',null,$root);
+        foreach ([$root,$child] as $id) {
+            $r->addLocale($id,'fr','page-'.$id);
+            $r->saveDraft($id,'fr',0,'Title','<p>Text</p>');
+            $r->publish($id,'fr',1,1);
+            $this->exposure->change($id,'front','public',0);
+        }
+        $this->grants=['list','edit'];
+        $plan=json_decode($this->controller->deletionPlan(Request::create('/'),$root)->getContent(),true)['data'];
+        self::assertSame(1,$plan['articles']);
+        $request=self::request(['strategy'=>'trash','target'=>null,'generation'=>$plan['generation']]);
+        self::assertSame(403,$this->controller->delete($request,$root)->getStatusCode());
+        $this->grants=['list','edit','publish'];
+        self::assertSame(200,$this->controller->delete($request,$root)->getStatusCode());
+        self::assertSame([], $this->exposure->publicLinks('front','fr',[$root,$child]));
+        self::assertNull($this->exposure->byId('front','fr',$child));
+        self::assertSame(404,$this->controller->detail(Request::create('/'),$root)->getStatusCode());
+        self::assertSame(404,$this->controller->revision(Request::create('/'),$child,'fr',1)->getStatusCode());
+    }
+
     public function testPublicChildPaginationIsBoundedAndOrdered(): void
     {
         $r=$this->repository;

@@ -172,6 +172,27 @@ final readonly class BoContentsController
         });
     }
 
+    #[Route('/{id<[a-f0-9]{32}>}/deletion', name: 'deletion_plan', methods: ['GET'])]
+    public function deletionPlan(Request $request,string $id): JsonResponse
+    {
+        return $this->run($request,'list',fn():?array=>$this->repository->deletionPlan($id));
+    }
+
+    #[Route('/{id<[a-f0-9]{32}>}', name: 'delete', methods: ['DELETE'])]
+    public function delete(Request $request,string $id): JsonResponse
+    {
+        $edit=$this->gate->check($request,'contents','edit');
+        if (!$edit->allowed()) return self::fail($edit->status);
+        $publish=$this->gate->check($request,'contents','publish');
+        if (!$publish->allowed()) return self::fail($publish->status);
+        if ($edit->actorId!==$publish->actorId) return self::fail(403);
+        return $this->run($request,'edit',function () use ($request,$id): array {
+            $body=self::body($request,['strategy','target','generation']);
+            if (!is_string($body['strategy'])||($body['target']!==null&&!is_string($body['target']))||!is_int($body['generation'])) throw new \InvalidArgumentException();
+            return ['generation'=>$this->repository->delete($id,$body['strategy'],$body['target'],$body['generation'])];
+        });
+    }
+
     #[Route('/{id<[a-f0-9]{32}>}', name: 'detail', methods: ['GET'])]
     public function detail(Request $request, string $id): JsonResponse
     {
