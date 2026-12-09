@@ -91,7 +91,7 @@
   let notice = $state(false);
   const t = $derived((key: string) => label($uiLanguage, key));
   const dirty = $derived(context.canEdit && current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? [])) || coverId !== (saved?revisionMedia(saved).coverId:null) || JSON.stringify(attached.map(item=>item.id)) !== JSON.stringify((saved?revisionMedia(saved).attachments:[]).map(item=>item.id))));
-  const canChangeRevision = $derived(!newIdentity && !dirty && !moving && context.canEdit && context.canPublish && typeof detail?.revision_generation === 'number');
+  const canChangeRevision = $derived(!moving && context.canEdit && context.canPublish && (newIdentity || (!dirty && typeof detail?.revision_generation === 'number')));
 
   async function run(operation: () => Promise<void>): Promise<void> {
     if (busy) return;
@@ -314,8 +314,9 @@
   function toggleRevision(event:Event) {
     const checkbox=event.currentTarget as HTMLInputElement;
     const enabled=checkbox.checked;
+    if(!canChangeRevision||busy||enabled===versioned){checkbox.checked=versioned;return;}
+    if(newIdentity&&detail){detail={...detail,revision:enabled};return;}
     checkbox.checked=versioned;
-    if(!canChangeRevision||busy||enabled===versioned)return;
     if(!enabled){disableRevisionOpen=true;return;}
     void run(()=>changeRevisionMode(true));
   }
@@ -349,7 +350,7 @@
       sort_order:0,titles:form.title?{[editLocale]:form.title}:{}
     }]:[];
     editLocale=primary;setTranslationLanguage(primary);
-    detail={id:'',kind,content_key:null,parent_id:parent,breadcrumbs:ancestors,structure_generation:0,locales:[],
+    detail={id:'',kind,content_key:null,parent_id:parent,breadcrumbs:ancestors,structure_generation:0,revision:false,locales:[],
       exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}};
     exposureChoice={app:'hidden',front:'hidden'};
     detailTab='info';moving=false;
@@ -357,7 +358,7 @@
   }
   async function discardPending() {
     if(!pendingLocale)return;
-    if(dirty&&!window.confirm(t('discardPending')))return;
+    if((dirty||(newIdentity&&versioned))&&!window.confirm(t('discardPending')))return;
     if(newIdentity){await back();return;}
     const existing=detail?.locales.find(row=>row.locale===context.languages.find(language=>language.primary)?.iso_code)??detail?.locales[0];
     if(existing){editLocale=existing.locale;setTranslationLanguage(editLocale);await selectLocale(existing);}
@@ -374,15 +375,15 @@
     if (!detail || !current || !context.canEdit) return;
     const faq=detail.kind==='faq';
     if(pendingLocale){
-      if(directPublish)return;
+      const endpoint=directPublish?'initial-publish':'initial-draft';
       const initial={...form,...(faq?{items:faqItems}:{})};
       if(newIdentity){
-        const result=(await boApi<{data:{id:string;locale:string}}>('/apibo/contents/initial-draft',{method:'POST',
-          body:JSON.stringify({...initial,kind:detail.kind,parent_id:detail.parent_id,locale:editLocale})})).data;
+        const result=(await boApi<{data:{id:string;locale:string}}>('/apibo/contents/'+endpoint,{method:'POST',
+          body:JSON.stringify({...initial,kind:detail.kind,parent_id:detail.parent_id,locale:editLocale,...(versioned?{revision:true}:{})})})).data;
         editLocale=result.locale;setTranslationLanguage(editLocale);
         await open(result.id);
       }else{
-        await boApi('/apibo/contents/'+detail.id+'/'+current.locale+'/initial-draft',{method:'POST',body:JSON.stringify(initial)});
+        await boApi('/apibo/contents/'+detail.id+'/'+current.locale+'/'+endpoint,{method:'POST',body:JSON.stringify(initial)});
         await open(detail.id);
       }
       notice=true;return;
@@ -392,8 +393,8 @@
     await reload(); notice = true;
   }
   async function publish() {
-    if (!detail || !current || !context.canPublish || pendingLocale) return;
-    if (dirty) {
+    if (!detail || !current || !context.canPublish) return;
+    if (dirty || pendingLocale) {
       if (!context.canEdit || !form.title.trim() || (detail.kind==='faq' && !faqValid)) return;
       await save(true); return;
     }
@@ -531,11 +532,11 @@
         {/if}
     <div class="form-grid">
       <aside class="form-sidebar">
-        {#if !newIdentity}
           <section class="panel" aria-label={t('revisionMode')}>
             <label class="strategy"><input type="checkbox" checked={versioned} disabled={busy||!canChangeRevision} onchange={toggleRevision}/> {t('revisionMode')}</label>
             <small>{t('revisionModeHint')}</small>
           </section>
+        {#if !newIdentity}
           <Modal open={disableRevisionOpen} title={t('disableRevisionTitle')} onClose={()=>{if(!busy)disableRevisionOpen=false;}}>
             <p>{t('disableRevisionHint')}</p>
             {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
@@ -657,7 +658,7 @@
           {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
         </div>
         {#if dirty}<p>{t('unsaved')}</p>{/if}
-        <div class="actions"><Button disabled={busy || !context.canEdit || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || !context.canPublish || pendingLocale || (dirty ? (!context.canEdit || !form.title.trim() || (detail.kind==='faq' && !faqValid)) : publishTarget === null)} onclick={() => run(publish)}>{t('publish')}</Button></div>
+        <div class="actions"><Button disabled={busy || !context.canEdit || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || !context.canPublish || ((dirty||pendingLocale) ? (!context.canEdit || !form.title.trim() || (detail.kind==='faq' && !faqValid)) : publishTarget === null)} onclick={() => run(publish)}>{t('publish')}</Button></div>
         {#if current.published_revision !== null}
           {#if unpublishPending}
             <p>{t('unpublishHint')}</p>

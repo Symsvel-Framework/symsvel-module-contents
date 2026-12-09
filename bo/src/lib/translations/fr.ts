@@ -159,7 +159,7 @@ export default {
   "attachedMenuHint": "Un article rattaché se consulte depuis sa rubrique. Les liens de menus déjà enregistrés restent disponibles et peuvent être retirés ; aucune nouvelle association directe n’est proposée.",
   "primaryVersion": "Première version dans la langue principale",
   "newTranslation": "Nouvelle traduction",
-  "saveBeforeMedia": "Enregistrez d’abord le brouillon pour ajouter les fichiers et configurer la diffusion.",
+  "saveBeforeMedia": "Enregistrez ou publiez d’abord le contenu pour ajouter les fichiers et configurer la diffusion.",
   "discardPending": "Abandonner les modifications non enregistrées ?",
   "images": "Images",
   "attachedImages": "Images de la révision",

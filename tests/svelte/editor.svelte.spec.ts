@@ -236,6 +236,42 @@ describe('actual BO cover form',()=>{
 
 
 describe('direct editorial creation and contextual history',()=>{
+  it('publishes a new versioned identity in one request and does not create it on checkbox change',async()=>{
+    setUiLanguage('en');setTranslationLanguage('en');
+    const api=vi.mocked(boApi);api.mockReset();
+    const id='e'.repeat(32);
+    let created=false;
+    const identity={id,kind:'section',content_key:null,parent_id:null,sort_order:0,titles:{en:'New terms'}};
+    api.mockImplementation(async(path,init)=>{
+      if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'en',name:'English',primary:true,active:true,pre_open:false}],multilingual:false,canEdit:true,canPublish:true}};
+      if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:created?1:0,items:created?[identity]:[],next:null}};
+      if(path.startsWith('/apibo/contents/slug-preview?'))return {data:{slug:'new-terms'}};
+      if(path==='/apibo/contents/initial-publish'){
+        expect(init?.method).toBe('POST');
+        expect(JSON.parse(String(init?.body))).toEqual({kind:'section',parent_id:null,locale:'en',title:'New terms',body:'',seo_title:'New terms',seo_description:'',revision:true});
+        created=true;return {data:{id,locale:'en',slug:'new-terms',generation:2,draft_revision:null,published_revision:1}};
+      }
+      if(path==='/apibo/contents/'+id)return {data:{...identity,revision:true,revision_generation:2,breadcrumbs:[],structure_generation:1,locales:[{locale:'en',slug:'new-terms',generation:2,draft_revision:null,published_revision:1,official_version:1}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
+      if(path.includes('/revisions/'))return {data:{revision:1,title:'New terms',body:'',seo_title:'New terms',seo_description:'',faq_items:null,attachments:[],cover_id:null,cover:null}};
+      if(path.endsWith('/documents'))return {data:[]};
+      throw new Error('Unexpected request: '+path);
+    });
+    const screen=render(ContentsPage);
+    await screen.getByRole('button',{name:'Create section',exact:true}).click();
+    const mode=screen.getByRole('checkbox',{name:'Versioning',exact:true});
+    await expect.element(mode).not.toBeChecked();
+    await mode.click();
+    await expect.element(mode).toBeChecked();
+    await mode.click();
+    await expect.element(mode).not.toBeChecked();
+    await mode.click();
+    await screen.getByRole('textbox',{name:'Title',exact:true}).fill('New terms');
+    expect(api.mock.calls.some(([,init])=>init?.method==='POST'||init?.method==='PUT')).toBe(false);
+    await screen.getByRole('button',{name:'Publish',exact:true}).click();
+    await expect.element(screen.getByText('Published · Version 1',{exact:true})).toBeVisible();
+    expect(created).toBe(true);
+    expect(api.mock.calls.filter(([,init])=>init?.method==='POST'||init?.method==='PUT').map(([path])=>path)).toEqual(['/apibo/contents/initial-publish']);
+  });
   it('opens the full form in the configured primary and reserves nothing until first save',async()=>{
     setUiLanguage('en');setTranslationLanguage('en');
     const api=vi.mocked(boApi);api.mockReset();

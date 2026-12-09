@@ -511,25 +511,32 @@ final class ContentRepository
     }
 
     /** Create the identity, primary locale and first revision as one transaction. */
-    public function createInitialDraft(string $kind, ?string $parent, string $locale, string $title, string $body, string $seoTitle, string $seoDescription, ?array $faqItems): array
+    public function createInitialDraft(string $kind, ?string $parent, string $locale, string $title, string $body, string $seoTitle, string $seoDescription, ?array $faqItems, bool $directPublish = false, bool $versioned = false): array
     {
-        return $this->connection->transactional(function () use ($kind,$parent,$locale,$title,$body,$seoTitle,$seoDescription,$faqItems): array {
+        return $this->connection->transactional(function () use ($kind,$parent,$locale,$title,$body,$seoTitle,$seoDescription,$faqItems,$directPublish,$versioned): array {
             $id = $this->create($kind,null,$parent);
-            return ['id'=>$id] + $this->createTranslationDraft($id,$locale,$title,$body,$seoTitle,$seoDescription,$faqItems);
+            if ($versioned) {
+                $this->setRevisionMode($id, true, 0);
+            }
+            return ['id'=>$id] + $this->createTranslationDraft($id,$locale,$title,$body,$seoTitle,$seoDescription,$faqItems,$directPublish);
         });
     }
 
     /** The generated URL is reserved with the first revision, never changed on later edits. */
-    public function createTranslationDraft(string $id,string $locale,string $title,string $body,string $seoTitle,string $seoDescription,?array $faqItems): array
+    public function createTranslationDraft(string $id,string $locale,string $title,string $body,string $seoTitle,string $seoDescription,?array $faqItems,bool $directPublish = false): array
     {
         self::identity($id,$locale);
         self::text($title,255,true);
-        return $this->connection->transactional(function () use ($id,$locale,$title,$body,$seoTitle,$seoDescription,$faqItems): array {
+        return $this->connection->transactional(function () use ($id,$locale,$title,$body,$seoTitle,$seoDescription,$faqItems,$directPublish): array {
             $entry = $this->find($id);
             if ($entry === null) throw new \DomainException('contents.locale.not_found');
             if (($entry['kind'] === 'faq') !== ($faqItems !== null)) throw new \InvalidArgumentException('contents.faq.invalid');
             $slug = $this->reserveGeneratedSlug($id,$locale,$title);
             $generation = $this->saveDraft($id,$locale,0,$title,$body,$seoTitle,$seoDescription,$faqItems);
+            if ($directPublish) {
+                $published = $this->publish($id,$locale,$generation,$generation);
+                return ['locale'=>$locale,'slug'=>$slug,'generation'=>$published,'draft_revision'=>null,'published_revision'=>$generation];
+            }
             return ['locale'=>$locale,'slug'=>$slug,'generation'=>$generation,'draft_revision'=>$generation];
         });
     }

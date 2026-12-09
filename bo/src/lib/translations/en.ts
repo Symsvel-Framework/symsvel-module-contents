@@ -159,7 +159,7 @@ export default {
   "attachedMenuHint": "An attached article is browsed from its section. Existing menu links remain available and can be removed; no new direct membership is offered.",
   "primaryVersion": "First version in the primary language",
   "newTranslation": "New translation",
-  "saveBeforeMedia": "Save the draft first to add files and configure exposure.",
+  "saveBeforeMedia": "Save or publish the content first to add files and configure exposure.",
   "discardPending": "Discard unsaved changes?",
   "images": "Images",
   "attachedImages": "Revision images",

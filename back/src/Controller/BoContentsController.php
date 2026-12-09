@@ -111,10 +111,15 @@ final readonly class BoContentsController
     }
 
     #[Route('/initial-draft', name: 'initial_draft', methods: ['POST'])]
-    public function initialDraft(Request $request): JsonResponse
+    #[Route('/initial-publish', name: 'initial_publish', defaults: ['directPublish' => true], methods: ['POST'])]
+    public function initialDraft(Request $request, bool $directPublish = false): JsonResponse
     {
-        return $this->run($request,'edit',function () use ($request): array {
-            $body = self::body($request,['kind','locale','title','body','seo_title','seo_description'],['parent_id','items']);
+        $readBody = static fn (): array => self::body($request,['kind','locale','title','body','seo_title','seo_description'],['parent_id','items','revision']);
+        return $this->run($request,'edit',function () use ($readBody,$directPublish): array {
+            $body = $readBody();
+            if (array_key_exists('revision', $body) && !is_bool($body['revision'])) {
+                throw new \InvalidArgumentException();
+            }
             if (!is_string($body['kind']) || !is_string($body['locale']) || (isset($body['parent_id']) && !is_string($body['parent_id']))) {
                 throw new \InvalidArgumentException();
             }
@@ -126,21 +131,22 @@ final readonly class BoContentsController
             // while the administrator was writing the first draft.
             if ($primary === null || $primary !== $body['locale']) throw new \DomainException('contents.revision.conflict');
             [$html,$items] = $this->firstDraftBody($body,$body['kind']);
-            return $this->repository->createInitialDraft($body['kind'],$body['parent_id']??null,$primary,$body['title'],$html,$body['seo_title'],$body['seo_description'],$items);
-        },201);
+            return $this->repository->createInitialDraft($body['kind'],$body['parent_id']??null,$primary,$body['title'],$html,$body['seo_title'],$body['seo_description'],$items,$directPublish,$body['revision']??false);
+        },201,static fn (): ?string => ($directPublish || ($readBody()['revision']??false) === true) ? 'publish' : null);
     }
 
     #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/initial-draft', name: 'translation_initial_draft', methods: ['POST'])]
-    public function translationDraft(Request $request,string $id,string $locale): JsonResponse
+    #[Route('/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/initial-publish', name: 'translation_initial_publish', defaults: ['directPublish' => true], methods: ['POST'])]
+    public function translationDraft(Request $request,string $id,string $locale,bool $directPublish = false): JsonResponse
     {
-        return $this->run($request,'edit',function () use ($request,$id,$locale): ?array {
+        return $this->run($request,'edit',function () use ($request,$id,$locale,$directPublish): ?array {
             $content=$this->repository->find($id);
             if ($content === null) return null;
             $this->assertEditorialLanguage($locale);
             $body=self::body($request,['title','body','seo_title','seo_description'],['items']);
             [$html,$items]=$this->firstDraftBody($body,$content['kind']);
-            return $this->repository->createTranslationDraft($id,$locale,$body['title'],$html,$body['seo_title'],$body['seo_description'],$items);
-        },201);
+            return $this->repository->createTranslationDraft($id,$locale,$body['title'],$html,$body['seo_title'],$body['seo_description'],$items,$directPublish);
+        },201,$directPublish ? 'publish' : null);
     }
 
     private function firstDraftBody(array $body,string $kind): array
@@ -461,22 +467,23 @@ final readonly class BoContentsController
         }
     }
 
-    private function run(Request $request, string $action, callable $operation, int $status = 200, ?string $alsoAction = null): JsonResponse
+    private function run(Request $request, string $action, callable $operation, int $status = 200, string|\Closure|null $alsoAction = null): JsonResponse
     {
         $decision = $this->gate->check($request, 'contents', $action);
         if (!$decision->allowed()) {
             return self::fail($decision->status);
         }
-        if ($alsoAction !== null) {
-            $also = $this->gate->check($request, 'contents', $alsoAction);
-            if (!$also->allowed()) {
-                return self::fail($also->status);
-            }
-            if ($decision->actorId !== $also->actorId) {
-                return self::fail(403);
-            }
-        }
         try {
+            $requiredAction = $alsoAction instanceof \Closure ? $alsoAction() : $alsoAction;
+            if ($requiredAction !== null) {
+                $also = $this->gate->check($request, 'contents', $requiredAction);
+                if (!$also->allowed()) {
+                    return self::fail($also->status);
+                }
+                if ($decision->actorId !== $also->actorId) {
+                    return self::fail(403);
+                }
+            }
             $data = $operation();
             return $data === null ? self::fail(404) : self::reply(['data' => $data], $status);
         } catch (\InvalidArgumentException | \JsonException) {
