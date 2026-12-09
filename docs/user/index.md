@@ -15,3 +15,7 @@ Pages, FAQ and legal content available in App or Front depend on publication of 
 Structured FAQ answers can be expanded. Attachments listed beneath a published page can be downloaded; files remain private outside that publication. When a publication is withdrawn or its revision replaced, an old link may become unavailable. Return to the original page for the current version. An unavailable page may display a message and a retry control.
 
 The privacy page retains the site's consent controls and contact. Reading or downloading a document does not modify consent preferences or constitute acceptance of contractual terms.
+
+FR : les rubriques et articles publiés peuvent afficher une image de couverture. Elle correspond à la langue et à la révision consultées. EN: published sections and articles may display a cover image corresponding to the selected language and revision.
+
+FR : une rubrique publiée peut présenter des liens vers ses sous-rubriques et articles disponibles dans la langue choisie. Le lien vers la rubrique parente apparaît seulement si elle est également disponible. EN: a published section may list available subsections and articles in the selected language. A parent link appears only when the parent is also available.

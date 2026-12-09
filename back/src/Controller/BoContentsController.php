@@ -16,6 +16,7 @@ use SymSvel\Module\Contents\Editorial\FaqItems;
 use SymSvel\Module\Contents\Publication\ContentExposure;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Languages\Service\LanguageCatalog;
+use SymSvel\Module\Settings\Service\SettingManager;
 
 #[Route('/apibo/contents', name: 'symsvel_contents_bo_')]
 final readonly class BoContentsController
@@ -72,17 +73,56 @@ final readonly class BoContentsController
         return $this->run($request, 'list', fn () => $this->languages->availableForAdministration());
     }
 
+    #[Route('/context', name: 'context', methods: ['GET'])]
+    public function context(Request $request, SettingManager $settings): JsonResponse
+    {
+        return $this->run($request, 'list', fn (): array => [
+            'languages' => $this->languages->availableForAdministration(),
+            'multilingual' => $settings->get('languages.multilingual') === '1',
+            'canEdit' => $this->gate->check($request, 'contents', 'edit')->allowed(),
+            'canPublish' => $this->gate->check($request, 'contents', 'publish')->allowed(),
+        ]);
+    }
+
     #[Route('', name: 'create', methods: ['POST'])]
     public function create(Request $request): JsonResponse
     {
         return $this->run($request, 'edit', function () use ($request): array {
-            $body = self::body($request, ['kind']);
-            if (!is_string($body['kind'])) {
+            $body = self::body($request, ['kind'], ['parent_id']);
+            if (!is_string($body['kind']) || (isset($body['parent_id']) && !is_string($body['parent_id']))) {
                 throw new \InvalidArgumentException();
             }
             // Only code-owned provisioning may create a declared identity.
-            return ['id' => $this->repository->create($body['kind'])];
+            return ['id' => $this->repository->create($body['kind'], null, $body['parent_id'] ?? null)];
         }, 201);
+    }
+
+    #[Route('/structure', name: 'structure', methods: ['GET'])]
+    public function structure(Request $request): JsonResponse
+    {
+        return $this->run($request, 'list', function () use ($request): array {
+            $query = $request->query->all();
+            $kind = $query['kind'] ?? null;
+            $parent = $query['parent_id'] ?? null;
+            $after = $query['after'] ?? null;
+            if (!is_string($kind) || ($parent !== null && !is_string($parent)) || ($after !== null && !is_string($after))) {
+                throw new \InvalidArgumentException();
+            }
+            return $this->repository->structure($kind, $parent, $after);
+        });
+    }
+
+    #[Route('/{id<[a-f0-9]{32}>}/structure', name: 'structure_move', methods: ['PUT'])]
+    public function move(Request $request, string $id): JsonResponse
+    {
+        return $this->run($request, 'edit', function () use ($request, $id): array {
+            $body = self::body($request, ['parent_id','before','generation']);
+            if (!is_int($body['generation']) || ($body['parent_id'] !== null && !is_string($body['parent_id']))
+                || ($body['before'] !== null && !is_string($body['before']))) {
+                throw new \InvalidArgumentException();
+            }
+            return ['generation'=>$this->repository->move($id, $body['parent_id'], $body['before'], $body['generation'])];
+        });
     }
 
     #[Route('/{id<[a-f0-9]{32}>}', name: 'detail', methods: ['GET'])]
@@ -100,7 +140,12 @@ final readonly class BoContentsController
                 }
             }
             unset($row);
-            return $content + ['locales' => $locales, 'exposure' => $this->exposure->settings($id)];
+            return $content + [
+                'parent_id' => $this->repository->structureEntry($id)['parent_id'],
+                'breadcrumbs' => $this->repository->breadcrumbs($id),
+                'structure_generation' => $this->repository->structureGeneration(),
+                'locales' => $locales, 'exposure' => $this->exposure->settings($id),
+            ];
         });
     }
 
@@ -132,6 +177,8 @@ final readonly class BoContentsController
                 $row['revision'] = (int) $row['revision'];
                 $row['faq_items'] = FaqItems::decode($row['faq_items']);
                 $row['attachments'] = $this->repository->attachments($id, $locale, $revision);
+                $row['cover'] = $this->repository->cover($id, $locale, $revision);
+                $row['cover_id'] = $this->repository->coverId($id, $locale, $revision);
             }
             return $row;
         });
@@ -144,7 +191,7 @@ final readonly class BoContentsController
             if (($this->repository->find($id)['kind'] ?? null) === 'faq') {
                 throw new \InvalidArgumentException('contents.faq.invalid');
             }
-            $body = self::body($request, ['generation', 'title', 'body', 'seo_title', 'seo_description'], ['attachments']);
+            $body = self::body($request, ['generation', 'title', 'body', 'seo_title', 'seo_description'], ['attachments','cover_id']);
             if (!is_int($body['generation'])) {
                 throw new \InvalidArgumentException();
             }
@@ -155,7 +202,7 @@ final readonly class BoContentsController
             }
             $this->assertEditorialLanguage($locale);
             $generation = $this->repository->saveDraft(
-                $id, $locale, $body['generation'], $body['title'], $this->html->sanitize($body['body']), $body['seo_title'], $body['seo_description'], null, self::attachments($body),
+                $id, $locale, $body['generation'], $body['title'], $this->html->sanitize($body['body']), $body['seo_title'], $body['seo_description'], null, self::attachments($body), self::cover($body),
             );
             return ['generation' => $generation, 'draft_revision' => $generation];
         });
@@ -264,6 +311,7 @@ final readonly class BoContentsController
                 $id, $locale, $body['generation'], $row['title'],
                 $this->html->sanitize($items === null ? $row['body'] : FaqItems::html($items)), $row['seo_title'], $row['seo_description'], $items,
                 $this->repository->attachmentIds($id, $locale, $body['revision']),
+                $this->repository->coverId($id, $locale, $body['revision']),
             );
             return ['generation' => $generation, 'draft_revision' => $generation];
         });
@@ -305,6 +353,13 @@ final readonly class BoContentsController
             throw new \InvalidArgumentException();
         }
         return $data;
+    }
+
+    private static function cover(array $body): string|false|null
+    {
+        if (!array_key_exists('cover_id', $body)) return false;
+        if ($body['cover_id'] !== null && !is_string($body['cover_id'])) throw new \InvalidArgumentException('contents.documents.invalid');
+        return $body['cover_id'];
     }
 
     private static function attachments(array $body): ?array

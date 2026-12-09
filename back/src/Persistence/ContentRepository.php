@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SymSvel\Module\Contents\Persistence;
 
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\DBAL\Types\Types;
 use SymSvel\Module\Contents\Publication\PublicationState;
 use SymSvel\Module\Contents\Editorial\FaqItems;
@@ -16,16 +17,183 @@ final class ContentRepository
     {
     }
 
-    public function create(string $kind, ?string $key = null): string
+    public function create(string $kind, ?string $key = null, ?string $parent = null): string
     {
         if (!in_array($kind, ['page', 'section', 'faq', 'legal'], true)
             || ($key !== null && (strlen($key) > 160 || !preg_match('/\A[a-z][a-z0-9_-]*(?:\.[a-z][a-z0-9_-]*)+\z/D', $key)))) {
             throw new \InvalidArgumentException('contents.identity.invalid');
         }
         $id = bin2hex(random_bytes(16));
-        $this->connection->insert('symsvel_contents', ['id' => $id, 'kind' => $kind, 'content_key' => $key]);
+        if ($key !== null) {
+            if ($parent !== null) throw new \InvalidArgumentException('contents.structure.invalid');
+            // Module-owned identities are deliberately outside the editable hierarchy.
+            $this->connection->insert('symsvel_contents', ['id' => $id, 'kind' => $kind, 'content_key' => $key]);
+            return $id;
+        }
 
-        return $id;
+        return $this->connection->transactional(function () use ($id, $kind, $parent): string {
+            $this->reserveStructure($this->structureGeneration());
+            $this->assertParent($kind, $parent, $id);
+            $siblings = $this->siblings($kind, $parent);
+            $this->connection->insert('symsvel_contents', [
+                'id' => $id, 'kind' => $kind, 'content_key' => null,
+            ]);
+            $this->writePositions([...$siblings, $id], $parent);
+            return $id;
+        });
+    }
+
+
+    /** Independent of editorial revision and publication generations. Missing state is generation zero. */
+    public function structureGeneration(): int
+    {
+        $generation = $this->connection->fetchOne('SELECT generation FROM symsvel_content_structure WHERE id = 1');
+        return $generation === false ? 0 : (int) $generation;
+    }
+
+    private function reserveStructure(int $expected): int
+    {
+        $next = self::next($expected);
+        if ($expected === 0) {
+            try {
+                $this->connection->insert('symsvel_content_structure', ['id'=>1, 'generation'=>$next]);
+            } catch (UniqueConstraintViolationException $e) {
+                throw new \DomainException('contents.structure.conflict', 0, $e);
+            }
+        } elseif ($this->connection->update('symsvel_content_structure', ['generation'=>$next], ['id'=>1, 'generation'=>$expected]) !== 1) {
+            throw new \DomainException('contents.structure.conflict');
+        }
+        return $next;
+    }
+
+    /** @return array{id:string,kind:string,content_key:?string,parent_id:?string,sort_order:int}|null */
+    public function structureEntry(string $id): ?array
+    {
+        if (!preg_match('/\A[0-9a-f]{32}\z/D', $id)) throw new \InvalidArgumentException('contents.identity.invalid');
+        $row = $this->connection->fetchAssociative(
+            'SELECT c.id, c.kind, c.content_key, p.parent_id, COALESCE(p.sort_order, 0) AS sort_order
+             FROM symsvel_contents c LEFT JOIN symsvel_content_positions p ON p.content_id = c.id
+             WHERE c.id = ?', [$id],
+        );
+        if ($row === false) return null;
+        $row['sort_order'] = (int) $row['sort_order'];
+        return $row;
+    }
+
+    private function assertParent(string $kind, ?string $parent, string $source): void
+    {
+        if ($parent === null) return;
+        if (!in_array($kind, ['section', 'page'], true)) throw new \InvalidArgumentException('contents.structure.invalid');
+        $visited = [$source => true];
+        while ($parent !== null) {
+            if (isset($visited[$parent])) throw new \InvalidArgumentException('contents.structure.invalid');
+            $visited[$parent] = true;
+            $entry = $this->structureEntry($parent);
+            if ($entry === null || $entry['kind'] !== 'section' || $entry['content_key'] !== null) {
+                throw new \InvalidArgumentException('contents.structure.invalid');
+            }
+            $parent = $entry['parent_id'];
+        }
+    }
+
+    private function siblingQuery(string $kind, ?string $parent): \Doctrine\DBAL\Query\QueryBuilder
+    {
+        $query = $this->connection->createQueryBuilder()->from('symsvel_contents', 'c')
+            ->leftJoin('c', 'symsvel_content_positions', 'p', 'p.content_id = c.id')
+            ->where('c.kind = :kind AND c.content_key IS NULL')->setParameter('kind', $kind)
+            ->orderBy('COALESCE(p.sort_order, 0)', 'ASC')->addOrderBy('c.id', 'ASC');
+        if ($parent === null) $query->andWhere('p.parent_id IS NULL');
+        else $query->andWhere('p.parent_id = :parent')->setParameter('parent', $parent);
+        return $query;
+    }
+
+    /** @return list<string> */
+    private function siblings(string $kind, ?string $parent): array
+    {
+        return $this->siblingQuery($kind, $parent)->select('c.id')->executeQuery()->fetchFirstColumn();
+    }
+
+    private function writePositions(array $ids, ?string $parent): void
+    {
+        foreach ($ids as $position => $id) {
+            $values = ['parent_id'=>$parent, 'sort_order'=>$position];
+            // Existing pre-migration identities are implicit roots until first ordered.
+            // Writes are serialized by the structure generation; do not infer existence
+            // from UPDATE row counts (MySQL may report zero for unchanged values).
+            if ($this->connection->fetchOne('SELECT content_id FROM symsvel_content_positions WHERE content_id = ?', [$id]) === false) {
+                $this->connection->insert('symsvel_content_positions', ['content_id'=>$id] + $values);
+            } else {
+                $this->connection->update('symsvel_content_positions', $values, ['content_id'=>$id]);
+            }
+        }
+    }
+
+    /** A move affects the whole section branch. It never writes locales, revisions, exposure or menu memberships. */
+    public function move(string $id, ?string $parent, ?string $before, int $expected): int
+    {
+        return $this->connection->transactional(function () use ($id, $parent, $before, $expected): int {
+            $next = $this->reserveStructure($expected);
+            $entry = $this->structureEntry($id);
+            if ($entry === null) throw new \DomainException('contents.locale.not_found');
+            if ($entry['content_key'] !== null || !in_array($entry['kind'], ['section','page'], true)) {
+                throw new \InvalidArgumentException('contents.structure.invalid');
+            }
+            $kind = $entry['kind'];
+            $this->assertParent($kind, $parent, $id);
+            $oldParent = $entry['parent_id'];
+            $siblings = array_values(array_filter($this->siblings($kind, $parent), static fn (string $s): bool => $s !== $id));
+            $position = $before === null ? count($siblings) : array_search($before, $siblings, true);
+            if ($position === false) throw new \InvalidArgumentException('contents.structure.invalid');
+            array_splice($siblings, $position, 0, [$id]);
+            $this->writePositions($siblings, $parent);
+            if ($oldParent !== $parent) $this->writePositions($this->siblings($kind, $oldParent), $oldParent);
+            return $next;
+        });
+    }
+
+    /** Read one sibling collection with keyset pagination. Declared identities retain their dedicated catalogue. */
+    public function structure(string $kind, ?string $parent, ?string $after = null): array
+    {
+        if (!in_array($kind, ['section','page','faq','legal'], true)) throw new \InvalidArgumentException('contents.structure.invalid');
+        $this->assertParent($kind, $parent, '');
+        $generation = $this->structureGeneration();
+        $query = $this->siblingQuery($kind, $parent)->select('c.id','c.kind','c.content_key','p.parent_id','COALESCE(p.sort_order, 0) AS sort_order')->setMaxResults(101);
+        if ($after !== null) {
+            $cursor = $this->structureEntry($after);
+            if ($cursor === null || $cursor['content_key'] !== null || $cursor['kind'] !== $kind || $cursor['parent_id'] !== $parent) {
+                throw new \InvalidArgumentException('contents.structure.invalid');
+            }
+            $query->andWhere('(COALESCE(p.sort_order, 0) > :position OR (COALESCE(p.sort_order, 0) = :position AND c.id > :after))')
+                ->setParameter('position', $cursor['sort_order'])->setParameter('after', $after);
+        }
+        $rows = $query->executeQuery()->fetchAllAssociative();
+        $more = count($rows) > 100;
+        $rows = array_slice($rows, 0, 100);
+        foreach ($rows as &$row) $row['sort_order'] = (int) $row['sort_order'];
+        unset($row);
+        $rows = $this->withTitles($rows);
+        if ($generation !== $this->structureGeneration()) throw new \DomainException('contents.structure.conflict');
+        return ['generation'=>$generation, 'items'=>$rows, 'next'=>$more ? $rows[count($rows)-1]['id'] : null];
+    }
+
+    /** Ordered ancestors, from root to immediate parent; never returns editorial bodies. */
+    public function breadcrumbs(string $id): ?array
+    {
+        $entry = $this->structureEntry($id);
+        if ($entry === null) return null;
+        $seen = [$id=>true];
+        $rows = [];
+        while ($entry['parent_id'] !== null) {
+            $parent = $entry['parent_id'];
+            if (isset($seen[$parent])) throw new \DomainException('contents.structure.conflict');
+            $seen[$parent] = true;
+            $entry = $this->structureEntry($parent);
+            if ($entry === null || $entry['kind'] !== 'section' || $entry['content_key'] !== null) {
+                throw new \DomainException('contents.structure.conflict');
+            }
+            $rows[] = $entry;
+        }
+        return $this->withTitles(array_reverse($rows));
     }
 
     /** Bounded keyset listing; no body or draft data. */
@@ -45,7 +213,11 @@ final class ContentRepository
     /** BO-only, bounded list metadata. No bodies, no public access grant. */
     public function listWithTitles(?string $after = null): array
     {
-        $contents = $this->list($after);
+        return $this->withTitles($this->list($after));
+    }
+
+    private function withTitles(array $contents): array
+    {
         if ($contents === []) {
             return [];
         }
@@ -132,7 +304,7 @@ final class ContentRepository
     }
 
     /** Save a new immutable revision. The current published pointer is never changed. */
-    public function saveDraft(string $id, string $locale, int $expectedGeneration, string $title, string $body, string $seoTitle = '', string $seoDescription = '', ?array $faqItems = null, ?array $attachments = null): int
+    public function saveDraft(string $id, string $locale, int $expectedGeneration, string $title, string $body, string $seoTitle = '', string $seoDescription = '', ?array $faqItems = null, ?array $attachments = null, string|false|null $cover = false): int
     {
         self::identity($id, $locale);
         self::text($title, 255, true);
@@ -148,10 +320,12 @@ final class ContentRepository
         }
         $next = self::next($expectedGeneration);
 
-        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $next, $title, $body, $seoTitle, $seoDescription, $faqJson, $attachments): int {
+        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $next, $title, $body, $seoTitle, $seoDescription, $faqJson, $attachments, $cover): int {
             $state = $this->state($id, $locale)['state'];
             $source = $state->draftRevision ?? $state->publishedRevision;
             $selected = $attachments ?? ($source === null ? [] : $this->attachmentIds($id, $locale, $source));
+            // Omission preserves the previous cover; explicit null removes it.
+            $selectedCover = $cover === false ? ($source === null ? null : $this->coverId($id, $locale, $source)) : $cover;
             // Reserve the next generation with a compare-and-swap before inserting the revision.
             $this->compareAndSwap($id, $locale, $expectedGeneration, [
                 'generation' => $next, 'draft_revision' => $next,
@@ -164,8 +338,54 @@ final class ContentRepository
             ], ['created_at' => Types::DATETIME_IMMUTABLE]);
 
             $this->insertAttachments($id, $locale, $next, $selected);
+            if ($selectedCover !== null) $this->insertCover($id, $locale, $next, $selectedCover);
             return $next;
         });
+    }
+
+    /** Exact revision reference, including historical unavailable files. */
+    public function coverId(string $id, string $locale, int $revision): ?string
+    {
+        self::identity($id, $locale);
+        $value = $this->connection->fetchOne(
+            'SELECT upload_id FROM symsvel_content_revision_covers WHERE content_id = ? AND locale = ? AND revision = ?',
+            [$id, $locale, $revision],
+        );
+        return $value === false ? null : $value;
+    }
+
+    public const COVER_TYPES = ['image/jpeg', 'image/png', 'image/gif', 'image/webp', 'image/avif'];
+
+    /** Immutable revision metadata, never a public access grant. */
+    public function cover(string $id, string $locale, int $revision): ?array
+    {
+        self::identity($id, $locale);
+        $row = $this->connection->fetchAssociative(
+            'SELECT u.id, d.original_name, d.mime_type, d.size
+             FROM symsvel_content_revision_covers r
+             JOIN symsvel_content_uploads u ON u.id = r.upload_id AND u.content_id = r.content_id AND u.locale = r.locale
+             JOIN symsvel_documents d ON d.id = u.document_id
+             WHERE r.content_id = ? AND r.locale = ? AND r.revision = ? AND d.visibility = ? AND d.state = ?',
+            [$id, $locale, $revision, 'private', 'ready'],
+        );
+        if ($row === false || !in_array($row['mime_type'], self::COVER_TYPES, true)) return null;
+        return ['id'=>$row['id'], 'originalName'=>$row['original_name'], 'mimeType'=>$row['mime_type'], 'size'=>(int)$row['size'], 'visibility'=>'private'];
+    }
+
+    private function insertCover(string $id, string $locale, int $revision, string $upload): void
+    {
+        if (!preg_match('/\A[0-9a-f]{32}\z/D', $upload) || !in_array($this->find($id)['kind'] ?? null, ['page','section'], true)) {
+            throw new \InvalidArgumentException('contents.documents.invalid');
+        }
+        $mime = $this->connection->fetchOne(
+            'SELECT d.mime_type FROM symsvel_content_uploads u JOIN symsvel_documents d ON d.id = u.document_id
+             WHERE u.id = ? AND u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ?',
+            [$upload, $id, $locale, 'private', 'ready'],
+        );
+        if (!in_array($mime, self::COVER_TYPES, true)) throw new \InvalidArgumentException('contents.documents.invalid');
+        $this->connection->insert('symsvel_content_revision_covers', [
+            'content_id'=>$id,'locale'=>$locale,'revision'=>$revision,'upload_id'=>$upload,
+        ]);
     }
 
     /** Internal revision metadata only, never an access grant. */

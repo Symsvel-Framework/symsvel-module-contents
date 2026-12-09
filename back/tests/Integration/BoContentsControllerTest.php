@@ -52,6 +52,7 @@ final class BoContentsControllerTest extends TestCase
     private ContentExposure $exposure;
     private LanguageCatalog $languages;
     private array $grants = [];
+    private SettingManager $settings;
     private BoAccessGate $gate;
 
     protected function setUp(): void
@@ -59,7 +60,7 @@ final class BoContentsControllerTest extends TestCase
         $this->connection = DatabaseFixture::connect();
         DatabaseFixture::migrate($this->connection);
         $this->repository = new ContentRepository($this->connection);
-        [$languages, , $this->languageDb] = $this->services();
+        [$languages, $this->settings, $this->languageDb] = $this->services();
         $languages->initializePrimary('fr');
         $languages->update('en', false, true);
         $gate = $this->createStub(BoAccessGate::class);
@@ -102,6 +103,32 @@ final class BoContentsControllerTest extends TestCase
         self::assertStringContainsString('<strong>world</strong>', $this->repository->published($id, 'en')['body']);
     }
 
+    public function testEditorialStructureApiUsesNativePermissionsAndPreservesLegacyList(): void
+    {
+        $root = $this->repository->create('section');
+        $request = self::request(['kind'=>'page','parent_id'=>$root]);
+        self::assertSame(403,$this->controller->create($request)->getStatusCode());
+        $this->grants = ['edit'];
+        $id = json_decode($this->controller->create($request)->getContent(),true)['data']['id'];
+        self::assertSame(403,$this->controller->structure(Request::create('/?kind=page&parent_id='.$root))->getStatusCode());
+        $this->grants = ['list'];
+        $data = json_decode($this->controller->structure(Request::create('/?kind=page&parent_id='.$root))->getContent(),true)['data'];
+        self::assertSame([$id],array_column($data['items'],'id'));
+        self::assertSame(2,$data['generation']);
+        $move = self::request(['generation'=>2,'parent_id'=>null,'before'=>null]);
+        self::assertSame(403,$this->controller->move($move,$id)->getStatusCode());
+        $detail = json_decode($this->controller->detail(Request::create('/'),$id)->getContent(),true)['data'];
+        self::assertSame($root,$detail['parent_id']);
+        self::assertSame([$root],array_column($detail['breadcrumbs'],'id'));
+        $this->grants = ['edit','list'];
+        self::assertSame(200,$this->controller->move($move,$id)->getStatusCode());
+        self::assertSame(409,$this->controller->move($move,$id)->getStatusCode());
+        self::assertSame(400,$this->controller->move(self::request(['generation'=>3,'parent_id'=>$id,'before'=>null]),$id)->getStatusCode());
+        $list = json_decode($this->controller->index(Request::create('/'))->getContent(),true)['data'];
+        self::assertContains($id,array_column($list,'id'));
+        self::assertArrayNotHasKey('parent_id',$list[0]);
+    }
+
     public function testExplicitExposureExactLanguageAndRevocation(): void
     {
         $id = $this->repository->create('page');
@@ -135,6 +162,98 @@ final class BoContentsControllerTest extends TestCase
         self::assertSame(404, $public->identity('front', 'fr', $id)->getStatusCode());
         self::assertNotNull($this->repository->published($id, 'fr'));
         self::assertSame([], $this->exposure->publicLinks('front', 'fr', [$id]));
+    }
+
+    public function testPublicHierarchyUsesOnlyExactPublishedLinksAndKeepsIndependentExposure(): void
+    {
+        $r = $this->repository;
+        $root = $r->create('section');
+        $sub = $r->create('section',null,$root);
+        $first = $r->create('page',null,$root);
+        $second = $r->create('page',null,$root);
+        $draft = $r->create('page',null,$root);
+        $hidden = $r->create('page',null,$root);
+        $wrongScope = $r->create('page',null,$root);
+        $wrongLocale = $r->create('page',null,$root);
+        foreach ([$root=>'Root',$sub=>'Sub',$first=>'First',$second=>'Second',$draft=>'Draft secret',$hidden=>'Hidden secret',$wrongScope=>'App only'] as $id=>$title) {
+            $r->addLocale($id,'fr','page-'.$id);
+            $r->saveDraft($id,'fr',0,$title,'<p>Text</p>');
+            if ($id !== $draft) $r->publish($id,'fr',1,1);
+            if ($id !== $hidden) $this->exposure->change($id,$id === $wrongScope ? 'app' : 'front','public',0);
+        }
+        $r->addLocale($wrongLocale,'en','other-language');
+        $r->saveDraft($wrongLocale,'en',0,'English secret','<p>Text</p>');
+        $r->publish($wrongLocale,'en',1,1);
+        $this->exposure->change($wrongLocale,'front','public',0);
+        $r->saveDraft($first,'fr',2,'Unpublished title','<p>New draft</p>');
+        $r->move($second,$root,$first,$r->structureGeneration());
+        $controller = new PublicContentsController($this->exposure);
+        $response = $controller->page('front','fr','page-'.$root);
+        self::assertSame(200,$response->getStatusCode());
+        $nav = json_decode($response->getContent(),true)['data']['navigation'];
+        self::assertNull($nav['parent']);
+        self::assertSame([$sub],array_column($nav['sections']['items'],'id'));
+        self::assertSame([$second,$first],array_column($nav['articles']['items'],'id'));
+        self::assertSame(['Second','First'],array_column($nav['articles']['items'],'title'));
+        self::assertNull($nav['articles']['next']);
+        foreach ([$draft,$hidden,$wrongScope,$wrongLocale] as $secret) self::assertStringNotContainsString($secret,$response->getContent());
+        $child = $controller->page('front','fr','page-'.$first);
+        self::assertSame($root,json_decode($child->getContent(),true)['data']['navigation']['parent']['id']);
+        self::assertSame(404,$controller->children(Request::create('/'),'app','fr',$root,'page')->getStatusCode());
+        self::assertSame(404,$controller->children(Request::create('/'),'front','fr',$first,'page')->getStatusCode());
+        self::assertSame(400,$controller->children(Request::create('/?offset=-1'),'front','fr',$root,'page')->getStatusCode());
+        $this->exposure->change($root,'front','hidden',1);
+        self::assertSame(404,$controller->children(Request::create('/'),'front','fr',$root,'page')->getStatusCode());
+        $child = $controller->page('front','fr','page-'.$first);
+        self::assertSame(200,$child->getStatusCode());
+        self::assertNull(json_decode($child->getContent(),true)['data']['navigation']['parent']);
+        self::assertSame([$first=>['title'=>'First','slug'=>'page-'.$first]],$this->exposure->publicLinks('front','fr',[$first]));
+    }
+
+    public function testAttachedArticleMenuEligibilityDoesNotChangeExposure(): void
+    {
+        $r=$this->repository;
+        $section=$r->create('section');
+        $article=$r->create('page');
+        $r->addLocale($article,'fr','menu-article');
+        $r->saveDraft($article,'fr',0,'Article','<p>Text</p>');
+        $r->publish($article,'fr',1,1);
+        $this->exposure->change($article,'front','public',0);
+        self::assertSame(['app'=>true,'front'=>true],$this->exposure->menuScopes($article));
+        $r->move($article,$section,null,$r->structureGeneration());
+        self::assertSame(['app'=>false,'front'=>false],$this->exposure->menuScopes($article));
+        self::assertTrue($this->exposure->settings($article)['front']['eligible']);
+        self::assertSame('Article',$this->exposure->byId('front','fr',$article)['title']);
+        self::assertSame([$article=>['title'=>'Article','slug'=>'menu-article']],$this->exposure->publicLinks('front','fr',[$article]));
+        self::assertSame(['app'=>true,'front'=>true],$this->exposure->menuScopes($section));
+        $r->move($article,null,null,$r->structureGeneration());
+        self::assertSame(['app'=>true,'front'=>true],$this->exposure->menuScopes($article));
+    }
+
+    public function testPublicChildPaginationIsBoundedAndOrdered(): void
+    {
+        $r=$this->repository;
+        $root=$r->create('section');
+        $r->addLocale($root,'fr','root-pagination');
+        $r->saveDraft($root,'fr',0,'Root','');
+        $r->publish($root,'fr',1,1);
+        $this->exposure->change($root,'front','public',0);
+        $ids=[];
+        for ($i=0;$i<52;$i++) {
+            $id=$r->create('page',null,$root);
+            $r->addLocale($id,'fr','child-'.$i);
+            $r->saveDraft($id,'fr',0,'Child '.$i,'');
+            $r->publish($id,'fr',1,1);
+            $this->exposure->change($id,'front','public',0);
+            $ids[]=$id;
+        }
+        $controller=new PublicContentsController($this->exposure);
+        $first=json_decode($controller->children(Request::create('/'),'front','fr',$root,'page')->getContent(),true)['data'];
+        $second=json_decode($controller->children(Request::create('/?offset=50'),'front','fr',$root,'page')->getContent(),true)['data'];
+        self::assertSame(array_slice($ids,0,50),array_column($first['items'],'id'));
+        self::assertSame(50,$first['next']);
+        self::assertSame(array_slice($ids,50),array_column($second['items'],'id'));
+        self::assertNull($second['next']);
     }
 
     public function testDeclaredScopeAndProviderRemovalFailClosed(): void
@@ -295,6 +414,76 @@ final class BoContentsControllerTest extends TestCase
         }
     }
 
+    public function testCoverIsAnImmutableExactRevisionImage(): void
+    {
+        $root = sys_get_temp_dir().'/symsvel-contents-cover-'.bin2hex(random_bytes(12));
+        mkdir($root,0700);
+        try {
+            $storage = new LocalStorageOperator($root);
+            $repository = new DocumentRepository($this->connection);
+            $service = new DocumentService($repository,$storage,new StorageUrlResolver('https://cdn.example.test'));
+            $editorial = new EditorialDocuments($this->connection,$this->repository,$service,new DocumentRecovery($repository,$storage));
+            $api = new ContentsDocumentsController($this->gate,$editorial,$this->exposure,new DocumentResponseFactory($service),$this->languages,new NullLogger());
+            $id = $this->repository->create('section');
+            $this->repository->addLocale($id,'fr','cover');
+            $this->repository->addLocale($id,'en','cover');
+            $other = $this->repository->create('page');
+            $this->repository->addLocale($other,'fr','other-cover');
+            $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/l8AAAAASUVORK5CYII=',true);
+            file_put_contents($root.'/cover.png',$png);
+            file_put_contents($root.'/text.txt','Not an image');
+            $cover = $editorial->upload($id,'fr',new UploadedFile($root.'/cover.png','cover.png','image/png',UPLOAD_ERR_OK,true));
+            $text = $editorial->upload($id,'fr',new UploadedFile($root.'/text.txt','text.txt','text/plain',UPLOAD_ERR_OK,true));
+            $this->grants = ['list','edit','publish'];
+            $draft = ['generation'=>0,'title'=>'Cover','body'=>'<p>Text</p>','seo_title'=>'','seo_description'=>'','cover_id'=>$cover];
+            self::assertSame(400,$this->controller->draft(self::request(array_replace($draft,['cover_id'=>$text])),$id,'fr')->getStatusCode());
+            self::assertSame(400,$this->controller->draft(self::request($draft),$other,'fr')->getStatusCode());
+            self::assertSame(400,$this->controller->draft(self::request($draft),$id,'en')->getStatusCode());
+            self::assertSame(0,$this->repository->state($id,'fr')['generation']);
+            self::assertSame(200,$this->controller->draft(self::request($draft),$id,'fr')->getStatusCode());
+            self::assertSame($cover,$this->repository->cover($id,'fr',1)['id']);
+            self::assertSame([],$this->repository->attachments($id,'fr',1));
+            self::assertSame($cover,json_decode($this->controller->revision(Request::create('/'),$id,'fr',1)->getContent(),true)['data']['cover_id']);
+            $this->exposure->change($id,'front','public',0);
+            self::assertSame(404,$api->publishedCover('front','fr',$id,1,$cover)->getStatusCode());
+            self::assertSame(200,$this->controller->publish(self::request(['generation'=>1,'draft_revision'=>1]),$id,'fr')->getStatusCode());
+            self::assertSame($cover,$this->exposure->byId('front','fr',$id)['cover']['id']);
+            self::assertSame(404,$api->publishedCover('app','fr',$id,1,$cover)->getStatusCode());
+            self::assertSame(404,$api->publishedCover('front','en',$id,1,$cover)->getStatusCode());
+            self::assertSame(404,$api->publishedCover('front','fr',$id,1,$text)->getStatusCode());
+            self::assertSame(404,$api->published('front','fr',$id,1,$cover)->getStatusCode());
+            $image=$api->publishedCover('front','fr',$id,1,$cover);
+            self::assertSame(200,$image->getStatusCode());
+            self::assertSame('image/png',$image->headers->get('Content-Type'));
+            self::assertSame('cross-origin',$image->headers->get('Cross-Origin-Resource-Policy'));
+            self::assertStringContainsString('no-store',$image->headers->get('Cache-Control'));
+            self::assertStringContainsString('inline',$image->headers->get('Content-Disposition'));
+            ob_start();
+            try {$image->sendContent();self::assertSame($png,ob_get_contents());}
+            finally {ob_end_clean();}
+            $withoutCover=$draft;unset($withoutCover['cover_id']);$withoutCover['generation']=2;
+            self::assertSame(200,$this->controller->draft(self::request($withoutCover),$id,'fr')->getStatusCode());
+            self::assertSame($cover,$this->repository->coverId($id,'fr',3));
+            self::assertSame(200,$this->controller->draft(self::request(array_replace($draft,['generation'=>3,'cover_id'=>null])),$id,'fr')->getStatusCode());
+            self::assertSame($cover,$this->exposure->byId('front','fr',$id)['cover']['id']);
+            self::assertNull($this->repository->coverId($id,'fr',4));
+            self::assertSame(200,$this->controller->publish(self::request(['generation'=>4,'draft_revision'=>4]),$id,'fr')->getStatusCode());
+            self::assertSame(404,$api->publishedCover('front','fr',$id,1,$cover)->getStatusCode());
+            self::assertSame(404,$api->publishedCover('front','fr',$id,4,$cover)->getStatusCode());
+            self::assertSame(200,$this->controller->restore(self::request(['generation'=>5,'revision'=>1]),$id,'fr')->getStatusCode());
+            self::assertSame($cover,$this->repository->coverId($id,'fr',6));
+            self::assertSame(200,$this->controller->publish(self::request(['generation'=>6,'draft_revision'=>6]),$id,'fr')->getStatusCode());
+            self::assertSame(200,$api->publishedCover('front','fr',$id,6,$cover)->getStatusCode());
+            self::assertSame(200,$this->controller->unpublish(self::request(['generation'=>7,'published_revision'=>6]),$id,'fr')->getStatusCode());
+            self::assertSame(404,$api->publishedCover('front','fr',$id,6,$cover)->getStatusCode());
+            self::assertSame($cover,$this->repository->coverId($id,'fr',1));
+        } finally {
+            $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST);
+            foreach ($iterator as $entry) { $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname()); }
+            rmdir($root);
+        }
+    }
+
     public function testDeclaredIdentityProvisionAndPublicResolutionNeverPublishImplicitly(): void
     {
         $provider = new class implements ContentDefinitionProvider {
@@ -326,6 +515,26 @@ final class BoContentsControllerTest extends TestCase
         self::assertNull($this->exposure->byKey('front','fr',$key));
         self::assertSame($id,$synchronizer->provision($key));
         self::assertSame('Privacy',$this->repository->published($id,'fr')['title']);
+    }
+
+    public function testEditorialContextUsesNativeSettingAndPermissions(): void
+    {
+        $request = Request::create('/');
+        self::assertSame(403,$this->controller->context($request,$this->settings)->getStatusCode());
+        $this->grants = ['list','edit'];
+        $context = json_decode($this->controller->context($request,$this->settings)->getContent(),true)['data'];
+        self::assertFalse($context['multilingual']);
+        self::assertTrue($context['canEdit']);
+        self::assertFalse($context['canPublish']);
+        self::assertSame(['fr'],array_column(array_values(array_filter($context['languages'],static fn(array $row):bool=>$row['primary'])),'iso_code'));
+        self::assertContains('en',array_column($context['languages'],'iso_code'));
+        $this->settings->set('languages.multilingual','1');
+        $this->settings->flush();
+        $this->grants = ['list','publish'];
+        $context = json_decode($this->controller->context($request,$this->settings)->getContent(),true)['data'];
+        self::assertTrue($context['multilingual']);
+        self::assertFalse($context['canEdit']);
+        self::assertTrue($context['canPublish']);
     }
 
     private static function request(array $data): Request

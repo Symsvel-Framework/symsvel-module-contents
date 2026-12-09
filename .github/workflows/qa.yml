@@ -80,13 +80,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Symsvel-Framework/symsvel-bo
-          ref: dev
+          ref: 26fd21dd2f369241b9c2e4b477515069a61cb0ca
           path: assembled
       - uses: actions/checkout@v4
         with:
           repository: Symsvel-Framework/symsvel-module-documents
           ref: v1.0.0
           path: documents-native
+      - uses: actions/checkout@v4
+        with:
+          repository: Symsvel-Framework/symsvel-module-menus
+          ref: 3ff7ff059467a719e9df3ebe3c6387e2ea1c85b3
+          path: menus-native
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
@@ -110,6 +115,17 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: assembled
       - run: npm run test:unit -- --run src/lib/modules/contents/editor.svelte.spec.ts
+        working-directory: assembled
+      - run: npm run build
+        working-directory: assembled
+        env:
+          PUBLIC_API_URL: https://api.example.test
+      - name: Assemble optional Menus selector
+        run: |
+          mkdir -p assembled/src/lib/modules/menus assembled/src/lib/translations/menus
+          cp menus-native/bo/src/lib/modules/menus/*.ts menus-native/bo/src/lib/modules/menus/*.svelte assembled/src/lib/modules/menus/
+          cp menus-native/bo/src/lib/translations/*.ts assembled/src/lib/translations/menus/
+      - run: npm run check
         working-directory: assembled
       - run: npm run build
         working-directory: assembled
@@ -140,12 +156,17 @@ jobs:
         run: |
           mkdir -p assembled/src/lib/modules/contents/routes assembled/src/lib/translations/contents 'assembled/src/routes/pages/[locale]/[slug]'
           cp "$SCOPE"/src/lib/modules/contents/* assembled/src/lib/modules/contents/
+          cp tests/svelte/public-cover.svelte.spec.ts assembled/src/lib/modules/contents/
           cp "$SCOPE"/src/lib/translations/*.ts assembled/src/lib/translations/contents/
           cp -R "$SCOPE"/src/routes/pages assembled/src/lib/modules/contents/routes/
           printf '<script lang="ts">import ModulePage from "#lib/modules/contents/routes/pages/[locale]/[slug]/+page.svelte";</script>\n<ModulePage />\n' > 'assembled/src/routes/pages/[locale]/[slug]/+page.svelte'
       - run: npm ci --no-audit --no-fund
         working-directory: assembled
       - run: npm run check
+        working-directory: assembled
+      - run: npx playwright install --with-deps chromium
+        working-directory: assembled
+      - run: npm run test:unit -- --run src/lib/modules/contents/public-cover.svelte.spec.ts
         working-directory: assembled
       - run: npm run build
         working-directory: assembled

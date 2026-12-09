@@ -13,6 +13,7 @@ use Symfony\Component\Routing\Attribute\Route;
 use SymSvel\Module\Acls\Access\BoAccessGate;
 use SymSvel\Module\Contents\Editorial\EditorialDocuments;
 use SymSvel\Module\Contents\Publication\ContentExposure;
+use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Documents\DocumentCreationException;
 use SymSvel\Module\Documents\Http\DocumentResponseFactory;
 use SymSvel\Module\Languages\Service\LanguageCatalog;
@@ -92,6 +93,26 @@ final readonly class ContentsDocumentsController
             return $this->responses->privateDownload($document->id);
         } catch (\RuntimeException $error) {
             $this->logger->warning('contents.documents.download_unavailable',['upload'=>$upload,'exception_class'=>$error::class]);
+            return self::fail(404);
+        }
+    }
+
+    #[Route('/apiopen/contents/{scope<app|front>}/{locale<[a-z]{2,4}>}/id/{id<[a-f0-9]{32}>}/revisions/{revision<\d+>}/cover/{upload<[a-f0-9]{32}>}', name: 'symsvel_contents_public_cover', methods: ['GET'])]
+    public function publishedCover(string $scope,string $locale,string $id,int $revision,string $upload): Response
+    {
+        $page = $this->exposure->byId($scope,$locale,$id);
+        if ($page === null || $page['revision'] !== $revision || ($page['cover']['id'] ?? null) !== $upload) {
+            return self::fail(404);
+        }
+        $document = $this->documents->ownedDocument($id,$locale,$upload);
+        if ($document === null || !in_array($document->mimeType,ContentRepository::COVER_TYPES,true)) return self::fail(404);
+        try {
+            $response = $this->responses->privatePreview($document->id);
+            // Only this already-public, exact-revision image may be embedded across origins.
+            $response->headers->set('Cross-Origin-Resource-Policy','cross-origin');
+            return $response;
+        } catch (\RuntimeException $error) {
+            $this->logger->warning('contents.documents.cover_unavailable',['upload'=>$upload,'exception_class'=>$error::class]);
             return self::fail(404);
         }
     }

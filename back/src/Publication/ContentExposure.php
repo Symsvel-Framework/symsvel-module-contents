@@ -44,6 +44,15 @@ final readonly class ContentExposure
         return $result;
     }
 
+    /** Menu membership eligibility is not public exposure. Existing links remain valid. */
+    public function menuScopes(string $id): array
+    {
+        $settings = $this->settings($id);
+        $entry = $this->repository->structureEntry($id);
+        $attached = $entry !== null && $entry['kind'] === 'page' && $entry['parent_id'] !== null;
+        return array_map(static fn (array $scope): bool => !$attached && $scope['eligible'] === true, $settings);
+    }
+
     public function change(string $id, string $scope, string $visibility, int $expected): int
     {
         if (!in_array($scope, ['app', 'front'], true)
@@ -141,6 +150,52 @@ final readonly class ContentExposure
         return $links;
     }
 
+    /** Navigation is presentation only: it never changes an identity's own exposure. */
+    public function navigation(string $scope, string $locale, array $page): array
+    {
+        $entry = $this->repository->structureEntry($page['id']);
+        $parent = $entry['parent_id'] ?? null;
+        $links = $parent === null ? [] : $this->publicLinks($scope, $locale, [$parent]);
+        return [
+            'parent' => isset($links[$parent]) ? ['id'=>$parent, 'kind'=>'section'] + $links[$parent] : null,
+            'sections' => $page['kind'] === 'section' ? $this->childPage($scope,$locale,$page['id'],'section',0) : null,
+            'articles' => $page['kind'] === 'section' ? $this->childPage($scope,$locale,$page['id'],'page',0) : null,
+        ];
+    }
+
+    /** Bounded public listing, never the BO draft-title catalogue. */
+    public function children(string $scope, string $locale, string $id, string $kind, int $offset): ?array
+    {
+        if (!in_array($kind,['section','page'],true) || $offset < 0 || $offset > 2147483597) return null;
+        $parent = $this->byId($scope,$locale,$id);
+        if ($parent === null || $parent['kind'] !== 'section') return null;
+        return $this->childPage($scope,$locale,$id,$kind,$offset);
+    }
+
+    private function childPage(string $scope,string $locale,string $parent,string $kind,int $offset): array
+    {
+        $query = $this->connection->createQueryBuilder()
+            ->select('c.id')->from('symsvel_content_positions','p')
+            ->innerJoin('p','symsvel_contents','c','c.id = p.content_id')
+            ->innerJoin('c','symsvel_content_exposure','e','e.content_id = c.id')
+            ->innerJoin('c','symsvel_content_locales','l','l.content_id = c.id')
+            ->innerJoin('l','symsvel_content_revisions','r','r.content_id = l.content_id AND r.locale = l.locale AND r.revision = l.published_revision')
+            ->where('p.parent_id = :parent AND c.kind = :kind AND c.content_key IS NULL AND e.scope = :scope AND e.visibility = :visibility AND l.locale = :locale')
+            ->setParameters(['parent'=>$parent,'kind'=>$kind,'scope'=>$scope,'visibility'=>'public','locale'=>$locale])
+            ->orderBy('p.sort_order','ASC')->addOrderBy('c.id','ASC')
+            ->setFirstResult($offset)->setMaxResults(51);
+        $ids = $query->executeQuery()->fetchFirstColumn();
+        $more = count($ids) > 50;
+        $ids = array_slice($ids,0,50);
+        // Reuse the exact-locale published link contract, including HTML safety checks.
+        $links = $this->publicLinks($scope,$locale,$ids);
+        $items = [];
+        foreach ($ids as $id) {
+            if (isset($links[$id])) $items[] = ['id'=>$id,'kind'=>$kind] + $links[$id];
+        }
+        return ['items'=>$items,'next'=>$more && $offset <= 2147483547 ? $offset+50 : null];
+    }
+
     private function resolve(string $scope, string $locale, string $column, string $value): ?array
     {
         if (!in_array($scope, ['app', 'front'], true)
@@ -171,6 +226,7 @@ final readonly class ContentExposure
             'revision' => (int) $row['revision'], 'title' => $row['title'], 'body' => $body,
             'seo_title' => $row['seo_title'], 'seo_description' => $row['seo_description'], 'faq_items' => $faq,
             'attachments' => $this->repository->attachments($row['id'], $locale, (int) $row['revision']),
+            'cover' => $this->repository->cover($row['id'], $locale, (int) $row['revision']),
         ];
     }
 
