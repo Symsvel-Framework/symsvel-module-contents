@@ -21,7 +21,9 @@ export type Structure = { generation:number; items:StructureEntry[]; next:string
 export type Detail = ContentIdentity & { parent_id:string|null; breadcrumbs:StructureEntry[]; structure_generation:number; locales: LocaleRow[]; exposure: Record<Scope, Exposure> };
 export type FaqItem = { question: string; answer: string };
 export type Attachment = { id:string; originalName:string; mimeType:string; size:number; visibility:'private' };
-export type Revision = { attachments: Attachment[]; faq_items: FaqItem[] | null; revision: number; title: string; body: string; seo_title: string; seo_description: string };
+export const coverTypes = ['image/jpeg','image/png','image/gif','image/webp','image/avif'] as const;
+export function isCoverImage(item: {mimeType:string}):boolean {return coverTypes.some(type=>type===item.mimeType);}
+export type Revision = { cover?:Attachment|null; cover_id?:string|null; attachments: Attachment[]; faq_items: FaqItem[] | null; revision: number; title: string; body: string; seo_title: string; seo_description: string };
 export type HistoryRow = { revision: number; title: string; created_at: string };
 export type Language = { iso_code: string; name: string; primary:boolean; active:boolean; pre_open:boolean };
 export type EditorialContext = { languages:Language[]; multilingual:boolean; canEdit:boolean; canPublish:boolean };

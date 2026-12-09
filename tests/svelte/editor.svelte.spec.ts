@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {editingLanguage,insertionBefore,type StructureEntry,type EditorialContext} from './presentation';
+import {editingLanguage,insertionBefore,isCoverImage,coverTypes,type StructureEntry,type EditorialContext} from './presentation';
 
 describe('editorial collection and language context',()=>{
   const context:EditorialContext={multilingual:false,canEdit:true,canPublish:true,languages:[{iso_code:'de',name:'Deutsch',primary:true,active:true,pre_open:false},{iso_code:'fr',name:'Français',primary:false,active:false,pre_open:true}]};
@@ -85,3 +85,10 @@ describe('rendered editorial destination',()=>{
     expect(onMove).toHaveBeenCalledExactlyOnceWith(null,12);
   });
 });
+
+ describe('cover selection',()=>{
+  it('accepts only the five supported raster MIME types, never SVG or PDF',()=>{
+    for(const mimeType of coverTypes)expect(isCoverImage({mimeType})).toBe(true);
+    for(const mimeType of ['image/svg+xml','application/pdf','text/plain','image/png; charset=utf-8',''])expect(isCoverImage({mimeType})).toBe(false);
+  });
+ });

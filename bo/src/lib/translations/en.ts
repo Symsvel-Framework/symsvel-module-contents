@@ -140,5 +140,12 @@ export default {
   "chooseDestination": "Choose destination",
   "destinationHint": "Browse to the target section, or choose root. Moving appends the content to the collection without changing its revisions.",
   "moveHere": "Move here",
-  "menuSaveSeparate": "Save menu memberships using their dedicated button. They are independent of the draft and language."
+  "menuSaveSeparate": "Save menu memberships using their dedicated button. They are independent of the draft and language.",
+  "cover": "Cover image",
+  "coverHint": "Optional, tied to the revision and language. Save and publish to make it visible.",
+  "noCover": "No cover.",
+  "coverUnavailable": "The referenced cover is unavailable.",
+  "chooseCover": "Choose an uploaded image",
+  "viewCover": "View cover",
+  "removeCover": "Remove cover"
 } as const;

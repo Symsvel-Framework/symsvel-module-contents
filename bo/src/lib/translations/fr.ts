@@ -140,5 +140,12 @@ export default {
   "chooseDestination": "Choisir la destination",
   "destinationHint": "Naviguez jusqu’à la rubrique cible, ou choisissez la racine. Le déplacement ajoute le contenu en fin de collection, sans modifier ses révisions.",
   "moveHere": "Déplacer ici",
-  "menuSaveSeparate": "Enregistrez les associations de menus avec leur bouton dédié. Elles sont indépendantes du brouillon et de la langue."
+  "menuSaveSeparate": "Enregistrez les associations de menus avec leur bouton dédié. Elles sont indépendantes du brouillon et de la langue.",
+  "cover": "Image de couverture",
+  "coverHint": "Facultative, liée à la révision et à la langue. Enregistrez puis publiez pour la rendre visible.",
+  "noCover": "Aucune couverture.",
+  "coverUnavailable": "La couverture référencée n’est plus disponible.",
+  "chooseCover": "Choisir une image déjà importée",
+  "viewCover": "Voir la couverture",
+  "removeCover": "Retirer la couverture"
 } as const;

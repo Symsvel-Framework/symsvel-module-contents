@@ -12,7 +12,7 @@
   import Button from '../../../../components/Button.svelte';
   import Alert from '../../../../components/Alert.svelte';
   import RichTextEditor from '../../../../components/RichTextEditor.svelte';
-  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, type Kind, type Scope, type Structure, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext } from '../../presentation';
+  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, type Kind, type Scope, type Structure, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext } from '../../presentation';
 
   const menuComponents=import.meta.glob<Component<{contentId:string|null;disabled?:boolean}>>('../../../menus/ContentMenuSelector.svelte',{eager:true,import:'default'});
   // A Vite glob can be empty even though its inferred index signature is non-optional.
@@ -35,11 +35,15 @@
   let unpublishPending = $state(false);
   let faqItems = $state<FaqItem[]>([]);
   let attached = $state<Attachment[]>([]);
+  let coverId = $state<string|null>(null);
+  let cover = $state<Attachment|null>(null);
+  const supportsCover = $derived(detail?.kind==='section'||detail?.kind==='page');
   let available = $state<Attachment[]>([]);
   let documentCursor = $state<string|null>(null);
   let previewDocument = $state<Attachment|null>(null);
   const maxDocumentBytes = 10*1024*1024;
-  const documentAccept = 'image/jpeg,image/png,image/gif,image/webp,image/avif,application/pdf,text/plain';
+  const coverAccept = coverTypes.join(',');
+  const documentAccept = coverAccept+',application/pdf,text/plain';
   const faqValid = $derived(faqItems.length > 0 && faqItems.every(item => item.question.trim() && item.answer.trim()));
   let form = $state({ title: '', body: '', seo_title: '', seo_description: '' });
   let exposureChoice = $state<Record<Scope, 'hidden' | 'public'>>({app:'hidden',front:'hidden'});
@@ -48,7 +52,7 @@
   let error = $state('');
   let notice = $state(false);
   const t = $derived((key: string) => label($uiLanguage, key));
-  const dirty = $derived(context.canEdit && current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? [])) || JSON.stringify(attached.map(item=>item.id)) !== JSON.stringify((saved?.attachments??[]).map(item=>item.id))));
+  const dirty = $derived(context.canEdit && current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? [])) || coverId !== (saved?.cover_id??null) || JSON.stringify(attached.map(item=>item.id)) !== JSON.stringify((saved?.attachments??[]).map(item=>item.id))));
 
   async function run(operation: () => Promise<void>): Promise<void> {
     if (busy) return;
@@ -130,7 +134,7 @@
   }
   async function selectLocale(row: LocaleRow|null) {
     // Clear the previous locale before awaiting: a failed load must not expose stale editable state.
-    current = null; saved = null; historyRows = []; inspected = null; restorePending = false; unpublishPending = false; faqItems = []; attached=[]; available=[]; documentCursor=null; previewDocument=null;
+    current = null; saved = null; historyRows = []; inspected = null; restorePending = false; unpublishPending = false; faqItems = []; attached=[]; coverId=null; cover=null; available=[]; documentCursor=null; previewDocument=null;
     form = { title:'', body:'', seo_title:'', seo_description:'' };
     if(!row)return;
     const revision = row.draft_revision ?? row.published_revision;
@@ -139,6 +143,8 @@
       form = { title:saved.title, body:saved.body, seo_title:saved.seo_title, seo_description:saved.seo_description };
       faqItems = (saved.faq_items ?? []).map(item=>({...item}));
       attached = (saved.attachments ?? []).map(item=>({...item}));
+      coverId=saved.cover_id??null;
+      cover=saved.cover??null;
     }
     current = row;
     await loadHistory();
@@ -170,14 +176,28 @@
     const candidate=available.find(doc=>doc.id===item.id);
     if(context.canEdit && candidate && attached.length<50 && !attached.some(doc=>doc.id===candidate.id))attached=[...attached,candidate];
   }
-  async function uploadDocument(file:File) {
-    if(busy||!context.canEdit||!detail||!current)throw new Error(errorKey(null));
+  function chooseCover(item:DocumentItem) {
+    const candidate=available.find(doc=>doc.id===item.id);
+    if(!context.canEdit||!supportsCover||!candidate||!isCoverImage(candidate))return;
+    if(previewDocument?.id===coverId)previewDocument=null;
+    cover=candidate;coverId=candidate.id;
+  }
+  function removeCover() {
+    if(!context.canEdit||!supportsCover)return;
+    if(previewDocument?.id===coverId)previewDocument=null;
+    cover=null;coverId=null;
+  }
+  async function uploadDocument(file:File,asCover=false) {
+    if(busy||!context.canEdit||!detail||!current||(asCover&&!supportsCover))throw new Error(errorKey(null));
     busy=true;error='';notice=false;
     try {
       const data=new FormData();data.append('file',file);
       const result=(await boApi<{data:Attachment}>(documentPath(detail.id,current.locale),{method:'POST',body:data})).data;
       available=[result,...available.filter(item=>item.id!==result.id)];
-      attach(result);
+      if(asCover){
+        if(!isCoverImage(result))throw new Error(errorKey(null));
+        chooseCover(result);
+      }else attach(result);
       // Refresh the first page to keep cursor ordering canonical.
       await loadDocuments();
     } catch(cause) {error=errorKey(cause);throw cause;}
@@ -238,7 +258,7 @@
     if (!detail || !current || !context.canEdit) return;
     const faq=detail.kind==='faq';
     const payload=faq?{generation:current.generation,title:form.title,items:faqItems,seo_title:form.seo_title,seo_description:form.seo_description}:{generation:current.generation,...form};
-    await boApi(`/apibo/contents/${detail.id}/${current.locale}/${faq?'faq-draft':'draft'}`, { method:'PUT', body:JSON.stringify({...payload,attachments:attached.map(item=>item.id)}) });
+    await boApi(`/apibo/contents/${detail.id}/${current.locale}/${faq?'faq-draft':'draft'}`, { method:'PUT', body:JSON.stringify({...payload,attachments:attached.map(item=>item.id),...(supportsCover?{cover_id:coverId}:{})}) });
     await reload(); notice = true;
   }
   async function publish() {
@@ -369,9 +389,24 @@
         <h2>{t('seo')}</h2>
         <label>{t('seoTitle')} <input bind:value={form.seo_title} maxlength="255" disabled={busy||!context.canEdit}/></label>
         <label>{t('seoDescription')} <textarea bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy||!context.canEdit}></textarea></label>
+        {#if supportsCover}
+          <section class="cover-field" aria-label={t('cover')}>
+            <h2>{t('cover')}</h2>
+            <p>{t('coverHint')}</p>
+            {#if cover}
+              <div class="entry"><span>{cover.originalName}</span><Button variant="secondary" disabled={busy} onclick={()=>preview(cover!)}>{t('viewCover')}</Button></div>
+            {:else if coverId}<Alert kind="error">{t('coverUnavailable')}</Alert>
+            {:else}<p>{t('noCover')}</p>{/if}
+            {#if coverId}<Button variant="secondary" disabled={busy||!context.canEdit} onclick={removeCover}>{t('removeCover')}</Button>{/if}
+            <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit} onUpload={file=>uploadDocument(file,true)}/>
+            <h3>{t('chooseCover')}</h3>
+            <DocumentSelector documents={available.filter(isCoverImage)} selectedId={coverId} language={$uiLanguage} disabled={busy||!context.canEdit} onSelect={chooseCover}/>
+            {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
+          </section>
+        {/if}
         <h2>{t('attachments')}</h2>
         <p>{t('attachHint')}</p>
-        <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={documentAccept} disabled={busy||!context.canEdit||attached.length>=50} onUpload={uploadDocument}/>
+        <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={documentAccept} disabled={busy||!context.canEdit||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
         <h3>{t('availableDocuments')}</h3>
         <DocumentSelector documents={available.filter(item=>!attached.some(doc=>doc.id===item.id))} language={$uiLanguage} disabled={busy||!context.canEdit||attached.length>=50} onSelect={attach}/>
         {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
@@ -386,12 +421,6 @@
             </div>
           </div>
         {/each}
-        {#if previewDocument}
-          {#key previewDocument.id}
-            <DocumentViewer document={previewDocument} language={$uiLanguage} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onDownload={downloadDocument}/>
-          {/key}
-          <Button variant="secondary" onclick={()=>previewDocument=null}>{t('closeDocument')}</Button>
-        {/if}
         {#if dirty}<p>{t('unsaved')}</p>{/if}
         <div class="actions"><Button disabled={busy || !context.canEdit || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || !context.canPublish || dirty || current.draft_revision === null} onclick={() => run(publish)}>{t('publish')}</Button></div>
         {#if current.published_revision !== null}
@@ -407,7 +436,7 @@
         {/if}
         <h2>{t('preview')}</h2>
         {#if saved}
-          <article class="preview"><h3>{saved.title}</h3><!-- Server-sanitized saved revision only. -->{@html saved.body}</article>
+          <article class="preview"><h3>{saved.title}</h3>{#if saved.cover}<p>{t('cover')}: {saved.cover.originalName} <Button variant="secondary" disabled={busy} onclick={()=>preview(saved!.cover!)}>{t('viewCover')}</Button></p>{/if}<!-- Server-sanitized saved revision only. -->{@html saved.body}</article>
         {:else}<p>{t('emptyRevision')}</p>{/if}
       </section>
       <section class="panel">
@@ -420,6 +449,7 @@
         {#if historyRows.length===50}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadHistory(historyRows[49].revision))}>{t('older')}</Button>{/if}
         {#if inspected}
           <article class="preview"><h3>{inspected.title}</h3>{@html inspected.body}
+            {#if inspected.cover}<p>{t('cover')}: {inspected.cover.originalName} <Button variant="secondary" disabled={busy} onclick={()=>preview(inspected!.cover!)}>{t('viewCover')}</Button></p>{/if}
             {#if inspected.attachments.length}<h4>{t('attachments')}</h4><ul>{#each inspected.attachments as item (item.id)}<li>{item.originalName}</li>{/each}</ul>{/if}
           </article>
           {#if restorePending}
@@ -430,6 +460,14 @@
           {/if}
         {/if}
       </section>
+      {#if previewDocument}<section class="panel">
+        {#if previewDocument}
+          {#key previewDocument.id}
+            <DocumentViewer document={previewDocument} language={$uiLanguage} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onDownload={downloadDocument}/>
+          {/key}
+          <Button variant="secondary" onclick={()=>previewDocument=null}>{t('closeDocument')}</Button>
+        {/if}
+      </section>{/if}
     {/if}
     {#if MenuSelector&&menuReadable&&!detail.content_key&&(detail.kind==='section'||(detail.kind==='page'&&detail.parent_id===null)||detail.kind==='legal')}
       <section class="panel">
@@ -463,5 +501,6 @@
   label { display:grid; gap:0.3rem; }
   input,select,textarea { padding:0.5rem; border:1px solid var(--bo-border); border-radius:6px; background:var(--bo-surface); color:var(--bo-text); min-width:0; }
   textarea { width:100%; box-sizing:border-box; }
+  .cover-field { display:grid; gap:0.75rem; border-block:1px solid var(--bo-border); padding-block:1rem; }
   .preview { overflow-wrap:anywhere; border:1px solid var(--bo-border); padding:1rem; }
 </style>
