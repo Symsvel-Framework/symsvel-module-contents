@@ -103,6 +103,64 @@ final class BoContentsControllerTest extends TestCase
         self::assertStringContainsString('<strong>world</strong>', $this->repository->published($id, 'en')['body']);
     }
 
+    public function testDirectPublicationRequiresBothPermissionsAndSanitizesPageAndFaq(): void
+    {
+        $id = $this->repository->create('page');
+        $this->repository->addLocale($id, 'en', 'direct');
+        $payload = ['generation' => 0, 'title' => 'Help', 'body' => '<p onclick="alert(1)">Hello</p>', 'seo_title' => '', 'seo_description' => ''];
+        foreach ([['edit'], ['publish']] as $grants) {
+            $this->grants = $grants;
+            self::assertSame(403, $this->controller->draft(self::request($payload), $id, 'en', true)->getStatusCode());
+            self::assertSame(0, $this->repository->state($id, 'en')['generation']);
+        }
+        $this->grants = ['edit', 'publish'];
+        $response = $this->controller->draft(self::request($payload), $id, 'en', true);
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame(['generation' => 2, 'draft_revision' => null, 'published_revision' => 1], json_decode($response->getContent(), true)['data']);
+        self::assertStringNotContainsString('onclick', $this->repository->published($id, 'en')['body']);
+        self::assertSame(409, $this->controller->draft(self::request($payload), $id, 'en', true)->getStatusCode());
+        $faq = $this->repository->create('faq');
+        $this->repository->addLocale($faq, 'en', 'direct-faq');
+        $response = $this->controller->faqDraft(self::request(['generation' => 0, 'title' => 'FAQ', 'items' => [['question' => 'Question?', 'answer' => 'Answer']], 'seo_title' => '', 'seo_description' => '']), $faq, 'en', true);
+        self::assertSame(200, $response->getStatusCode());
+        self::assertStringContainsString('Answer', $this->repository->published($faq, 'en')['body']);
+    }
+
+    public function testRevisionModeRequiresBothPermissionsAndExplicitCurrentConfirmation(): void
+    {
+        $id = $this->repository->create('legal');
+        $this->repository->addLocale($id, 'en', 'terms-versioned');
+        $enable = ['revision' => true, 'revision_generation' => 0];
+        foreach ([['edit'], ['publish']] as $grants) {
+            $this->grants = $grants;
+            self::assertSame(403, $this->controller->revisionMode(self::request($enable), $id)->getStatusCode());
+        }
+        $this->grants = ['edit', 'publish', 'list'];
+        self::assertSame(200, $this->controller->revisionMode(self::request($enable), $id)->getStatusCode());
+        $this->repository->saveAndPublish($id, 'en', 0, 'Terms', 'Text');
+        $detail = json_decode($this->controller->detail(Request::create('/'), $id)->getContent(), true)['data'];
+        self::assertTrue($detail['revision']);
+        self::assertSame(1, $detail['locales'][0]['official_version']);
+        self::assertTrue($detail['locales'][0]['has_official_versions']);
+        $disable = ['revision' => false, 'revision_generation' => $detail['revision_generation']];
+        self::assertSame(409, $this->controller->revisionMode(self::request($disable), $id)->getStatusCode());
+        self::assertSame(400, $this->controller->revisionMode(self::request($disable + ['confirm_disable' => 'true']), $id)->getStatusCode());
+        self::assertSame(200, $this->controller->revisionMode(self::request($disable + ['confirm_disable' => true]), $id)->getStatusCode());
+        $this->repository->saveAndPublish($id, 'en', 2, 'Ordinary', 'Unversioned text');
+        $detail = json_decode($this->controller->detail(Request::create('/'), $id)->getContent(), true)['data'];
+        self::assertFalse($detail['revision']);
+        self::assertNull($detail['locales'][0]['official_version']);
+        self::assertTrue($detail['locales'][0]['has_official_versions']);
+        $this->repository->addLocale($id, 'fr', 'terms-unversioned-fr');
+        $detail = json_decode($this->controller->detail(Request::create('/'), $id)->getContent(), true)['data'];
+        self::assertFalse($detail['locales'][1]['has_official_versions']);
+        $versions = $this->controller->officialVersions(Request::create('/'), $id, 'en');
+        self::assertSame(200, $versions->getStatusCode());
+        self::assertSame([1], array_column(json_decode($versions->getContent(), true)['data'], 'version_number'));
+        $this->grants = [];
+        self::assertSame(403, $this->controller->officialVersions(Request::create('/'), $id, 'en')->getStatusCode());
+    }
+
     public function testSlugPreviewUsesTheNativeGeneratorWithoutReservingAnIdentity(): void
     {
         $request=Request::create('/','GET',['locale'=>'fr','title'=>'Été à Paris']);
@@ -155,6 +213,48 @@ final class BoContentsControllerTest extends TestCase
         self::assertSame('ete-a-paris',array_column($this->repository->locales($id),'slug','locale')['fr']);
         self::assertSame(400,$this->controller->initialDraft(self::request(array_replace($body,['kind'=>'page','parent_id'=>str_repeat('f',32)])))->getStatusCode());
         self::assertCount(2,$this->repository->list());
+    }
+
+    public function testInitialPublicationAndVersionedCreationAreAtomicAndRequireBothPermissions(): void
+    {
+        $body=['kind'=>'legal','locale'=>'fr','title'=>'Conditions','body'=>'<p>Text</p>','seo_title'=>'','seo_description'=>''];
+        $this->grants=['edit'];
+        self::assertSame(403,$this->controller->initialDraft(self::request($body),true)->getStatusCode());
+        self::assertSame(403,$this->controller->initialDraft(self::request($body+['revision'=>true]))->getStatusCode());
+        self::assertSame(400,$this->controller->initialDraft(self::request($body+['revision'=>'true']))->getStatusCode());
+        self::assertSame([],$this->repository->list());
+        $this->grants=['edit','publish','list'];
+        self::assertSame(409,$this->controller->initialDraft(self::request(array_replace($body,['locale'=>'en'])),true)->getStatusCode());
+        self::assertSame(400,$this->controller->initialDraft(self::request(array_replace($body,['title'=>'','revision'=>true])),true)->getStatusCode());
+        self::assertSame([],$this->repository->list());
+        self::assertSame(0,$this->repository->structureGeneration());
+
+        $created=$this->controller->initialDraft(self::request($body+['revision'=>true]),true);
+        self::assertSame(201,$created->getStatusCode());
+        $data=json_decode($created->getContent(),true)['data'];
+        $id=$data['id'];
+        self::assertSame(2,$data['generation']);
+        self::assertNull($data['draft_revision']);
+        self::assertSame(1,$data['published_revision']);
+        self::assertTrue($this->repository->revisionMode($id)['revision']);
+        self::assertSame([1],array_column($this->repository->officialVersions($id,'fr'),'version_number'));
+
+        $translation=['title'=>'Terms','body'=>'<p>English</p>','seo_title'=>'','seo_description'=>''];
+        $this->grants=['edit'];
+        self::assertSame(403,$this->controller->translationDraft(self::request($translation),$id,'en',true)->getStatusCode());
+        self::assertCount(1,$this->repository->locales($id));
+        $this->grants=['edit','publish'];
+        self::assertSame(400,$this->controller->translationDraft(self::request($translation+['revision'=>false]),$id,'en',true)->getStatusCode());
+        self::assertSame(201,$this->controller->translationDraft(self::request($translation),$id,'en',true)->getStatusCode());
+        self::assertSame(409,$this->controller->translationDraft(self::request($translation),$id,'en',true)->getStatusCode());
+        self::assertSame([1],array_column($this->repository->officialVersions($id,'en'),'version_number'));
+
+        $draft=$this->controller->initialDraft(self::request($body+['revision'=>true]));
+        self::assertSame(201,$draft->getStatusCode());
+        $draftId=json_decode($draft->getContent(),true)['data']['id'];
+        self::assertTrue($this->repository->revisionMode($draftId)['revision']);
+        self::assertNull($this->repository->published($draftId,'fr'));
+        self::assertSame([],$this->repository->officialVersions($draftId,'fr'));
     }
 
     public function testEditorialStructureApiUsesNativePermissionsAndPreservesLegacyList(): void

@@ -16,7 +16,9 @@
         "symsvel_content_revision_covers",
         "symsvel_content_positions",
         "symsvel_content_structure",
-        "symsvel_content_trash"
+        "symsvel_content_trash",
+        "symsvel_content_official_versions",
+        "symsvel_content_acceptances"
     ],
     "components": {
         "back": "back",
@@ -40,6 +42,8 @@
         "symsvel_content_revision_covers",
         "symsvel_content_positions",
         "symsvel_content_structure",
-        "symsvel_content_trash"
+        "symsvel_content_trash",
+        "symsvel_content_official_versions",
+        "symsvel_content_acceptances"
     ]
 }

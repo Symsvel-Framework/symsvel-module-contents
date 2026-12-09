@@ -14,7 +14,7 @@
   import Alert from '../../../../components/Alert.svelte';
   import Modal from '../../../../components/Modal.svelte';
   import RichTextEditor from '../../../../components/RichTextEditor.svelte';
-  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, reorderAttachments, revisionMedia, type Kind, type Scope, type Structure, type StructureEntry, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext, type DeletionPlan, type TrashPage } from '../../presentation';
+  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, reorderAttachments, revisionMedia, publicationStatus, type Kind, type Scope, type Structure, type StructureEntry, type Definition, type Detail, type LocaleRow, type Revision, type OfficialVersion, type FaqItem, type Attachment, type EditorialContext, type DeletionPlan, type TrashPage } from '../../presentation';
 
   const menuComponents=import.meta.glob<Component<{contentId:string|null;disabled?:boolean}>>('../../../menus/ContentMenuSelector.svelte',{eager:true,import:'default'});
   // A Vite glob can be empty even though its inferred index signature is non-optional.
@@ -39,7 +39,11 @@
   const pendingLocale = $derived(current!==null&&current.slug==='');
   let saved = $state<Revision | null>(null);
   let historyOpen = $state(false);
-  let historyRows = $state<HistoryRow[]>([]);
+  let historyRows = $state<OfficialVersion[]>([]);
+  let disableRevisionOpen = $state(false);
+  const versioned = $derived(detail?.revision === true);
+  const historyAvailable = $derived(versioned || current?.has_official_versions === true || current?.official_version != null);
+  const publishTarget = $derived(current?.draft_revision ?? (versioned && current?.official_version == null ? current?.published_revision ?? null : null));
   let inspected = $state<Revision | null>(null);
   let restorePending = $state(false);
   let unpublishPending = $state(false);
@@ -88,6 +92,7 @@
   let notice = $state(false);
   const t = $derived((key: string) => label($uiLanguage, key));
   const dirty = $derived(context.canEdit && current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? [])) || coverId !== (saved?revisionMedia(saved).coverId:null) || JSON.stringify(attached.map(item=>item.id)) !== JSON.stringify((saved?revisionMedia(saved).attachments:[]).map(item=>item.id))));
+  const canChangeRevision = $derived(!moving && context.canEdit && context.canPublish && (newIdentity || (!dirty && typeof detail?.revision_generation === 'number')));
 
   async function run(operation: () => Promise<void>): Promise<void> {
     if (busy) return;
@@ -111,7 +116,7 @@
   }
   async function root(value:Kind|'declared'|'trash'=rootTab) {
     rootTab=value;
-    moving=false;historyOpen=false;
+    moving=false;historyOpen=false;disableRevisionOpen=false;
     detail=null;current=null;saved=null;detailTab='info';
     if(value==='declared')await loadDefinitions();else if(value==='trash')await loadTrash();else await list(value,null);
   }
@@ -192,7 +197,7 @@
   }
   async function selectLocale(row: LocaleRow|null) {
     // Clear the previous locale before awaiting: a failed load must not expose stale editable state.
-    current = null; saved = null; historyOpen=false; historyRows = []; inspected = null; restorePending = false; unpublishPending = false; faqItems = []; attached=[]; coverId=null; cover=null; available=[]; documentCursor=null; previewDocument=null;
+    current = null; saved = null; historyOpen=false; historyRows = []; disableRevisionOpen=false; inspected = null; restorePending = false; unpublishPending = false; faqItems = []; attached=[]; coverId=null; cover=null; available=[]; documentCursor=null; previewDocument=null;
     form = { title:'', body:'', seo_title:'', seo_description:'' };
     followSeoTitle=true;
     if(!row){
@@ -299,15 +304,32 @@
     document.body.append(link);
     try{link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
   }
+  async function changeRevisionMode(enabled:boolean,confirmDisable=false) {
+    if(!detail||!canChangeRevision||typeof detail.revision_generation!=='number'||enabled===versioned)return;
+    const result=await boApi<{data:{revision:boolean;revision_generation:number}}>(`/apibo/contents/${detail.id}/revision-mode`,{method:'PUT',body:JSON.stringify({revision:enabled,revision_generation:detail.revision_generation,...(!enabled?{confirm_disable:confirmDisable}:{})})});
+    detail={...detail,...result.data};
+    disableRevisionOpen=false;
+    closeHistory();
+    notice=true;
+  }
+  function toggleRevision(event:Event) {
+    const checkbox=event.currentTarget as HTMLInputElement;
+    const enabled=checkbox.checked;
+    if(!canChangeRevision||busy||enabled===versioned){checkbox.checked=versioned;return;}
+    if(newIdentity&&detail){detail={...detail,revision:enabled};return;}
+    checkbox.checked=versioned;
+    if(!enabled){disableRevisionOpen=true;return;}
+    void run(()=>changeRevisionMode(true));
+  }
   async function openHistory() {
-    if(!current||pendingLocale||newIdentity)return;
+    if(!current||pendingLocale||newIdentity||!historyAvailable)return;
     historyOpen=true;inspected=null;restorePending=false;historyRows=[];
     await loadHistory();
   }
   function closeHistory(){historyOpen=false;inspected=null;restorePending=false;}
   async function loadHistory(before: number | null = null) {
-    if (!detail || !current || pendingLocale) return;
-    const result = await boApi<{data:HistoryRow[]}>(`/apibo/contents/${detail.id}/${current.locale}/history` + (before === null ? '' : '?before=' + before));
+    if (!detail || !current || pendingLocale || !historyAvailable) return;
+    const result = await boApi<{data:OfficialVersion[]}>(`/apibo/contents/${detail.id}/${current.locale}/official-versions` + (before === null ? '' : '?before=' + before));
     historyRows = result.data;
   }
   async function inspect(revision: number) {
@@ -329,7 +351,7 @@
       sort_order:0,titles:form.title?{[editLocale]:form.title}:{}
     }]:[];
     editLocale=primary;setTranslationLanguage(primary);
-    detail={id:'',kind,content_key:null,parent_id:parent,breadcrumbs:ancestors,structure_generation:0,locales:[],
+    detail={id:'',kind,content_key:null,parent_id:parent,breadcrumbs:ancestors,structure_generation:0,revision:false,locales:[],
       exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}};
     exposureChoice={app:'hidden',front:'hidden'};
     detailTab='info';moving=false;
@@ -337,7 +359,7 @@
   }
   async function discardPending() {
     if(!pendingLocale)return;
-    if(dirty&&!window.confirm(t('discardPending')))return;
+    if((dirty||(newIdentity&&versioned))&&!window.confirm(t('discardPending')))return;
     if(newIdentity){await back();return;}
     const existing=detail?.locales.find(row=>row.locale===context.languages.find(language=>language.primary)?.iso_code)??detail?.locales[0];
     if(existing){editLocale=existing.locale;setTranslationLanguage(editLocale);await selectLocale(existing);}
@@ -350,29 +372,35 @@
     [copy[index],copy[next]]=[copy[next],copy[index]];
     faqItems=copy;
   }
-  async function save() {
+  async function save(directPublish=false) {
     if (!detail || !current || !context.canEdit) return;
     const faq=detail.kind==='faq';
     if(pendingLocale){
+      const endpoint=directPublish?'initial-publish':'initial-draft';
       const initial={...form,...(faq?{items:faqItems}:{})};
       if(newIdentity){
-        const result=(await boApi<{data:{id:string;locale:string}}>('/apibo/contents/initial-draft',{method:'POST',
-          body:JSON.stringify({...initial,kind:detail.kind,parent_id:detail.parent_id,locale:editLocale})})).data;
+        const result=(await boApi<{data:{id:string;locale:string}}>('/apibo/contents/'+endpoint,{method:'POST',
+          body:JSON.stringify({...initial,kind:detail.kind,parent_id:detail.parent_id,locale:editLocale,...(versioned?{revision:true}:{})})})).data;
         editLocale=result.locale;setTranslationLanguage(editLocale);
         await open(result.id);
       }else{
-        await boApi('/apibo/contents/'+detail.id+'/'+current.locale+'/initial-draft',{method:'POST',body:JSON.stringify(initial)});
+        await boApi('/apibo/contents/'+detail.id+'/'+current.locale+'/'+endpoint,{method:'POST',body:JSON.stringify(initial)});
         await open(detail.id);
       }
       notice=true;return;
     }
     const payload=faq?{generation:current.generation,title:form.title,items:faqItems,seo_title:form.seo_title,seo_description:form.seo_description}:{generation:current.generation,...form};
-    await boApi(`/apibo/contents/${detail.id}/${current.locale}/${faq?'faq-draft':'draft'}`, { method:'PUT', body:JSON.stringify({...payload,attachments:attached.map(item=>item.id),...(supportsCover?{cover_id:coverId}:{})}) });
+    await boApi(`/apibo/contents/${detail.id}/${current.locale}/${directPublish?(faq?'publish-faq-draft':'publish-draft'):(faq?'faq-draft':'draft')}`, { method:'PUT', body:JSON.stringify({...payload,attachments:attached.map(item=>item.id),...(supportsCover?{cover_id:coverId}:{})}) });
     await reload(); notice = true;
   }
   async function publish() {
-    if (!detail || !current || !context.canPublish || current.draft_revision === null || dirty) return;
-    await boApi(`/apibo/contents/${detail.id}/${current.locale}/publish`, { method:'POST', body:JSON.stringify({generation:current.generation,draft_revision:current.draft_revision}) });
+    if (!detail || !current || !context.canPublish) return;
+    if (dirty || pendingLocale) {
+      if (!context.canEdit || !form.title.trim() || (detail.kind==='faq' && !faqValid)) return;
+      await save(true); return;
+    }
+    if (publishTarget === null) return;
+    await boApi(`/apibo/contents/${detail.id}/${current.locale}/publish`, { method:'POST', body:JSON.stringify({generation:current.generation,draft_revision:publishTarget}) });
     await reload(); notice = true;
   }
   async function unpublish() {
@@ -458,7 +486,7 @@
           {#if !newIdentity&&!detail.content_key&&context.canEdit&&context.canPublish}
             <Button variant="danger" disabled={busy||dirty||moving} onclick={()=>run(beginDelete)}>{t('deleteContent')}</Button>
           {/if}
-          {#if current&&!pendingLocale&&detailTab==='info'}
+          {#if current&&!pendingLocale&&detailTab==='info'&&historyAvailable}
             <Button class="history-button" variant="secondary" aria-label={t('history')} title={t('history')} disabled={busy||moving} onclick={()=>run(openHistory)}>
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                 <path d="M3 12a9 9 0 1 1 3 6.7M3 12V6m0 6h6M12 7v5l3 2"/>
@@ -505,6 +533,20 @@
         {/if}
     <div class="form-grid">
       <aside class="form-sidebar">
+          <section class="panel" aria-label={t('revisionMode')}>
+            <label class="strategy"><input type="checkbox" checked={versioned} disabled={busy||!canChangeRevision} onchange={toggleRevision}/> {t('revisionMode')}</label>
+            <small>{t('revisionModeHint')}</small>
+          </section>
+        {#if !newIdentity}
+          <Modal open={disableRevisionOpen} title={t('disableRevisionTitle')} onClose={()=>{if(!busy)disableRevisionOpen=false;}}>
+            <p>{t('disableRevisionHint')}</p>
+            {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
+            <div class="actions">
+              <Button variant="danger" disabled={busy||!canChangeRevision} onclick={()=>run(()=>changeRevisionMode(false,true))}>{t('confirmDisableRevision')}</Button>
+              <Button variant="secondary" disabled={busy} onclick={()=>disableRevisionOpen=false}>{t('cancel')}</Button>
+            </div>
+          </Modal>
+        {/if}
         {#if !detail.content_key&&(detail.kind==='page'||detail.kind==='section')&&!newIdentity}
           <section class="panel" aria-label={t('location')}>
             <h2>{t('location')}</h2>
@@ -564,7 +606,7 @@
         {#if pendingLocale}
           <p>{t(newIdentity?'primaryVersion':'newTranslation')}: <strong>{context.languages.find(row=>row.iso_code===editLocale)?.name??editLocale}</strong></p>
         {:else}
-          <div class="actions"><strong>{t('draft')}: {current.draft_revision ?? '–'} · {t('published')}: {current.published_revision ?? t('notPublished')}</strong><Button variant="secondary" disabled={busy||dirty} onclick={() => run(reload)}>{t('reload')}</Button></div>
+          <div class="actions"><strong>{publicationStatus($uiLanguage,current,versioned)}</strong><Button variant="secondary" disabled={busy||dirty} onclick={() => run(reload)}>{t('reload')}</Button></div>
         {/if}
         <h2>{t('sectionTab.info')}</h2>
         <label>{t('titleField')} <input value={form.title} oninput={event=>changeTitle(event.currentTarget.value)} disabled={busy||!context.canEdit} maxlength="255"/></label>
@@ -617,7 +659,7 @@
           {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
         </div>
         {#if dirty}<p>{t('unsaved')}</p>{/if}
-        <div class="actions"><Button disabled={busy || !context.canEdit || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || !context.canPublish || dirty || current.draft_revision === null} onclick={() => run(publish)}>{t('publish')}</Button></div>
+        <div class="actions"><Button disabled={busy || !context.canEdit || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || !context.canPublish || ((dirty||pendingLocale) ? (!context.canEdit || !form.title.trim() || (detail.kind==='faq' && !faqValid)) : publishTarget === null)} onclick={() => run(publish)}>{t('publish')}</Button></div>
         {#if current.published_revision !== null}
           {#if unpublishPending}
             <p>{t('unpublishHint')}</p>
@@ -635,15 +677,16 @@
       </div>
     </div>
     {#if current&&!pendingLocale}
+      {#if historyAvailable}
       <Modal open={historyOpen} title={t('history')} placement="right" onClose={closeHistory}>
         <div class="history-panel">
         {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
         <Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadHistory())}>{t('refresh')}</Button>
         {#if busy&&historyRows.length===0}<p role="status">{t('loading')}</p>{:else if historyRows.length===0}<p>{t('noHistory')}</p>{/if}
-        {#each historyRows as row (row.revision)}
-          <div class="entry"><span>{t('revision')} {row.revision} · {row.title} · {row.created_at}</span><Button variant="secondary" disabled={busy} onclick={()=>run(()=>inspect(row.revision))}>{t('inspect')}</Button></div>
+        {#each historyRows as row (row.version_number)}
+          <div class="entry"><span>{t('officialVersion')} {row.version_number} · {row.published_at} UTC</span><Button variant="secondary" disabled={busy} onclick={()=>run(()=>inspect(row.revision))}>{t('inspect')}</Button></div>
         {/each}
-        {#if historyRows.length===50}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadHistory(historyRows[49].revision))}>{t('older')}</Button>{/if}
+        {#if historyRows.length===50}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadHistory(historyRows[49].version_number))}>{t('older')}</Button>{/if}
         {#if inspected}
           <article class="preview"><h3>{inspected.title}</h3>{@html inspected.body}
             {#if inspected.cover}<p>{t('cover')}: {inspected.cover.originalName} <Button variant="secondary" disabled={busy} onclick={()=>preview(inspected!.cover!)}>{t('viewCover')}</Button></p>{/if}
@@ -658,6 +701,7 @@
         {/if}
         </div>
       </Modal>
+      {/if}
       <Modal open={previewDocument!==null} title={t('viewDocument')} onClose={()=>previewDocument=null}>
         {#if previewDocument}
           {#key previewDocument.id}
@@ -685,7 +729,7 @@
   .media-content {padding-top:.75rem;}
   @media(max-width:850px) { .form-grid { grid-template-columns: minmax(0,1fr); } .form-main { grid-row:1; } }
   .panel { display:grid; gap:.75rem; padding:1rem; border:1px solid var(--bo-border); border-radius:12px; background:var(--bo-surface); }
-  .panel h2,.panel h3,.panel p { margin-block:0; }
+  .panel h2,.panel p { margin-block:0; }
   .tabs { gap:0.5rem; }
   .breadcrumbs { font-size:0.9rem; }
   .actions,.entry { display:flex; flex-wrap:wrap; align-items:center; gap:0.75rem; }

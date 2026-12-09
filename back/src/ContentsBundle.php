@@ -6,6 +6,12 @@ namespace SymSvel\Module\Contents;
 
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use SymSvel\Module\Contents\Controller\BoContentsController;
+use SymSvel\Module\Contents\Acceptance\ContentAcceptance;
+use SymSvel\Module\Contents\Acceptance\AuthAcceptanceSubject;
+use SymSvel\Module\Contents\Controller\AppAcceptanceController;
+use SymSvel\Module\Auth\Identity\RequestPrincipalResolver;
+use Symfony\Component\DependencyInjection\Reference;
+use Symfony\Component\DependencyInjection\ContainerInterface;
 use SymSvel\Module\Contents\Controller\ContentsDocumentsController;
 use SymSvel\Module\Contents\Controller\PublicContentsController;
 use SymSvel\Module\Contents\Publication\ContentExposure;
@@ -24,6 +30,15 @@ final class ContentsBundle extends AbstractBundle
     public function loadExtension(array $config, ContainerConfigurator $container, ContainerBuilder $builder): void
     {
         $builder->register(ContentRepository::class)->setAutowired(true);
+        $builder->register(ContentAcceptance::class)->setAutowired(true);
+        $appAcceptances = $builder->register(AppAcceptanceController::class)->setAutowired(true)->addTag('controller.service_arguments');
+        if (interface_exists(RequestPrincipalResolver::class)) {
+            $builder->register(AuthAcceptanceSubject::class)->setAutowired(true)
+                ->setArgument('$principals', new Reference(RequestPrincipalResolver::class, ContainerInterface::NULL_ON_INVALID_REFERENCE));
+            $appAcceptances->setArgument('$subjects', new Reference(AuthAcceptanceSubject::class));
+        } else {
+            $appAcceptances->setArgument('$subjects', null);
+        }
         $builder->register(EditorialHtml::class);
         $builder->register(EditorialDocuments::class)->setAutowired(true);
         $builder->register(ContentsDocumentsController::class)->setAutowired(true)->addTag('controller.service_arguments');

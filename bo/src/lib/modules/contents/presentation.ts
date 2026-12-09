@@ -15,17 +15,18 @@ export function contentTitle(locale:string|null,content:ContentIdentity,language
 }
 export type Definition = {key:string;kind:Kind;scopes:string[];labelKey:string;id:string|null};
 export function definitionLabel(language:string|null,definition:Definition):string {return generatedTranslation(language,definition.labelKey)??definition.key;}
-export type LocaleRow = { locale: string; slug: string; generation: number; draft_revision: number | null; published_revision: number | null };
+export type LocaleRow = { locale: string; slug: string; generation: number; draft_revision: number | null; published_revision: number | null; official_version?: number | null; has_official_versions?: boolean };
 export type Exposure = { visibility: 'hidden' | 'public'; generation: number; eligible: boolean };
 export type StructureEntry = ContentIdentity & { parent_id:string|null; sort_order:number };
 export type Structure = { generation:number; items:StructureEntry[]; next:string|null };
-export type Detail = ContentIdentity & { parent_id:string|null; breadcrumbs:StructureEntry[]; structure_generation:number; child_counts?:{section:number;page:number}; locales: LocaleRow[]; exposure: Record<Scope, Exposure> };
+export type Detail = ContentIdentity & { parent_id:string|null; breadcrumbs:StructureEntry[]; structure_generation:number; child_counts?:{section:number;page:number}; revision?:boolean; revision_generation?:number; locales: LocaleRow[]; exposure: Record<Scope, Exposure> };
 export type FaqItem = { question: string; answer: string };
 export type Attachment = { id:string; originalName:string; mimeType:string; size:number; visibility:'private' };
 export const coverTypes = ['image/jpeg','image/png','image/gif','image/webp','image/avif'] as const;
 export function isCoverImage(item: {mimeType:string}):boolean {return coverTypes.some(type=>type===item.mimeType);}
 export type Revision = { cover?:Attachment|null; cover_id?:string|null; attachments: Attachment[]; faq_items: FaqItem[] | null; revision: number; title: string; body: string; seo_title: string; seo_description: string };
 export type HistoryRow = { revision: number; title: string; created_at: string };
+export type OfficialVersion = { version_number: number; revision: number; published_at: string };
 export type Language = { iso_code: string; name: string; primary:boolean; active:boolean; pre_open:boolean };
 export type EditorialContext = { languages:Language[]; multilingual:boolean; canEdit:boolean; canPublish:boolean };
 export function editingLanguage(context:EditorialContext, candidate:string|null, ui:string|null):string {
@@ -52,6 +53,16 @@ export function label(language: string | null, key: string): string {
   };
   return generatedTranslation(language,'bo.contents.'+key)??lookup(catalogues[language?.toLowerCase().split(/[-_]/)[0]??''])??lookup(en)??key;
 }
+/** User-facing publication state, without technical revision identifiers. */
+export function publicationStatus(language: string | null, row: LocaleRow, versioned: boolean): string {
+  const parts = [label(language, row.published_revision === null ? 'notPublished' : 'published')];
+  if (versioned && row.published_revision !== null) {
+    parts.push(row.official_version == null ? label(language, 'noOfficialVersion') : `${label(language, 'officialVersion')} ${row.official_version}`);
+  }
+  if (row.draft_revision !== null) parts.push(label(language, 'draft'));
+  return parts.join(' · ');
+}
+
 export function errorKey(error: unknown): string {
   if (error instanceof ApiError) {
     const keys: Record<number, string> = {400:'invalid_request',401:'unauthorized',403:'forbidden',404:'not_found',409:'conflict'};

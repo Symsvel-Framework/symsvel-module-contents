@@ -16,6 +16,15 @@ jobs:
           coverage: none
       - run: composer install --no-interaction --prefer-dist
       - run: composer qa
+      - uses: actions/checkout@v4
+        with:
+          repository: Symsvel-Framework/symsvel-module-auth
+          ref: 0fe127762eca370870f5e848884dca0b6bdbcc52
+          path: auth-native
+      - name: Qualify native Auth acceptance adapter
+        env:
+          SYMSVEL_CONTENTS_NATIVE_AUTH: ${{ github.workspace }}/auth-native
+        run: vendor/bin/phpunit -c back/phpunit.xml.dist back/tests/Qualification/NativeAuthAcceptanceTest.php
 
   database-matrix:
     runs-on: ubuntu-24.04
@@ -157,6 +166,7 @@ jobs:
           mkdir -p assembled/src/lib/modules/contents/routes assembled/src/lib/translations/contents 'assembled/src/routes/pages/[locale]/[slug]'
           cp "$SCOPE"/src/lib/modules/contents/* assembled/src/lib/modules/contents/
           cp tests/svelte/public-cover.svelte.spec.ts assembled/src/lib/modules/contents/
+          if [ "$SCOPE" = app ]; then cp tests/svelte/profile-acceptances.svelte.spec.ts assembled/src/lib/modules/contents/; fi
           cp "$SCOPE"/src/lib/translations/*.ts assembled/src/lib/translations/contents/
           cp -R "$SCOPE"/src/routes/pages assembled/src/lib/modules/contents/routes/
           printf '<script lang="ts">import ModulePage from "#lib/modules/contents/routes/pages/[locale]/[slug]/+page.svelte";</script>\n<ModulePage />\n' > 'assembled/src/routes/pages/[locale]/[slug]/+page.svelte'
@@ -167,6 +177,9 @@ jobs:
       - run: npx playwright install --with-deps chromium
         working-directory: assembled
       - run: npm run test:unit -- --run src/lib/modules/contents/public-cover.svelte.spec.ts
+        working-directory: assembled
+      - if: matrix.scope == 'app'
+        run: npm run test:unit -- --run src/lib/modules/contents/profile-acceptances.svelte.spec.ts
         working-directory: assembled
       - run: npm run build
         working-directory: assembled

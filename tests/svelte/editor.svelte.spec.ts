@@ -1,7 +1,31 @@
 import { describe, it, expect } from 'vitest';
-import {revisionMedia,contentTitle,editingLanguage,insertionBefore,isCoverImage,coverTypes,reorderAttachments,type Attachment,type StructureEntry,type EditorialContext} from './presentation';
+import {revisionMedia,contentTitle,editingLanguage,insertionBefore,isCoverImage,coverTypes,reorderAttachments,label,publicationStatus,type Attachment,type StructureEntry,type EditorialContext} from './presentation';
 
 describe('editorial collection and language context',()=>{
+  it('formats the publication status without technical revision numbers',()=>{
+    const row={locale:'en',slug:'terms',generation:8,published_revision:5,draft_revision:null,official_version:1};
+    expect(publicationStatus('en',row,true)).toBe('Published · Version 1');
+    expect(publicationStatus('fr',row,true)).toBe('Publié · Version 1');
+    expect(publicationStatus('xx',row,true)).toBe('Published · Version 1');
+    expect(publicationStatus('en',row,false)).toBe('Published');
+    expect(publicationStatus('en',{...row,draft_revision:7},true)).toBe('Published · Version 1 · Draft');
+    expect(publicationStatus('en',{...row,published_revision:null,official_version:null,draft_revision:7},true)).toBe('Not published · Draft');
+    expect(publicationStatus('en',{...row,official_version:null},true)).toBe('Published · No official version yet');
+  });
+  it('uses the direct publication wording in French, English and the English fallback',()=>{
+    expect(label('fr','publish')).toBe('Publier');
+    expect(label('en','publish')).toBe('Publish');
+    expect(label('xx','publish')).toBe('Publish');
+    expect(label('fr','unsaved')).toBe('Vous avez des modifications non enregistrées.');
+    expect(label('en','unsaved')).toBe('You have unsaved changes.');
+    expect(label('xx','unsaved')).toBe('You have unsaved changes.');
+    expect(label('fr','revisionMode')).toBe('Versionnement');
+    expect(label('en','revisionMode')).toBe('Versioning');
+    expect(label('xx','revisionMode')).toBe('Versioning');
+    for(const key of ['disableRevisionTitle','disableRevisionHint','confirmDisableRevision','officialVersion','noOfficialVersion']){
+      expect(label('fr',key)).not.toBe(key);expect(label('en',key)).not.toBe(key);expect(label('xx',key)).toBe(label('en',key));
+    }
+  });
   const context:EditorialContext={multilingual:false,canEdit:true,canPublish:true,languages:[{iso_code:'de',name:'Deutsch',primary:true,active:true,pre_open:false},{iso_code:'fr',name:'Français',primary:false,active:false,pre_open:true}]};
   it('uses the configured primary in monolingual mode without a hardcoded editorial fallback',()=>{
     expect(editingLanguage(context,'fr','fr')).toBe('de');
@@ -143,15 +167,24 @@ describe('actual BO cover form',()=>{
     let cover_id:string|null=null;
     let gallery=[image,second];
     let generation=1;
+    let publishedRevision:number|null=null;
+    let title='Section A';
     const api=vi.mocked(boApi);
     api.mockReset();
     api.mockImplementation(async (path,init)=>{
       if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'en',name:'English',primary:true,active:true,pre_open:false}],multilingual:false,canEdit:true,canPublish:true}};
       if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:1,items:[identity],next:null}};
-      if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,child_counts:{section:3,page:12},locales:[{locale:'en',slug:'section-a',generation,draft_revision:generation,published_revision:null}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
-      if(path.includes('/revisions/'))return {data:{revision:generation,title:'Section A',body:'<p>Text</p>',seo_title:'',seo_description:'',faq_items:null,attachments:gallery,cover_id,cover:cover_id===image.id?image:cover_id===second.id?second:null}};
+      if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,child_counts:{section:3,page:12},locales:[{locale:'en',slug:'section-a',generation,draft_revision:publishedRevision===null?generation:null,published_revision:publishedRevision}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
+      if(path.includes('/revisions/'))return {data:{revision:publishedRevision??generation,title,body:'<p>Text</p>',seo_title:'',seo_description:'',faq_items:null,attachments:gallery,cover_id,cover:cover_id===image.id?image:cover_id===second.id?second:null}};
       if(path.endsWith('/history'))return {data:[]};
       if(path.endsWith('/documents'))return {data:[image,second,pdf]};
+      if(path.endsWith('/publish-draft')&&init?.method==='PUT'){
+        const body=JSON.parse(String(init.body));
+        expect(body.generation).toBe(generation);
+        title=body.title;
+        publishedRevision=generation+1;generation+=2;
+        return {data:{generation,draft_revision:null,published_revision:publishedRevision}};
+      }
       if(path.endsWith('/draft')&&init?.method==='PUT'){
         const body=JSON.parse(String(init.body));
         cover_id=body.cover_id;gallery=body.attachments.map((upload:string)=>[image,second].find(row=>row.id===upload)!);generation++;
@@ -198,16 +231,77 @@ describe('actual BO cover form',()=>{
     await screen.getByRole('button',{name:'Save draft'}).click();
     await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
     expect(cover_id).toBeNull();
+    await screen.getByRole('textbox',{name:'Title',exact:true}).fill('Updated section');
+    await expect.element(screen.getByRole('button',{name:'Publish',exact:true})).toBeEnabled();
+    await screen.getByRole('button',{name:'Publish',exact:true}).click();
+    await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
+    expect(publishedRevision).not.toBeNull();
+    const direct=api.mock.calls.filter(([path,init])=>path.endsWith('/publish-draft')&&init?.method==='PUT');
+    expect(direct).toHaveLength(1);
+    expect(JSON.parse(String(direct[0][1]?.body)).title).toBe('Updated section');
+    expect(api.mock.calls.filter(([path,init])=>path.endsWith('/draft')&&init?.method==='PUT')).toHaveLength(2);
+    expect(api.mock.calls.some(([path])=>path.endsWith('/publish'))).toBe(false);
   });
 });
 
 
 describe('direct editorial creation and contextual history',()=>{
+  it('publishes a new versioned identity in one request and does not create it on checkbox change',async()=>{
+    setUiLanguage('en');setTranslationLanguage('en');
+    const api=vi.mocked(boApi);api.mockReset();
+    const id='e'.repeat(32);
+    let created=false;
+    let versioned=true;
+    const identity={id,kind:'section',content_key:null,parent_id:null,sort_order:0,titles:{en:'New terms'}};
+    api.mockImplementation(async(path,init)=>{
+      if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'en',name:'English',primary:true,active:true,pre_open:false}],multilingual:false,canEdit:true,canPublish:true}};
+      if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:created?1:0,items:created?[identity]:[],next:null}};
+      if(path.startsWith('/apibo/contents/slug-preview?'))return {data:{slug:'new-terms'}};
+      if(path==='/apibo/contents/initial-publish'){
+        created=true;return {data:{id,locale:'en',slug:'new-terms',generation:2,draft_revision:null,published_revision:1}};
+      }
+      if(path==='/apibo/contents/'+id)return {data:{...identity,revision:versioned,revision_generation:2,breadcrumbs:[],structure_generation:1,locales:[{locale:'en',slug:'new-terms',generation:2,draft_revision:null,published_revision:1,official_version:1,has_official_versions:true}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
+      if(path.endsWith('/revision-mode')&&init?.method==='PUT'){
+        versioned=false;return {data:{revision:false,revision_generation:3}};
+      }
+      if(path.endsWith('/official-versions'))return {data:[{version_number:1,revision:1,published_at:'2026-12-09 16:00:00'}]};
+      if(path.includes('/revisions/'))return {data:{revision:1,title:'New terms',body:'',seo_title:'New terms',seo_description:'',faq_items:null,attachments:[],cover_id:null,cover:null}};
+      if(path.endsWith('/documents'))return {data:[]};
+      throw new Error('Unexpected request: '+path);
+    });
+    const screen=render(ContentsPage);
+    await screen.getByRole('button',{name:'Create section',exact:true}).click();
+    const mode=screen.getByRole('checkbox',{name:'Versioning',exact:true});
+    await expect.element(mode).not.toBeChecked();
+    await mode.click();
+    await expect.element(mode).toBeChecked();
+    await mode.click();
+    await expect.element(mode).not.toBeChecked();
+    await mode.click();
+    await screen.getByRole('textbox',{name:'Title',exact:true}).fill('New terms');
+    expect(api.mock.calls.some(([,init])=>init?.method==='POST'||init?.method==='PUT')).toBe(false);
+    await expect.element(mode).toBeChecked();
+    await screen.getByRole('button',{name:'Publish',exact:true}).click();
+    await expect.poll(()=>api.mock.calls.filter(([,init])=>init?.method==='POST'||init?.method==='PUT').map(([path])=>path)).toEqual(['/apibo/contents/initial-publish']);
+    const request=api.mock.calls.find(([path])=>path==='/apibo/contents/initial-publish');
+    expect(request?.[1]?.method).toBe('POST');
+    expect(JSON.parse(String(request?.[1]?.body))).toEqual({kind:'section',parent_id:null,locale:'en',title:'New terms',body:'',seo_title:'New terms',seo_description:'',revision:true});
+    expect(created).toBe(true);
+    await expect.element(screen.getByText('Published · Version 1',{exact:true})).toBeVisible();
+    await mode.click();
+    await screen.getByRole('dialog',{name:'Disable versioning?'}).getByRole('button',{name:'Disable versioning',exact:true}).click();
+    await expect.element(mode).not.toBeChecked();
+    await screen.getByRole('button',{name:'Version history'}).click();
+    await expect.element(screen.getByRole('dialog',{name:'Version history'})).toBeVisible();
+    await expect.element(screen.getByText('Version 1 · 2026-12-09 16:00:00 UTC',{exact:true})).toBeVisible();
+  });
   it('opens the full form in the configured primary and reserves nothing until first save',async()=>{
     setUiLanguage('en');setTranslationLanguage('en');
     const api=vi.mocked(boApi);api.mockReset();
     const id='d'.repeat(32);
     let created=false;
+    let versioned=false;
+    let revisionGeneration=0;
     const identity={id,kind:'section',content_key:null,parent_id:null,sort_order:0,titles:{fr:'Nouvelle rubrique'}};
     api.mockImplementation(async(path,init)=>{
       if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'fr',name:'Français',primary:true,active:true,pre_open:false},{iso_code:'en',name:'English',primary:false,active:true,pre_open:false}],multilingual:true,canEdit:true,canPublish:true}};
@@ -222,10 +316,17 @@ describe('direct editorial creation and contextual history',()=>{
         expect(JSON.parse(String(init?.body))).toEqual({kind:'section',parent_id:null,locale:'fr',title:'Nouvelle rubrique',body:'',seo_title:'Titre personnalisé',seo_description:''});
         created=true;return {data:{id,locale:'fr',slug:'nouvelle-rubrique-duplicate',generation:1,draft_revision:1}};
       }
-      if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,locales:[{locale:'fr',slug:'nouvelle-rubrique-duplicate',generation:1,draft_revision:1,published_revision:null}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
+      if(path==='/apibo/contents/'+id)return {data:{...identity,revision:versioned,revision_generation:revisionGeneration,breadcrumbs:[],structure_generation:1,locales:[{locale:'fr',slug:'nouvelle-rubrique-duplicate',generation:1,draft_revision:1,published_revision:null}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
       if(path.includes('/revisions/'))return {data:{revision:1,title:'Nouvelle rubrique',body:'',seo_title:'Titre personnalisé',seo_description:'',faq_items:null,attachments:[],cover_id:null,cover:null}};
       if(path.endsWith('/documents'))return {data:[]};
-      if(path.endsWith('/history'))return {data:[{revision:1,title:'Nouvelle rubrique',created_at:'2026-12-09 07:00:00'}]};
+      if(path.endsWith('/revision-mode')&&init?.method==='PUT'){
+        const data=JSON.parse(String(init.body));
+        expect(data.revision_generation).toBe(revisionGeneration);
+        if(!data.revision)expect(data.confirm_disable).toBe(true);
+        versioned=data.revision;revisionGeneration++;
+        return {data:{revision:versioned,revision_generation:revisionGeneration}};
+      }
+      if(path.endsWith('/official-versions'))return {data:[]};
       throw new Error('Unexpected request: '+path);
     });
     const screen=render(ContentsPage);
@@ -250,13 +351,29 @@ describe('direct editorial creation and contextual history',()=>{
     await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
     expect(created).toBe(true);
     await expect.element(slug).toHaveValue('nouvelle-rubrique-duplicate');
-    expect(api.mock.calls.some(([path])=>path.endsWith('/history'))).toBe(false);
-    await screen.getByRole('button',{name:'Revision history'}).click();
-    await expect.element(screen.getByRole('dialog',{name:'Revision history'})).toBeVisible();
-    await expect.element(screen.getByRole('button',{name:'View',exact:true})).toBeVisible();
-    expect(api.mock.calls.some(([path])=>path.endsWith('/history'))).toBe(true);
+    const history=screen.getByRole('button',{name:'Version history'});
+    expect(history.query()).toBeNull();
+    const mode=screen.getByRole('checkbox',{name:'Versioning',exact:true});
+    await mode.click();
+    await expect.element(mode).toBeChecked();
+    expect(api.mock.calls.some(([path])=>path.endsWith('/official-versions'))).toBe(false);
+    await history.click();
+    await expect.element(screen.getByRole('dialog',{name:'Version history'})).toBeVisible();
+    await expect.element(screen.getByText('No official versions.',{exact:true})).toBeVisible();
+    expect(api.mock.calls.some(([path])=>path.endsWith('/official-versions'))).toBe(true);
     await screen.getByRole('button',{name:'Close',exact:true}).click();
     await expect.poll(()=>document.querySelector('dialog.drawer')?.hasAttribute('open')).toBe(false);
+    await mode.click();
+    const confirm=screen.getByRole('dialog',{name:'Disable versioning?'});
+    await expect.element(confirm).toBeVisible();
+    await confirm.getByRole('button',{name:'Cancel',exact:true}).click();
+    await expect.element(mode).toBeChecked();
+    expect(revisionGeneration).toBe(1);
+    await mode.click();
+    await confirm.getByRole('button',{name:'Disable versioning',exact:true}).click();
+    await expect.element(mode).not.toBeChecked();
+    expect(revisionGeneration).toBe(2);
+    expect(history.query()).toBeNull();
   });
 });
 
