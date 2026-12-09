@@ -172,6 +172,26 @@ final readonly class BoContentsController
         });
     }
 
+    #[Route('/trash', name: 'trash', methods: ['GET'])]
+    public function trash(Request $request): JsonResponse
+    {
+        return $this->run($request,'list',function () use ($request):array {
+            $after=$request->query->all()['after']??null;
+            if ($after!==null && !is_string($after)) throw new \InvalidArgumentException();
+            return $this->repository->trash($after);
+        });
+    }
+
+    #[Route('/{id<[a-f0-9]{32}>}/restore-trash', name: 'restore_trash', methods: ['POST'])]
+    public function restoreTrash(Request $request,string $id): JsonResponse
+    {
+        return $this->run($request,'edit',function () use ($request,$id):array {
+            $body=self::body($request,['generation']);
+            if (!is_int($body['generation'])) throw new \InvalidArgumentException();
+            return ['generation'=>$this->repository->restoreTrash($id,$body['generation'])];
+        });
+    }
+
     #[Route('/{id<[a-f0-9]{32}>}/deletion', name: 'deletion_plan', methods: ['GET'])]
     public function deletionPlan(Request $request,string $id): JsonResponse
     {

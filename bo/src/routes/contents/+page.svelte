@@ -14,15 +14,20 @@
   import Alert from '../../../../components/Alert.svelte';
   import Modal from '../../../../components/Modal.svelte';
   import RichTextEditor from '../../../../components/RichTextEditor.svelte';
-  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, reorderAttachments, type Kind, type Scope, type Structure, type StructureEntry, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext } from '../../presentation';
+  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, reorderAttachments, type Kind, type Scope, type Structure, type StructureEntry, type Definition, type Detail, type LocaleRow, type Revision, type HistoryRow, type FaqItem, type Attachment, type EditorialContext, type DeletionPlan, type TrashPage } from '../../presentation';
 
   const menuComponents=import.meta.glob<Component<{contentId:string|null;disabled?:boolean}>>('../../../menus/ContentMenuSelector.svelte',{eager:true,import:'default'});
   // A Vite glob can be empty even though its inferred index signature is non-optional.
   const MenuSelector=Object.values(menuComponents).at(0);
   let menuReadable=$state(false);
   let moving=$state(false);
+  let deletion=$state<DeletionPlan|null>(null);
+  let deleteOpen=$state(false);
+  let strategy=$state<'trash'|'move'|null>(null);
+  let trash=$state<TrashPage>({generation:0,items:[],next:null});
+  let trashMenu=$state<string|null>(null);
   let collection = $state<Structure>({generation:0,items:[],next:null});
-  let rootTab = $state<Kind|'declared'>('section');
+  let rootTab = $state<Kind|'declared'|'trash'>('section');
   let detailTab = $state<'info'|'section'|'page'>('info');
   let editLocale = $state('');
   let context = $state<EditorialContext>({languages:[],multilingual:false,canEdit:false,canPublish:false});
@@ -78,11 +83,34 @@
     }
     collection=after?{...result,items:[...collection.items,...result.items]}:result;
   }
-  async function root(value:Kind|'declared'=rootTab) {
+  async function root(value:Kind|'declared'|'trash'=rootTab) {
     rootTab=value;
     moving=false;historyOpen=false;
     detail=null;current=null;saved=null;detailTab='info';
-    if(value==='declared')await loadDefinitions();else await list(value,null);
+    if(value==='declared')await loadDefinitions();else if(value==='trash')await loadTrash();else await list(value,null);
+  }
+  async function loadTrash(after:string|null=null) {
+    const result=(await boApi<{data:TrashPage}>('/apibo/contents/trash'+(after?'?after='+encodeURIComponent(after):''))).data;
+    if(after&&result.generation!==trash.generation){trash=result;await loadTrash();error='errors.conflict';return;}
+    trash=after?{...result,items:[...trash.items,...result.items]}:result;
+  }
+  async function restoreDeleted(id:string) {
+    if(!context.canEdit||!window.confirm(t('restoreTrashConfirm')))return;
+    await boApi('/apibo/contents/'+id+'/restore-trash',{method:'POST',body:JSON.stringify({generation:trash.generation})});
+    await loadTrash();notice=true;
+  }
+  async function beginDelete() {
+    if(!detail||newIdentity||dirty||!context.canEdit||!context.canPublish||detail.content_key)return;
+    deletion=null;strategy=null;deleteOpen=true;
+    deletion=(await boApi<{data:DeletionPlan}>('/apibo/contents/'+detail.id+'/deletion')).data;
+    if(deletion.sections===0&&deletion.articles===0)strategy='trash';
+  }
+  function closeDelete(){deleteOpen=false;deletion=null;strategy=null;}
+  async function deleteContent(target:string|null,generation:number) {
+    if(!detail||!deletion||!strategy||dirty||!context.canEdit||!context.canPublish||detail.content_key)return;
+    const id=detail.id;
+    await boApi('/apibo/contents/'+id,{method:'DELETE',body:JSON.stringify({strategy,target,generation})});
+    closeDelete();await back();notice=true;
   }
   async function showTab(value:'info'|'section'|'page') {
     if(!detail||dirty||newIdentity)return;
@@ -337,11 +365,29 @@
     {/if}
     {#if !detail}
       <nav class="actions tabs" aria-label={t('title')}>
-        {#each [...kinds,'declared'] as value}
-          <Button variant={rootTab===value?'primary':'secondary'} aria-pressed={rootTab===value} disabled={busy} onclick={()=>run(()=>root(value as Kind|'declared'))}>{t('collections.'+value)}</Button>
+        {#each [...kinds,'declared','trash'] as value}
+          <Button variant={rootTab===value?'primary':'secondary'} aria-pressed={rootTab===value} disabled={busy} onclick={()=>run(()=>root(value as Kind|'declared'|'trash'))}>{t('collections.'+value)}</Button>
         {/each}
       </nav>
-      {#if rootTab==='declared'}
+      {#if rootTab==='trash'}
+        <section class="panel">
+          <h2>{t('collections.trash')}</h2><p>{t('trashHint')}</p>
+          <Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadTrash())}>{t('refresh')}</Button>
+          {#each trash.items as row (row.id)}
+            <div class="entry"><span>{contentTitle(editLocale,row)} · {row.deleted_at}</span>
+              <div class="actions">
+                {#if row.id===row.batch_id}<Button variant="secondary" disabled={busy||!context.canEdit} onclick={()=>run(()=>restoreDeleted(row.id))}>{t('restoreTrash')}</Button>{/if}
+                {#if MenuSelector&&menuReadable}<Button variant="secondary" disabled={busy} onclick={()=>trashMenu=row.id}>{t('trashMenus')}</Button>{/if}
+              </div>
+            </div>
+          {/each}
+          {#if !trash.items.length}<p>{t('none')}</p>{/if}
+          {#if trash.next}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadTrash(trash.next))}>{t('more')}</Button>{/if}
+        </section>
+        {#if MenuSelector&&trashMenu}<Modal open={true} title={t('trashMenus')} onClose={()=>trashMenu=null}>
+          <MenuSelector contentId={trashMenu} disabled={!context.canEdit}/>
+        </Modal>{/if}
+      {:else if rootTab==='declared'}
         <section class="panel"><h2>{t('declared')}</h2><p>{t('declaredHint')}</p>
           {#each definitions as definition (definition.key)}
             <div class="entry"><span>{definitionLabel($uiLanguage,definition)}</span>
@@ -372,6 +418,9 @@
             <Button variant="secondary" disabled={busy||dirty||moving} onclick={()=>run(back)}>{t('back')}</Button>
           {/if}
           <h2>{t((newIdentity?'createKind.':'kinds.')+detail.kind)}{#if form.title} : {form.title}{/if}</h2>
+          {#if !newIdentity&&!detail.content_key&&context.canEdit&&context.canPublish}
+            <Button variant="danger" disabled={busy||dirty||moving} onclick={()=>run(beginDelete)}>{t('deleteContent')}</Button>
+          {/if}
           {#if current&&!pendingLocale&&detailTab==='info'}
             <Button class="history-button" variant="secondary" aria-label={t('history')} title={t('history')} disabled={busy||moving} onclick={()=>run(openHistory)}>
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -388,6 +437,26 @@
           </nav>
         {/if}
       </section>
+      <Modal open={deleteOpen} title={t('deleteContent')} onClose={closeDelete}>
+        <div class="history-panel">
+          {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
+          {#if deletion}
+            <p><strong>{form.title||contentTitle(editLocale,detail)}</strong></p>
+            <p>{t('deleteCounts')}</p><p>{t('sectionTab.section')}: {deletion.sections} · {t('sectionTab.page')}: {deletion.articles}</p>
+            {#if deletion.sections||deletion.articles}
+              <label class="strategy"><input type="radio" name="delete-strategy" value="trash" bind:group={strategy} disabled={busy}/>{t('deleteBranch')}</label>
+              <label class="strategy"><input type="radio" name="delete-strategy" value="move" bind:group={strategy} disabled={busy}/>{t('moveChildren')}</label>
+            {/if}
+            {#if strategy==='trash'}
+              <p>{t('trashWarning')}</p>
+              <div class="actions"><Button variant="danger" disabled={busy} onclick={()=>run(()=>deleteContent(null,deletion!.generation))}>{t('confirmDelete')}</Button><Button variant="secondary" disabled={busy} onclick={closeDelete}>{t('cancel')}</Button></div>
+            {:else if strategy==='move'}
+              <EditorialDestination source={detail.id} sourceParent={detail.parent_id} generation={deletion.generation} language={$uiLanguage} locale={editLocale} {busy} deleting={true}
+                onMove={(target,generation)=>run(()=>deleteContent(target,generation))} onCancel={()=>strategy=null}/>
+            {/if}
+          {:else if busy}<p role="status">{t('loading')}</p>{/if}
+        </div>
+      </Modal>
       {#if detailTab!=='info'}
         <EditorialCollection {collection} kind={detailTab} parent={detail.id} language={$uiLanguage} locale={editLocale} {busy} canEdit={context.canEdit}
           onOpen={id=>run(()=>open(id))} onCreate={()=>run(()=>create(detailTab as Kind,detail!.id))}
@@ -588,5 +657,6 @@
   input,select,textarea { padding:0.5rem; border:1px solid var(--bo-border); border-radius:6px; background:var(--bo-surface); color:var(--bo-text); min-width:0; }
   textarea { width:100%; box-sizing:border-box; }
   .cover-field { gap:0.75rem; }
+  .strategy {display:flex;align-items:center;gap:.5rem;}
   .preview { overflow-wrap:anywhere; border:1px solid var(--bo-border); padding:1rem; }
 </style>

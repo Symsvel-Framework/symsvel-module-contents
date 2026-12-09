@@ -213,3 +213,17 @@ describe('revision media ordering',()=>{
     await expect.element(readonly.getByRole('button',{name:'Move : X.png'})).toBeDisabled();
   });
 });
+
+
+describe('deletion destination',()=>{
+  it('allows the current parent or root as a destination for children and excludes the source branch',async()=>{
+    const api=vi.mocked(boApi);api.mockReset();
+    api.mockResolvedValueOnce({data:{generation:12,items:[{id:'source',kind:'section',content_key:null,parent_id:null,sort_order:0,titles:{en:'Source'}},{id:'target',kind:'section',content_key:null,parent_id:null,sort_order:1,titles:{en:'Target'}}],next:null}});
+    const onMove=vi.fn();
+    const screen=render(EditorialDestination,{source:'source',sourceParent:null,generation:12,language:'en',locale:'en',busy:false,deleting:true,onMove,onCancel:vi.fn()});
+    await expect.element(screen.getByText('Target',{exact:true})).toBeVisible();
+    expect(screen.getByText('Source',{exact:true}).query()).toBeNull();
+    await screen.getByRole('button',{name:'Move here and delete'}).click();
+    expect(onMove).toHaveBeenCalledExactlyOnceWith(null,12);
+  });
+});

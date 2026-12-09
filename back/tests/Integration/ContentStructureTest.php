@@ -161,6 +161,15 @@ final class ContentStructureTest extends TestCase
         try {$r->saveDraft($article,'fr',3,'Resurrect','Body');self::fail('Trashed content writable');}
         catch (\DomainException) {}
         self::assertSame($declared,$r->findByKey('project.required')['id']);
+        $trash=$r->trash();
+        self::assertCount(3,$trash['items']);
+        self::assertSame([$root],array_values(array_unique(array_column($trash['items'],'batch_id'))));
+        $r->restoreTrash($root,$trash['generation']);
+        self::assertSame([], $r->trash()['items']);
+        self::assertSame($child,$r->structureEntry($article)['parent_id']);
+        self::assertNull($r->published($article,'fr'));
+        self::assertSame(1,$r->state($article,'fr')['state']->draftRevision);
+        self::assertSame('Article',$r->revision($article,'fr',1)['title']);
     }
 
     public function testLegacyRowsRemainRootAndMigrationKeepsEditorialData(): void

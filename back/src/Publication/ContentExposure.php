@@ -47,6 +47,8 @@ final readonly class ContentExposure
     /** Menu membership eligibility is not public exposure. Existing links remain valid. */
     public function menuScopes(string $id): array
     {
+        // A trashed identity may only lose its existing menu memberships.
+        if ($this->repository->isTrashed($id)) return ['app'=>false,'front'=>false];
         $settings = $this->settings($id);
         $entry = $this->repository->structureEntry($id);
         $attached = $entry !== null && $entry['kind'] === 'page' && $entry['parent_id'] !== null;

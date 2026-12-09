@@ -222,6 +222,43 @@ final class ContentRepository
         return $this->connection->fetchOne('SELECT content_id FROM symsvel_content_trash WHERE content_id = ?',[$id])!==false;
     }
 
+    /** Separate read-only trash inventory. No revision or private file access. */
+    public function trash(?string $after=null): array
+    {
+        if ($after!==null && !preg_match('/\A[0-9a-f]{32}\z/D',$after)) throw new \InvalidArgumentException('contents.identity.invalid');
+        $generation=$this->structureGeneration();
+        $query=$this->connection->createQueryBuilder()
+            ->select('c.id','c.kind','c.content_key','t.batch_id','t.deleted_at')
+            ->from('symsvel_content_trash','t')->innerJoin('t','symsvel_contents','c','c.id = t.content_id')
+            ->orderBy('c.id','ASC')->setMaxResults(101);
+        if ($after!==null) $query->where('c.id > :after')->setParameter('after',$after);
+        $rows=$query->executeQuery()->fetchAllAssociative();
+        $more=count($rows)>100;
+        $rows=$this->withTitles(array_slice($rows,0,100));
+        if ($generation!==$this->structureGeneration()) throw new \DomainException('contents.structure.conflict');
+        return ['generation'=>$generation,'items'=>$rows,'next'=>$more?$rows[count($rows)-1]['id']:null];
+    }
+
+    /** Restore one deletion batch as drafts, without restoring public exposure. */
+    public function restoreTrash(string $id,int $expected): int
+    {
+        return $this->connection->transactional(function () use ($id,$expected): int {
+            $next=$this->reserveStructure($expected);
+            $row=$this->connection->fetchAssociative(
+                'SELECT c.kind,c.content_key,p.parent_id FROM symsvel_content_trash t JOIN symsvel_contents c ON c.id=t.content_id
+                 LEFT JOIN symsvel_content_positions p ON p.content_id=c.id WHERE t.content_id=? AND t.batch_id=?',[$id,$id]);
+            if ($row===false) throw new \DomainException('contents.locale.not_found');
+            if ($row['content_key']!==null) throw new \InvalidArgumentException('contents.structure.invalid');
+            $parent=$row['parent_id'];
+            if ($parent!==null && $this->structureEntry($parent)===null) $parent=null;
+            $this->assertParent($row['kind'],$parent,$id);
+            $this->connection->delete('symsvel_content_trash',['batch_id'=>$id]);
+            $siblings=array_values(array_filter($this->siblings($row['kind'],$parent),static fn(string $item):bool=>$item!==$id));
+            $this->writePositions([...$siblings,$id],$parent);
+            return $next;
+        });
+    }
+
     /** Read one sibling collection with keyset pagination. Declared identities retain their dedicated catalogue. */
     public function structure(string $kind, ?string $parent, ?string $after = null): array
     {
