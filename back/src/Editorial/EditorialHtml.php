@@ -18,7 +18,13 @@ final class EditorialHtml
         foreach (['p', 'br', 'h2', 'h3', 'h4', 'strong', 'em', 'b', 'i', 'u', 'ul', 'ol', 'li', 'blockquote', 'pre', 'code', 'hr'] as $element) {
             $config = $config->allowElement($element);
         }
-        $config = $config->allowElement('a', ['href', 'title'])->allowLinkSchemes(['https', 'http', 'mailto']);
+        // A fixed safe presentation vocabulary is independent of toolbar configuration.
+        $config = $config
+            ->allowElement('span', ['style', 'class'])
+            ->allowAttribute('class', ['p', 'h2', 'h3', 'h4', 'blockquote', 'ul', 'ol', 'li', 'pre'])
+            ->allowElement('a', ['href', 'title'])
+            ->allowLinkSchemes(['https', 'http', 'mailto'])
+            ->withAttributeSanitizer(new EditorialPresentationAttributes());
         $this->sanitizer = new HtmlSanitizer($config);
     }
 
