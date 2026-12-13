@@ -631,7 +631,7 @@
           {/each}
           <Button variant="secondary" disabled={busy||!context.canEdit||faqItems.length>=100} onclick={()=>faqItems=[...faqItems,{question:'',answer:''}]}>{t('faqAdd')}</Button>
         {:else}
-        <RichTextEditor source={form.body} disabled={busy||!context.canEdit} label={t('body')} onChange={value=>form.body=value}/>
+        <RichTextEditor source={form.body} disabled={busy||!context.canEdit} allowSource={context.canEdit&&context.canEditSource===true} label={t('body')} onChange={value=>form.body=value}/>
         <small>{t('bodyHint')}</small>
         {/if}
       </section>

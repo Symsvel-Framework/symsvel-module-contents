@@ -258,6 +258,30 @@ describe('actual BO cover form',()=>{
 });
 
 
+describe('editor source capability',()=>{
+  it.each([true,false,undefined])('exposes source only for an explicit server capability (%s)',async(canEditSource)=>{
+    setUiLanguage('en');setTranslationLanguage('en');
+    const api=vi.mocked(boApi);api.mockReset();
+    api.mockImplementation(async(path)=>{
+      if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'en',name:'English',primary:true,active:true,pre_open:false}],multilingual:false,canEdit:true,canPublish:true,canEditSource}};
+      if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:0,items:[],next:null}};
+      throw new Error('Unexpected request: '+path);
+    });
+    const screen=render(ContentsPage);
+    await screen.getByRole('button',{name:'Create section',exact:true}).click();
+    await expect.element(screen.getByRole('textbox',{name:'HTML content',exact:true})).toBeVisible();
+    const source=screen.getByRole('button',{name:'HTML source',exact:true});
+    if(canEditSource===true){
+      await source.click();
+      expect(screen.getByRole('textbox',{name:'HTML content',exact:true}).element().tagName).toBe('TEXTAREA');
+    }else{
+      expect(source.query()).toBeNull();
+      expect(screen.getByRole('textbox',{name:'HTML content',exact:true}).element().tagName).not.toBe('TEXTAREA');
+    }
+    expect(api.mock.calls.some(([,init])=>init?.method==='POST'||init?.method==='PUT')).toBe(false);
+  });
+});
+
 describe('direct editorial creation and contextual history',()=>{
   it('publishes a new versioned identity in one request and does not create it on checkbox change',async()=>{
     setUiLanguage('en');setTranslationLanguage('en');

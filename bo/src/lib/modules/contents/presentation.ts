@@ -28,7 +28,7 @@ export type Revision = { cover?:Attachment|null; cover_id?:string|null; attachme
 export type HistoryRow = { revision: number; title: string; created_at: string };
 export type OfficialVersion = { version_number: number; revision: number; published_at: string };
 export type Language = { iso_code: string; name: string; primary:boolean; active:boolean; pre_open:boolean };
-export type EditorialContext = { languages:Language[]; multilingual:boolean; canEdit:boolean; canPublish:boolean };
+export type EditorialContext = { languages:Language[]; multilingual:boolean; canEdit:boolean; canPublish:boolean; canEditSource?:boolean };
 export function editingLanguage(context:EditorialContext, candidate:string|null, ui:string|null):string {
   const primary=context.languages.find(row=>row.primary)?.iso_code??'';
   if(!context.multilingual)return primary;
