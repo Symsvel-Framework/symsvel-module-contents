@@ -52,6 +52,7 @@ final class BoContentsControllerTest extends TestCase
     private ContentExposure $exposure;
     private LanguageCatalog $languages;
     private array $grants = [];
+    private string $actorRole = 'ROLE_DEV';
     private SettingManager $settings;
     private BoAccessGate $gate;
 
@@ -66,7 +67,7 @@ final class BoContentsControllerTest extends TestCase
         $gate = $this->createStub(BoAccessGate::class);
         $gate->method('check')->willReturnCallback(fn (Request $request, string $resource, string $action) =>
             $resource === 'contents' && in_array($action, $this->grants, true)
-                ? new BoAccessDecision(200, 1, 'ROLE_DEV') : new BoAccessDecision(403));
+                ? new BoAccessDecision(200, 1, $this->actorRole) : new BoAccessDecision(403));
         $this->gate = $gate;
         $this->languages = $languages;
         $this->exposure = new ContentExposure($this->connection, $this->repository, new ContentCatalogue([]), $languages, new EditorialHtml());
@@ -738,6 +739,7 @@ final class BoContentsControllerTest extends TestCase
         $context = json_decode($this->controller->context($request,$this->settings)->getContent(),true)['data'];
         self::assertFalse($context['multilingual']);
         self::assertTrue($context['canEdit']);
+        self::assertTrue($context['canEditSource']);
         self::assertFalse($context['canPublish']);
         self::assertSame(['fr'],array_column(array_values(array_filter($context['languages'],static fn(array $row):bool=>$row['primary'])),'iso_code'));
         self::assertContains('en',array_column($context['languages'],'iso_code'));
@@ -747,7 +749,42 @@ final class BoContentsControllerTest extends TestCase
         $context = json_decode($this->controller->context($request,$this->settings)->getContent(),true)['data'];
         self::assertTrue($context['multilingual']);
         self::assertFalse($context['canEdit']);
+        self::assertFalse($context['canEditSource']);
         self::assertTrue($context['canPublish']);
+    }
+
+    public function testSourceCapabilityRequiresDeveloperRoleAndEditPermission(): void
+    {
+        $request = Request::create('/?role=ROLE_DEV&canEditSource=true');
+        foreach (['ROLE_ADMIN', 'ROLE_SUPER_ADMIN', 'ROLE_DEV'] as $role) {
+            $this->actorRole = $role;
+            $this->grants = ['list', 'edit', 'publish'];
+            $data = json_decode($this->controller->context($request, $this->settings)->getContent(), true)['data'];
+            self::assertTrue($data['canEdit']);
+            self::assertSame($role === 'ROLE_DEV', $data['canEditSource']);
+            $this->grants = ['list'];
+            $data = json_decode($this->controller->context($request, $this->settings)->getContent(), true)['data'];
+            self::assertFalse($data['canEditSource']);
+        }
+        // Hiding the source view is not a security boundary: all writes remain sanitized.
+        $id = $this->repository->create('page');
+        $this->repository->addLocale($id, 'en', 'source-policy');
+        foreach (['ROLE_ADMIN', 'ROLE_DEV'] as $generation => $role) {
+            $this->actorRole = $role;
+            $this->grants = ['edit', 'list'];
+            $response = $this->controller->draft(self::request([
+                'generation' => $generation,
+                'title' => 'Text',
+                'body' => '<p onclick="alert(1)"><strong>Safe</strong></p><script>alert(1)</script>',
+                'seo_title' => '',
+                'seo_description' => '',
+            ]), $id, 'en');
+            self::assertSame(200, $response->getStatusCode());
+            $html = $this->repository->revision($id, 'en', $generation + 1)['body'];
+            self::assertStringContainsString('<strong>Safe</strong>', $html);
+            self::assertStringNotContainsString('onclick', $html);
+            self::assertStringNotContainsString('<script', $html);
+        }
     }
 
     private static function request(array $data): Request

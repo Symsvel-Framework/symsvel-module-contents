@@ -77,12 +77,16 @@ final readonly class BoContentsController
     #[Route('/context', name: 'context', methods: ['GET'])]
     public function context(Request $request, SettingManager $settings): JsonResponse
     {
-        return $this->run($request, 'list', fn (): array => [
-            'languages' => $this->languages->availableForAdministration(),
-            'multilingual' => $settings->get('languages.multilingual') === '1',
-            'canEdit' => $this->gate->check($request, 'contents', 'edit')->allowed(),
-            'canPublish' => $this->gate->check($request, 'contents', 'publish')->allowed(),
-        ]);
+        return $this->run($request, 'list', function () use ($request, $settings): array {
+            $edit = $this->gate->check($request, 'contents', 'edit');
+            return [
+                'languages' => $this->languages->availableForAdministration(),
+                'multilingual' => $settings->get('languages.multilingual') === '1',
+                'canEdit' => $edit->allowed(),
+                'canPublish' => $this->gate->check($request, 'contents', 'publish')->allowed(),
+                'canEditSource' => $edit->allowed() && $edit->roleCode === 'ROLE_DEV',
+            ];
+        });
     }
 
     #[Route('', name: 'create', methods: ['POST'])]
