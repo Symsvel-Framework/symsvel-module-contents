@@ -135,6 +135,7 @@ describe('rendered editorial destination',()=>{
  });
 
 import ContentsPage from './routes/contents/+page.svelte';
+import '../../../app.css';
 import {setUiLanguage,setTranslationLanguage} from '../../api/locales';
 import {afterEach} from 'vitest';
 afterEach(()=>{setUiLanguage(null);setTranslationLanguage(null);});
@@ -272,6 +273,22 @@ describe('direct editorial creation and contextual history',()=>{
     const screen=render(ContentsPage);
     await screen.getByRole('button',{name:'Create section',exact:true}).click();
     const mode=screen.getByRole('checkbox',{name:'Versioning',exact:true});
+    await expect.element(mode).toBeVisible();
+    expect(document.querySelectorAll('.detail-heading h1')).toHaveLength(1);
+    expect(document.querySelector('.page-heading')).toBeNull();
+    expect(document.querySelector('.detail-heading')?.classList.contains('panel')).toBe(false);
+    expect(document.querySelector('.form-main > .seo-panel')).not.toBeNull();
+    expect(document.querySelector('.form-main > .media-panel')).not.toBeNull();
+    expect(document.querySelector('.form-main > .publication-actions')).not.toBeNull();
+    const input=screen.getByRole('textbox',{name:'Title',exact:true}).element();
+    for(const theme of ['light','dark']){
+      document.documentElement.dataset.theme=theme;
+      expect(getComputedStyle(input).minHeight).toBe('44px');
+      expect(getComputedStyle(input).borderRadius).toBe('4px');
+      expect(getComputedStyle(input).backgroundColor).toBe(theme==='light'?'rgb(255, 255, 255)':'rgb(36, 36, 36)');
+      expect(getComputedStyle(document.querySelector('.editor-panel')!).borderRadius).toBe('6px');
+    }
+    delete document.documentElement.dataset.theme;
     await expect.element(mode).not.toBeChecked();
     await mode.click();
     await expect.element(mode).toBeChecked();
