@@ -617,16 +617,17 @@ final class ContentRepository
         self::text($body, 1000000);
         self::text($seoTitle, 255);
         self::text($seoDescription, 4096);
-        $faqJson = null;
-        if ($faqItems !== null) {
-            if (($this->find($id)['kind'] ?? null) !== 'faq') {
-                throw new \InvalidArgumentException('contents.faq.invalid');
-            }
-            $faqJson = json_encode(FaqItems::normalize($faqItems), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
-        }
         $next = self::next($expectedGeneration);
 
-        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $next, $title, $body, $seoTitle, $seoDescription, $faqJson, $attachments, $cover): int {
+        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $next, $title, $body, $seoTitle, $seoDescription, $faqItems, $attachments, $cover): int {
+            $this->lockEditorialRows($id, $locale);
+            $faqJson = null;
+            if ($faqItems !== null) {
+                if (($this->find($id)['kind'] ?? null) !== 'faq') {
+                    throw new \InvalidArgumentException('contents.faq.invalid');
+                }
+                $faqJson = json_encode(FaqItems::normalize($faqItems), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
+            }
             $state = $this->state($id, $locale)['state'];
             $source = $state->draftRevision ?? $state->publishedRevision;
             $selected = $attachments ?? ($source === null ? [] : $this->attachmentIds($id, $locale, $source));
@@ -774,6 +775,7 @@ final class ContentRepository
         $next = self::next($expectedGeneration);
 
         return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $expectedDraft, $next): int {
+            $this->lockEditorialRows($id, $locale);
             $current = $this->state($id, $locale);
             if ($current['generation'] !== $expectedGeneration) {
                 throw new \DomainException('contents.revision.conflict');
@@ -803,6 +805,7 @@ final class ContentRepository
         self::identity($id, $locale);
         $next = self::next($expectedGeneration);
         return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $expectedPublished, $next): int {
+            $this->lockEditorialRows($id, $locale);
             $current = $this->state($id, $locale);
             if ($current['generation'] !== $expectedGeneration
                 || $current['state']->publishedRevision !== $expectedPublished
@@ -864,6 +867,22 @@ final class ContentRepository
             [$id, $locale, $revision],
         );
         return $row === false ? null : $row;
+    }
+
+    /** Lock before reading, in the same locale/identity order as acceptance.
+     * No-op writes work on all supported engines; affected-row counts vary.
+     * CAS remains mandatory, including when a caller owns an older snapshot.
+     */
+    private function lockEditorialRows(string $id, string $locale): void
+    {
+        $this->connection->executeStatement(
+            'UPDATE symsvel_content_locales SET generation = generation WHERE content_id = ? AND locale = ?',
+            [$id, $locale],
+        );
+        $this->connection->executeStatement(
+            'UPDATE symsvel_contents SET revision_generation = revision_generation WHERE id = ?',
+            [$id],
+        );
     }
 
     private function compareAndSwap(string $id, string $locale, int $expected, array $values): void

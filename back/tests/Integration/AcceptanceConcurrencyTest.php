@@ -88,14 +88,66 @@ final class AcceptanceConcurrencyTest extends TestCase
         self::assertSame(1, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_acceptances'));
     }
 
-    private function spawn(string $id, int $version): int
+
+    public function testConcurrentPublicationsCannotOverwriteTheWinner(): void
+    {
+        $sqlite = $this->connection->getDatabasePlatform() instanceof \Doctrine\DBAL\Platforms\SQLitePlatform;
+        if ($sqlite) {
+            // Exercise the same lock-first protocol even when WAL allows
+            // readers to observe the previous committed snapshot.
+            self::assertSame('wal', strtolower((string) $this->connection->fetchOne('PRAGMA journal_mode = WAL')));
+        }
+        $r = new ContentRepository($this->connection);
+        foreach ([false, true] as $versioned) {
+            foreach (['publish', 'saveAndPublish'] as $operation) {
+                $id = $r->create('legal');
+                $r->addLocale($id, 'fr', 'race-'.bin2hex(random_bytes(6)));
+                if ($versioned) {
+                    $r->setRevisionMode($id, true, 0);
+                }
+                $r->saveAndPublish($id, 'fr', 0, 'Initial', '<p>Initial</p>');
+                $draft = $operation === 'publish' ? $r->saveDraft($id, 'fr', 2, 'Winner', '<p>Winner</p>') : null;
+                $expected = $draft ?? 2;
+                $request = ['operation'=>$operation, 'generation'=>$expected, 'draft'=>$draft];
+
+                $this->connection->beginTransaction();
+                $generation = $operation === 'publish'
+                    ? $r->publish($id, 'fr', $expected, $draft)
+                    : $r->saveAndPublish($id, 'fr', $expected, 'Winner', '<p>Winner</p>');
+                $loser = $this->spawn($id, 0, $request);
+
+                $this->assertWaiting($loser);
+                $this->connection->commit();
+                self::assertSame(
+                    ['status'=>'conflict','code'=>'contents.revision.conflict'],
+                    $this->readWorkerResult($loser),
+                    sprintf('%s, versioned=%s, operation=%s', $this->connection->getDatabasePlatform()::class, $versioned ? 'true' : 'false', $operation),
+                );
+                $state = $r->state($id, 'fr');
+                self::assertSame(4, $generation);
+                self::assertSame($generation, $state['generation']);
+                self::assertNull($state['state']->draftRevision);
+                self::assertSame(3, $state['state']->publishedRevision);
+                self::assertSame('Winner', $r->published($id, 'fr')['title']);
+                self::assertSame('<p>Winner</p>', $r->published($id, 'fr')['body']);
+                self::assertSame('Initial', $r->revision($id, 'fr', 1)['title']);
+                self::assertCount(2, $r->history($id, 'fr'));
+                $official = $r->officialVersions($id, 'fr');
+                self::assertSame($versioned ? [2, 1] : [], array_column($official, 'version_number'));
+                self::assertSame($versioned ? [3, 1] : [], array_column($official, 'revision'));
+                self::assertSame(0, (int) $this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_acceptances WHERE content_id = ?', [$id]));
+            }
+        }
+    }
+
+    private function spawn(string $id, int $version, array $request = []): int
     {
         $process = proc_open([PHP_BINARY, dirname(__DIR__).'/Fixtures/acceptance-worker.php'],
             [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']], $pipes);
         self::assertIsResource($process);
         $this->workers[] = [$process,$pipes];
         $index = array_key_last($this->workers);
-        fwrite($pipes[0], json_encode(['connection'=>$this->connection->getParams(),'root'=>$this->root,'id'=>$id,'version'=>$version], JSON_THROW_ON_ERROR));
+        fwrite($pipes[0], json_encode(['connection'=>$this->connection->getParams(),'root'=>$this->root,'id'=>$id,'version'=>$version] + $request, JSON_THROW_ON_ERROR));
         fclose($pipes[0]);
         stream_set_timeout($pipes[1], 15);
         self::assertSame("ready\n", fgets($pipes[1]), 'Acceptance worker did not initialize.');
