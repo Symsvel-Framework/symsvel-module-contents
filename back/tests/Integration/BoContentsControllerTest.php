@@ -126,6 +126,29 @@ final class BoContentsControllerTest extends TestCase
         self::assertStringContainsString('Answer', $this->repository->published($faq, 'en')['body']);
     }
 
+    public function testPublicationDeadlockReturnsConflictWithoutAutomaticRetry(): void
+    {
+        $connection = $this->createMock(Connection::class);
+        $connection->method('fetchAssociative')->willReturn(['kind'=>'legal', 'body'=>'<p>Text</p>']);
+        $deadlock = new \Doctrine\DBAL\Exception\DeadlockException(
+            \Doctrine\DBAL\Driver\PDO\Exception::new(new \PDOException('Fixture deadlock')), null,
+        );
+        $connection->expects(self::exactly(2))->method('transactional')->willThrowException($deadlock);
+        $repository = new ContentRepository($connection);
+        $controller = new BoContentsController($this->gate, $repository, new ContentCatalogue([]), new EditorialHtml(), $this->languages, $this->exposure);
+        $this->grants = ['edit', 'publish'];
+        $id = str_repeat('a', 32);
+        $responses = [
+            $controller->publish(self::request(['generation'=>3, 'draft_revision'=>3]), $id, 'fr'),
+            $controller->draft(self::request(['generation'=>2, 'title'=>'Text', 'body'=>'<p>Text</p>', 'seo_title'=>'', 'seo_description'=>'']), $id, 'fr', true),
+        ];
+        foreach ($responses as $response) {
+            self::assertSame(409, $response->getStatusCode());
+            self::assertSame(['error'=>['code'=>'conflict']], json_decode($response->getContent(), true));
+            self::assertTrue($response->headers->hasCacheControlDirective('no-store'));
+        }
+    }
+
     public function testRevisionModeRequiresBothPermissionsAndExplicitCurrentConfirmation(): void
     {
         $id = $this->repository->create('legal');

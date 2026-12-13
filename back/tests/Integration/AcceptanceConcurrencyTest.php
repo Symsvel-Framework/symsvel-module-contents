@@ -127,7 +127,13 @@ final class AcceptanceConcurrencyTest extends TestCase
                     $this->assertWaiting($loser);
                     $this->connection->commit();
                 }
-                self::assertSame(['status'=>'conflict','code'=>'contents.revision.conflict'], $this->readWorkerResult($loser));
+                $result = $this->readWorkerResult($loser);
+                if (!$sqlite && $result === ['status'=>'deadlock']) {
+                    // InnoDB may abort the losing transaction rather than return
+                    // a zero-row CAS. A fresh request must still be rejected.
+                    $result = $this->readWorkerResult($this->spawn($id, 0, $request));
+                }
+                self::assertSame(['status'=>'conflict','code'=>'contents.revision.conflict'], $result);
                 $state = $r->state($id, 'fr');
                 self::assertSame(4, $generation);
                 self::assertSame($generation, $state['generation']);

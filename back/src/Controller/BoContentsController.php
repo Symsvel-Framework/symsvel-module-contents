@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SymSvel\Module\Contents\Controller;
 
+use Doctrine\DBAL\Exception\RetryableException;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -490,6 +491,13 @@ final readonly class BoContentsController
         } catch (\InvalidArgumentException | \JsonException) {
             return self::fail(400);
         } catch (UniqueConstraintViolationException) {
+            return self::fail(409);
+        } catch (RetryableException $e) {
+            // A rolled-back write can lose a database lock race before the CAS
+            // returns zero. Require a reload; never replay an editorial write.
+            if (!in_array($action, ['edit', 'publish'], true)) {
+                throw $e;
+            }
             return self::fail(409);
         } catch (\DomainException $e) {
             return self::fail($e->getMessage() === 'contents.locale.not_found' ? 404 : 409);
