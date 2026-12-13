@@ -93,8 +93,8 @@ final class AcceptanceConcurrencyTest extends TestCase
     {
         $sqlite = $this->connection->getDatabasePlatform() instanceof \Doctrine\DBAL\Platforms\SQLitePlatform;
         if ($sqlite) {
-            // WAL permits the second connection to read the old committed
-            // generation while the first writer still holds its transaction.
+            // Exercise the same lock-first protocol even when WAL allows
+            // readers to observe the previous committed snapshot.
             self::assertSame('wal', strtolower((string) $this->connection->fetchOne('PRAGMA journal_mode = WAL')));
         }
         $r = new ContentRepository($this->connection);
@@ -116,24 +116,13 @@ final class AcceptanceConcurrencyTest extends TestCase
                     : $r->saveAndPublish($id, 'fr', $expected, 'Winner', '<p>Winner</p>');
                 $loser = $this->spawn($id, 0, $request);
 
-                if ($sqlite) {
-                    // SQLite cannot upgrade a stale read snapshot to a writer.
-                    // The lock error is not a successful publication. After the
-                    // winner commits, the same request must fail the CAS.
-                    self::assertSame(['status'=>'sqlite_busy'], $this->readWorkerResult($loser));
-                    $this->connection->commit();
-                    $loser = $this->spawn($id, 0, $request);
-                } else {
-                    $this->assertWaiting($loser);
-                    $this->connection->commit();
-                }
-                $result = $this->readWorkerResult($loser);
-                if (!$sqlite && $result === ['status'=>'deadlock']) {
-                    // InnoDB may abort the losing transaction rather than return
-                    // a zero-row CAS. A fresh request must still be rejected.
-                    $result = $this->readWorkerResult($this->spawn($id, 0, $request));
-                }
-                self::assertSame(['status'=>'conflict','code'=>'contents.revision.conflict'], $result);
+                $this->assertWaiting($loser);
+                $this->connection->commit();
+                self::assertSame(
+                    ['status'=>'conflict','code'=>'contents.revision.conflict'],
+                    $this->readWorkerResult($loser),
+                    sprintf('%s, versioned=%s, operation=%s', $this->connection->getDatabasePlatform()::class, $versioned ? 'true' : 'false', $operation),
+                );
                 $state = $r->state($id, 'fr');
                 self::assertSame(4, $generation);
                 self::assertSame($generation, $state['generation']);

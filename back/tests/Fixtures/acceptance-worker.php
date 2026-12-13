@@ -43,16 +43,13 @@ try {
 } catch (\DomainException $error) {
     echo json_encode(['status'=>'conflict','code'=>$error->getMessage()], JSON_THROW_ON_ERROR)."\n";
 } catch (\Doctrine\DBAL\Exception\DriverException $error) {
-    if ($connection->getDatabasePlatform() instanceof \Doctrine\DBAL\Platforms\SQLitePlatform
-        && ($error instanceof \Doctrine\DBAL\Exception\RetryableException
-            || in_array((string) $error->getCode(), ['5','517'], true))) {
-        echo json_encode(['status'=>'sqlite_busy'], JSON_THROW_ON_ERROR)."\n";
-    } elseif ($error instanceof \Doctrine\DBAL\Exception\DeadlockException && isset($input['operation'])) {
-        echo json_encode(['status'=>'deadlock'], JSON_THROW_ON_ERROR)."\n";
-    } else {
-        echo json_encode(['status'=>'error','class'=>$error::class], JSON_THROW_ON_ERROR)."\n";
-        exit(1);
+    // Diagnostic only: do not treat an unknown driver failure as a conflict.
+    $chain = [];
+    for ($cause = $error; $cause !== null; $cause = $cause->getPrevious()) {
+        $chain[] = ['class'=>$cause::class,'code'=>(string) $cause->getCode()];
     }
+    echo json_encode(['status'=>'error','sqlstate'=>$error->getSQLState(),'chain'=>$chain], JSON_THROW_ON_ERROR)."\n";
+    exit(1);
 } catch (\Throwable $error) {
     echo json_encode(['status'=>'error','class'=>$error::class], JSON_THROW_ON_ERROR)."\n";
     exit(1);
