@@ -22,6 +22,11 @@ describe('editorial collection and language context',()=>{
     expect(label('fr','revisionMode')).toBe('Versionnement');
     expect(label('en','revisionMode')).toBe('Versioning');
     expect(label('xx','revisionMode')).toBe('Versioning');
+    for(const [key,french,english] of [['attachedImages','Galerie','Gallery'],['attachedDocuments','Documents joints','Attached documents']]){
+      expect(label('fr',key)).toBe(french);
+      expect(label('en',key)).toBe(english);
+      expect(label('xx',key)).toBe(english);
+    }
     for(const key of ['disableRevisionTitle','disableRevisionHint','confirmDisableRevision','officialVersion','noOfficialVersion']){
       expect(label('fr',key)).not.toBe(key);expect(label('en',key)).not.toBe(key);expect(label('xx',key)).toBe(label('en',key));
     }
@@ -154,7 +159,7 @@ describe('stored cover normalization',()=>{
 });
 
 describe('actual BO cover form',()=>{
-  it('selects and removes a raster cover independently of attachments and saves the reference',async()=>{
+  it.each(['section','page'] as const)('selects and removes a raster cover on %s independently of attachments and saves the reference',async(kind)=>{
     setUiLanguage('en');
     const png=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII='),char=>char.charCodeAt(0));
     const blob=new Blob([png],{type:'image/png'});
@@ -163,7 +168,7 @@ describe('actual BO cover form',()=>{
     previewApi.mockReset();
     previewApi.mockResolvedValue(blob);
     const pdf={id:'c'.repeat(32),originalName:'manual.pdf',mimeType:'application/pdf',size:128,visibility:'private'};
-    const identity={id,kind:'section',content_key:null,parent_id:null,sort_order:0,titles:{en:'Section A'}};
+    const identity={id,kind,content_key:null,parent_id:null,sort_order:0,titles:{en:'Section A'}};
     const second={...image,id:'d'.repeat(32),originalName:'second.png'};
     let cover_id:string|null=null;
     let gallery=[image,second];
@@ -194,9 +199,12 @@ describe('actual BO cover form',()=>{
       throw new Error('Unexpected request: '+path);
     });
     const screen=render(ContentsPage);
+    if(kind==='page')await screen.getByRole('button',{name:'Standalone articles',exact:true}).click();
     await screen.getByRole('button',{name:'Open',exact:true}).click();
-    await expect.element(screen.getByRole('button',{name:'Subsections 3',exact:true})).toBeVisible();
-    await expect.element(screen.getByRole('button',{name:'Articles 12',exact:true})).toBeVisible();
+    if(kind==='section'){
+      await expect.element(screen.getByRole('button',{name:'Subsections 3',exact:true})).toBeVisible();
+      await expect.element(screen.getByRole('button',{name:'Articles 12',exact:true})).toBeVisible();
+    }
     const location=screen.getByRole('region',{name:'Editorial location'});
     await expect.element(location.getByRole('button',{name:'Move to another section'})).toBeVisible();
     expect(document.querySelector('.form-sidebar')?.contains(document.querySelector('[aria-label="Editorial location"]'))).toBe(true);
@@ -206,7 +214,10 @@ describe('actual BO cover form',()=>{
     expect(region.getByText('cover.png',{exact:true}).query()).toBeNull();
     expect(region.getByRole('button',{name:'Select',exact:true}).query()).toBeNull();
     expect(region.getByRole('button',{name:'Upload',exact:true}).query()).toBeNull();
-    const images=screen.getByRole('region',{name:'Revision images',exact:true});
+    const images=screen.getByRole('region',{name:'Gallery',exact:true});
+    await expect.element(images).toBeVisible();
+    expect(screen.getByText('No documents.',{exact:true}).query()).toBeNull();
+    expect(screen.getByText('Revision images',{exact:true}).query()).toBeNull();
     await images.getByRole('group',{name:'cover.png',exact:true}).getByRole('button',{name:'Select as cover',exact:true}).click();
     await expect.element(region.getByRole('button',{name:'Remove cover'})).toBeEnabled();
     await expect.element(region.getByRole('img',{name:'cover.png'}).first()).toBeVisible();
@@ -219,8 +230,9 @@ describe('actual BO cover form',()=>{
     await expect.element(images.getByRole('group',{name:'cover.png',exact:true})).toBeVisible();
     expect(images.getByRole('group',{name:'second.png',exact:true}).query()).toBeNull();
     await images.getByRole('group',{name:'cover.png',exact:true}).getByRole('button',{name:'Select as cover',exact:true}).click();
-    await screen.getByText('Attachments',{exact:true}).click();
-    await expect.element(screen.getByText('No attachments.',{exact:true})).toBeVisible();
+    if(kind==='section')await screen.getByText('Attachments',{exact:true}).click();
+    expect(screen.getByText('No attachments.',{exact:true}).query()).toBeNull();
+    await expect.element(screen.getByText('manual.pdf',{exact:true})).toBeVisible();
     await screen.getByRole('button',{name:'Save draft'}).click();
     await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
     expect(cover_id).toBe(image.id);
@@ -292,6 +304,9 @@ describe('direct editorial creation and contextual history',()=>{
     await expect.element(mode).not.toBeChecked();
     await mode.click();
     await expect.element(mode).toBeChecked();
+    expect(document.querySelectorAll('.media-groups details[open]')).toHaveLength(0);
+    expect(screen.getByText('No documents.',{exact:true}).query()).toBeNull();
+    expect(screen.getByRole('region',{name:'Gallery'}).query()).toBeNull();
     await mode.click();
     await expect.element(mode).not.toBeChecked();
     await mode.click();

@@ -54,6 +54,9 @@
   const supportsCover = $derived(detail?.kind==='section'||detail?.kind==='page');
   const gallery = $derived(attached.filter(item=>isCoverImage(item)&&item.id!==coverId));
   let available = $state<Attachment[]>([]);
+  const attachedDocuments = $derived(attached.filter(item=>!isCoverImage(item)));
+  const availableDocuments = $derived(available.filter(item=>!isCoverImage(item)&&!attached.some(doc=>doc.id===item.id)));
+  const availableImages = $derived(available.filter(item=>isCoverImage(item)&&item.id!==coverId&&!attached.some(doc=>doc.id===item.id)));
   let documentCursor = $state<string|null>(null);
   let previewDocument = $state<Attachment|null>(null);
   const maxDocumentBytes = 10*1024*1024;
@@ -639,25 +642,33 @@
       </section>
       <section class="panel media-panel">
         <div class="media-groups">
-          <details open={detail.kind!=='section'||attached.some(item=>!isCoverImage(item))}>
+          <details open={attachedDocuments.length>0||(!versioned&&detail.kind==='page')}>
             <summary>{t('attachments')}</summary>
             <div class="media-content">
               <p>{t('attachHint')}</p>
               {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
               <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={documentAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
-              <DocumentSelector documents={available.filter(item=>!isCoverImage(item)&&!attached.some(doc=>doc.id===item.id))} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
-              <EditorialMediaList items={attached.filter(item=>!isCoverImage(item))} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
-                heading={t('attachedDocuments')} empty={t('noAttachments')} onPreview={preview} onRemove={detach} onMove={reorderMedia}/>
+              {#if availableDocuments.length}
+                <DocumentSelector documents={availableDocuments} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
+              {/if}
+              {#if attachedDocuments.length}
+                <EditorialMediaList items={attachedDocuments} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
+                  heading={t('attachedDocuments')} empty={t('noAttachments')} onPreview={preview} onRemove={detach} onMove={reorderMedia}/>
+              {/if}
             </div>
           </details>
-          <details open={detail.kind!=='section'||gallery.length>0}>
+          <details open={gallery.length>0||(!versioned&&detail.kind==='page')}>
             <summary>{t('images')}</summary>
             <section class="media-content" aria-label={t('images')}>
               {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
               <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
-              <DocumentSelector documents={available.filter(item=>isCoverImage(item)&&item.id!==coverId&&!attached.some(doc=>doc.id===item.id))} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
-              <EditorialMediaList items={gallery} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
-                heading={t('attachedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} onRemove={detach} onMove={reorderMedia} onChooseCover={supportsCover?chooseCover:undefined}/>
+              {#if availableImages.length}
+                <DocumentSelector documents={availableImages} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
+              {/if}
+              {#if gallery.length}
+                <EditorialMediaList items={gallery} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
+                  heading={t('attachedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} onRemove={detach} onMove={reorderMedia} onChooseCover={supportsCover?chooseCover:undefined}/>
+              {/if}
             </section>
           </details>
           {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
