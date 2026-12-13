@@ -21,7 +21,7 @@ final class EditorialHtml
         // A fixed safe presentation vocabulary is independent of toolbar configuration.
         $config = $config
             ->allowElement('span', ['style', 'class'])
-            ->allowAttribute('class', ['p', 'h2', 'h3', 'h4', 'blockquote', 'ul', 'ol', 'li', 'pre'])
+            ->allowAttribute('class', ['span', 'p', 'h2', 'h3', 'h4', 'blockquote', 'ul', 'ol', 'li', 'pre'])
             ->allowElement('a', ['href', 'title'])
             ->allowLinkSchemes(['https', 'http', 'mailto'])
             ->withAttributeSanitizer(new EditorialPresentationAttributes());
