@@ -78,11 +78,15 @@
   {#if collection.next}<Button variant="secondary" disabled={busy} onclick={()=>{clear();onMore();}}>{t('more')}</Button>{/if}
 </section>
 <style>
-  .collection {display:grid;gap:0.75rem;padding:1.25rem;border:1px solid var(--bo-border);border-radius:14px;background:var(--bo-surface);}
+  .collection {display:grid;gap:0;padding:1.5rem;border:1px solid var(--bo-border);border-radius:var(--bo-radius-surface,6px);background:var(--bo-surface);min-width:0;}
+  .collection header {padding-bottom:1rem;}
+  .collection header h2 {font-size:1.2rem;letter-spacing:-.025em;margin:0;}
+  .collection > small {color:var(--bo-muted);padding-bottom:1rem;}
+  .collection > :global(button) {justify-self:start;margin-block:.5rem;}
   .actions {display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;}
   header h2,.collection-row strong {flex:1;overflow-wrap:anywhere;}
-  .collection-row {border:1px solid var(--bo-border);border-radius:8px;padding:0.75rem;display:grid;gap:0.5rem;}
-  .handle {cursor:grab;font-size:1.6rem;line-height:1;padding:0.35rem 0.6rem;}
+  .collection-row {border-top:1px solid var(--bo-border);padding:1rem 0;display:grid;gap:.5rem;min-width:0;}
+  .handle {cursor:grab;font-size:1.4rem;line-height:1;padding:.35rem .6rem;border:1px solid var(--bo-border);border-radius:var(--bo-radius-control,4px);color:var(--bo-text);background:var(--bo-surface);min-height:36px;}
   .handle:disabled{cursor:default;}
   .source{opacity:0.55;}
   .before{box-shadow:inset 0 3px 0 var(--bo-primary,#087d92);}

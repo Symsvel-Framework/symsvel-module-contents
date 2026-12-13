@@ -418,7 +418,7 @@
 
 <svelte:head><title>{t('title')}</title></svelte:head>
 <div class="page">
-  <header><h1>{t('title')}</h1><p>{t('intro')}</p></header>
+  {#if !detail}<header class="page-heading"><h1>{t('title')}</h1><p>{t('intro')}</p></header>{/if}
   {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
   {#if notice}<Alert kind="success">{t('saved')}</Alert>{/if}
   {#if !contextReady}
@@ -468,7 +468,7 @@
           onMove={(id,before,generation)=>run(()=>move(id,rootTab as Kind,null,before,generation))}/>
       {/if}
     {:else}
-      <section class="panel">
+      <header class="detail-heading">
         <nav class="actions breadcrumbs" aria-label={t('breadcrumb')}>
           <Button variant="secondary" disabled={busy||dirty||moving} onclick={()=>run(()=>root(detail?.content_key?'declared':detail?.kind==='section'||detail?.parent_id?'section':detail?.kind??rootTab))}>{t('title')}</Button>
           {#each detail.breadcrumbs as ancestor (ancestor.id)}
@@ -482,7 +482,7 @@
           {:else}
             <Button variant="secondary" disabled={busy||dirty||moving} onclick={()=>run(back)}>{t('back')}</Button>
           {/if}
-          <h2>{t((newIdentity?'createKind.':'kinds.')+detail.kind)}{#if form.title} : {form.title}{/if}</h2>
+          <h1>{t((newIdentity?'createKind.':'kinds.')+detail.kind)}{#if form.title} : {form.title}{/if}</h1>
           {#if !newIdentity&&!detail.content_key&&context.canEdit&&context.canPublish}
             <Button variant="danger" disabled={busy||dirty||moving} onclick={()=>run(beginDelete)}>{t('deleteContent')}</Button>
           {/if}
@@ -501,7 +501,7 @@
             {/each}
           </nav>
         {/if}
-      </section>
+      </header>
       <Modal open={deleteOpen} title={t('deleteContent')} onClose={closeDelete}>
         <div class="history-panel">
           {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
@@ -584,7 +584,7 @@
       <h2>{t('exposure')}</h2>
       {#if newIdentity}<small>{t('saveBeforeMedia')}</small>{/if}
       {#each scopes as scope}
-        <div class="actions">
+        <div class="actions exposure-row">
           <label>{t('scopes.'+scope)} <select bind:value={exposureChoice[scope]} disabled={busy || newIdentity || !context.canPublish || dirty}><option value="hidden">{t('hidden')}</option><option value="public" disabled={!detail.exposure[scope].eligible}>{t('public')}</option></select></label>
           {#if !detail.exposure[scope].eligible}<small>{t('ineligible')}</small>{/if}
           <Button disabled={busy || newIdentity || !context.canPublish || dirty || exposureChoice[scope] === detail.exposure[scope].visibility} onclick={() => run(() => changeExposure(scope))}>{t('apply')}</Button>
@@ -631,9 +631,13 @@
         <RichTextEditor source={form.body} disabled={busy||!context.canEdit} label={t('body')} onChange={value=>form.body=value}/>
         <small>{t('bodyHint')}</small>
         {/if}
+      </section>
+      <section class="panel seo-panel">
         <h2>{t('seo')}</h2>
         <label>{t('seoTitle')} <input value={form.seo_title} oninput={event=>changeSeoTitle(event.currentTarget.value)} maxlength="255" disabled={busy||!context.canEdit}/></label>
         <label>{t('seoDescription')} <textarea bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy||!context.canEdit}></textarea></label>
+      </section>
+      <section class="panel media-panel">
         <div class="media-groups">
           <details open={detail.kind!=='section'||attached.some(item=>!isCoverImage(item))}>
             <summary>{t('attachments')}</summary>
@@ -658,6 +662,8 @@
           </details>
           {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
         </div>
+      </section>
+      <section class="panel publication-actions">
         {#if dirty}<p>{t('unsaved')}</p>{/if}
         <div class="actions"><Button disabled={busy || !context.canEdit || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || !context.canPublish || ((dirty||pendingLocale) ? (!context.canEdit || !form.title.trim() || (detail.kind==='faq' && !faqValid)) : publishTarget === null)} onclick={() => run(publish)}>{t('publish')}</Button></div>
         {#if current.published_revision !== null}
@@ -717,30 +723,53 @@
 </div>
 
 <style>
-  .page { display:grid; gap:1rem; max-width:1440px; margin:auto; }
-  .form-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:1rem; align-items:start; }
+  .page { display:grid; gap:1.2rem; min-width:0; }
+  .page-heading,.detail-heading { display:grid; gap:.75rem; min-width:0; }
+  .page-heading h1,.detail-heading h1 { font-size:clamp(1.75rem,4vw,3rem); line-height:1.15; letter-spacing:-.045em; margin:0; overflow-wrap:anywhere; }
+  .page-heading p { margin:0; color:var(--bo-muted); line-height:1.5; }
+  .detail-heading { padding-bottom:.25rem; }
+  .form-grid { display:grid; grid-template-columns:minmax(0,320px) minmax(0,1fr); gap:1.2rem; align-items:start; }
   .form-sidebar,.form-main,.history-panel { display:grid; gap:1rem; min-width:0; align-content:start; }
-  .panel { min-width:0; }
+  .panel { display:grid; gap:1rem; min-width:0; padding:1.5rem; border:1px solid var(--bo-border); border-radius:var(--bo-radius-surface,6px); background:var(--bo-surface); }
+  .panel h2,.panel p { margin-block:0; }
+  .panel h2 { font-size:1.2rem; letter-spacing:-.025em; line-height:1.3; }
+  .panel p,.panel small { line-height:1.5; }
+  .panel small { color:var(--bo-muted); }
+  .form-sidebar .panel { gap:.8rem; padding:1.2rem; }
+  .form-sidebar .panel h2 { font-size:1rem; letter-spacing:-.01em; }
+  .editor-panel,.seo-panel { gap:1.25rem; }
+  .form-heading h1 { flex:1 1 260px; order:-1; }
   .form-heading :global(.history-button) { margin-inline-start:auto; }
   .form-heading :global(.history-button svg) { display:block; }
-  .media-groups,.media-content {display:grid;gap:.75rem;min-width:0;}
-  .media-groups details {border:1px solid var(--bo-border);border-radius:8px;padding:.75rem;}
-  .media-groups summary {font-weight:600;cursor:pointer;}
-  .media-content {padding-top:.75rem;}
-  @media(max-width:850px) { .form-grid { grid-template-columns: minmax(0,1fr); } .form-main { grid-row:1; } }
-  .panel { display:grid; gap:.75rem; padding:1rem; border:1px solid var(--bo-border); border-radius:12px; background:var(--bo-surface); }
-  .panel h2,.panel p { margin-block:0; }
-  .tabs { gap:0.5rem; }
-  .breadcrumbs { font-size:0.9rem; }
-  .actions,.entry { display:flex; flex-wrap:wrap; align-items:center; gap:0.75rem; }
-  .entry { justify-content:space-between; border-top:1px solid var(--bo-border); padding-top:0.75rem; overflow-wrap:anywhere; }
-  label { display:grid; gap:0.3rem; }
-  input,select,textarea { padding:0.5rem; border:1px solid var(--bo-border); border-radius:6px; background:var(--bo-surface); color:var(--bo-text); min-width:0; }
-  textarea { width:100%; box-sizing:border-box; }
-  .cover-field { gap:0.75rem; }
+  .media-groups,.media-content {display:grid;gap:1rem;min-width:0;}
+  .media-groups details {border:1px solid var(--bo-border);border-radius:var(--bo-radius-control,4px);padding:1rem;}
+  .media-groups summary {font-weight:700;cursor:pointer;}
+  .media-content {padding-top:1rem;}
+  .tabs { gap:.5rem; border-bottom:1px solid var(--bo-border); }
+  .tabs :global(.bo-button) { border:0; border-bottom:3px solid transparent; border-radius:0; background:transparent; color:var(--bo-text); padding:.75rem 1rem; }
+  .tabs :global(.bo-button[aria-pressed='true']) { border-bottom-color:var(--bo-primary); font-weight:800; }
+  .tabs :global(.bo-button:disabled) { opacity:.5; }
+  .breadcrumbs { font-size:.85rem; color:var(--bo-muted); }
+  .breadcrumbs :global(.bo-button) { background:transparent; border-color:transparent; color:var(--bo-text); padding-inline:0; }
+  .actions,.entry { display:flex; flex-wrap:wrap; align-items:center; gap:.75rem; }
+  .entry { justify-content:space-between; border-top:1px solid var(--bo-border); padding-top:.75rem; overflow-wrap:anywhere; }
+  label { display:grid; gap:.55rem; font-size:.82rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; }
+  input:not([type='checkbox']):not([type='radio']),select,textarea { padding:.75rem 1rem; border:1px solid var(--bo-border); border-radius:var(--bo-radius-control,4px); background:var(--bo-input,var(--bo-surface)); color:var(--bo-text); min-width:0; font:inherit; font-weight:400; letter-spacing:normal; text-transform:none; font-size:1rem; min-height:var(--bo-control-height,44px); }
+  input:disabled,select:disabled,textarea:disabled { opacity:.65; }
+  textarea { width:100%; box-sizing:border-box; resize:vertical; }
+  .seo-panel textarea { min-height:115px; }
+  .exposure-row { align-items:end; }
+  .exposure-row label { flex:1; min-width:0; }
+  .exposure-row :global(.bo-button) { min-height:var(--bo-control-height,44px); }
+  .cover-field { gap:.75rem; }
   .child-count{display:inline-block;margin-inline-start:.35rem;border-radius:999px;padding:.1rem .5rem;background:color-mix(in srgb,currentColor 12%,transparent);font-variant-numeric:tabular-nums;}
   .cover-preview { min-width:0; overflow-wrap:anywhere; }
-  .cover-preview :global(img) { display:block; width:100%; max-height:16rem; object-fit:contain; border-radius:8px; background:var(--bo-surface-muted); }
-  .strategy {display:flex;align-items:center;gap:.5rem;}
+  .cover-preview :global(img) { display:block; width:100%; max-height:16rem; object-fit:contain; border-radius:var(--bo-radius-control,4px); background:var(--bo-surface-muted); }
+  .strategy {display:flex;align-items:center;gap:.55rem;font-size:.95rem;letter-spacing:normal;text-transform:none;font-weight:600;}
+  .strategy input { width:18px;height:18px;flex-shrink:0; }
   .preview { overflow-wrap:anywhere; border:1px solid var(--bo-border); padding:1rem; }
+  .publication-actions { justify-items:end; }
+  .publication-actions .actions { justify-content:flex-end; }
+  @media(max-width:1100px) { .form-grid { grid-template-columns:minmax(0,1fr); } .form-main { grid-row:1; } }
+  @media(max-width:600px) { .panel { padding:1rem; } .form-heading h1 { flex-basis:100%; } }
 </style>
