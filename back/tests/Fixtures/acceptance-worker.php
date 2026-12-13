@@ -28,10 +28,29 @@ $service = new ContentAcceptance($connection, $contents, new EditorialHtml(), $d
 echo "ready\n";
 flush();
 try {
+    if (($input['operation'] ?? null) === 'publish') {
+        $generation = $contents->publish($input['id'], 'fr', $input['generation'], $input['draft']);
+        echo json_encode(['status'=>'published','generation'=>$generation], JSON_THROW_ON_ERROR)."\n";
+        exit(0);
+    }
+    if (($input['operation'] ?? null) === 'saveAndPublish') {
+        $generation = $contents->saveAndPublish($input['id'], 'fr', $input['generation'], 'Loser', '<p>Loser</p>');
+        echo json_encode(['status'=>'published','generation'=>$generation], JSON_THROW_ON_ERROR)."\n";
+        exit(0);
+    }
     $proof = $service->accept(new AcceptanceSubject('app', '42'), $input['id'], 'fr', $input['version'], true);
     echo json_encode(['status'=>'accepted','proof'=>$proof], JSON_THROW_ON_ERROR)."\n";
 } catch (\DomainException $error) {
     echo json_encode(['status'=>'conflict','code'=>$error->getMessage()], JSON_THROW_ON_ERROR)."\n";
+} catch (\Doctrine\DBAL\Exception\DriverException $error) {
+    if ($connection->getDatabasePlatform() instanceof \Doctrine\DBAL\Platforms\SQLitePlatform
+        && ($error instanceof \Doctrine\DBAL\Exception\RetryableException
+            || in_array((string) $error->getCode(), ['5','517'], true))) {
+        echo json_encode(['status'=>'sqlite_busy'], JSON_THROW_ON_ERROR)."\n";
+    } else {
+        echo json_encode(['status'=>'error','class'=>$error::class], JSON_THROW_ON_ERROR)."\n";
+        exit(1);
+    }
 } catch (\Throwable $error) {
     echo json_encode(['status'=>'error','class'=>$error::class], JSON_THROW_ON_ERROR)."\n";
     exit(1);
