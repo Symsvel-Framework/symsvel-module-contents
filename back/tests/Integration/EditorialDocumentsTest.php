@@ -242,6 +242,7 @@ final class EditorialDocumentsTest extends TestCase
             return $this->editorial->upload($id,'fr',new UploadedFile($path,'image.png','image/png',UPLOAD_ERR_OK,true));
         };
         $unused=$make();$cover=$make();$gallery=$make();$interrupted=$make();
+        $this->contents->setRevisionMode($id,true,0);
         $original=$this->editorial->ownedDocument($id,'fr',$unused);
         $this->contents->saveAndPublish($id,'fr',0,'Title','Body',attachments:[$gallery],cover:$cover);
         $this->contents->saveAndPublish($id,'fr',2,'Removed','Body',attachments:[],cover:null);
@@ -288,6 +289,36 @@ final class EditorialDocumentsTest extends TestCase
         self::assertSame([],$this->editorial->purgeIds());
         self::assertNull($this->editorial->inspect($interrupted));
         self::assertFileDoesNotExist($this->root.'/private/'.$pending->storageKey);
+    }
+
+    public function testOrdinaryMediaBecomesPurgeableOnlyAfterItsLastRetainedReferenceDisappears(): void
+    {
+        $id = $this->page();
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/l8AAAAASUVORK5CYII=',true);
+        $make = function () use ($id,$png): string {
+            $path = tempnam($this->root,'image-');
+            file_put_contents($path,$png);
+            return $this->editorial->upload($id,'fr',new UploadedFile($path,'image.png','image/png',UPLOAD_ERR_OK,true));
+        };
+        $cover=$make();$trial=$make();$gallery=$make();
+        $this->contents->saveAndPublish($id,'fr',0,'Live','Body',attachments:[$gallery],cover:$cover);
+        $this->contents->saveDraft($id,'fr',2,'Trial','Body',attachments:[$trial],cover:null);
+        $this->contents->saveDraft($id,'fr',3,'Removed','Body',attachments:[],cover:null);
+        $inventory=array_column($this->editorial->available($id,'fr'),'canPurge','id');
+        self::assertFalse($inventory[$cover]);
+        self::assertFalse($inventory[$gallery]);
+        self::assertTrue($inventory[$trial]);
+        self::assertTrue($this->editorial->purgeImage($id,'fr',$trial));
+        self::assertNotNull($this->editorial->ownedDocument($id,'fr',$cover));
+        $this->contents->publish($id,'fr',4,4);
+        self::assertNull($this->contents->revision($id,'fr',1));
+        $inventory=array_column($this->editorial->available($id,'fr'),'canPurge','id');
+        self::assertTrue($inventory[$cover]);
+        self::assertTrue($inventory[$gallery]);
+        self::assertTrue($this->editorial->purgeImage($id,'fr',$cover));
+        self::assertTrue($this->editorial->purgeImage($id,'fr',$gallery));
+        self::assertSame([],$this->editorial->available($id,'fr'));
+        self::assertSame([4],array_column($this->contents->history($id,'fr'),'revision'));
     }
 
     public function testRevisionOwnershipHistoryAndRestrictiveDeletion(): void
@@ -353,7 +384,8 @@ final class EditorialDocumentsTest extends TestCase
         self::assertSame(1,(int)$this->contents->published($id,'fr')['revision']);
         $this->contents->saveDraft($id,'fr',3,'Restored','Body',attachments:$this->contents->attachmentIds($id,'fr',1));
         self::assertSame([$first,$second],$this->contents->attachmentIds($id,'fr',4));
-        self::assertSame([$second,$first],$this->contents->attachmentIds($id,'fr',3));
+        self::assertSame([],$this->contents->attachmentIds($id,'fr',3));
+        self::assertNull($this->contents->revision($id,'fr',3));
     }
 
     public function testInvalidUploadAndPendingEvidenceNeverBecomeRevisionAttachments(): void

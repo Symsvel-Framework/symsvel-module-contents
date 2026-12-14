@@ -130,8 +130,8 @@ final class AcceptanceConcurrencyTest extends TestCase
                 self::assertSame(3, $state['state']->publishedRevision);
                 self::assertSame('Winner', $r->published($id, 'fr')['title']);
                 self::assertSame('<p>Winner</p>', $r->published($id, 'fr')['body']);
-                self::assertSame('Initial', $r->revision($id, 'fr', 1)['title']);
-                self::assertCount(2, $r->history($id, 'fr'));
+                self::assertSame($versioned ? 'Initial' : null, $r->revision($id, 'fr', 1)['title'] ?? null);
+                self::assertCount($versioned ? 2 : 1, $r->history($id, 'fr'));
                 $official = $r->officialVersions($id, 'fr');
                 self::assertSame($versioned ? [2, 1] : [], array_column($official, 'version_number'));
                 self::assertSame($versioned ? [3, 1] : [], array_column($official, 'revision'));

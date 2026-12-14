@@ -54,7 +54,7 @@ final class ContentRepositoryTest extends TestCase
         self::assertSame(1, $this->repository->saveDraft($id, 'en', 0, 'Terms', 'English draft'));
         self::assertSame(4, $this->repository->publish($id, 'fr', 3, 3));
         self::assertSame('Nouvelle version', $this->repository->published($id, 'fr')['body']);
-        self::assertSame('Ancienne version', $this->repository->revision($id, 'fr', 1)['body']);
+        self::assertNull($this->repository->revision($id, 'fr', 1));
         self::assertNull($this->repository->state($id, 'fr')['state']->draftRevision);
         self::assertNull($this->repository->published($id, 'en'));
     }
@@ -80,7 +80,8 @@ final class ContentRepositoryTest extends TestCase
         self::assertSame(5, $this->repository->saveAndPublish($id, 'en', 3, 'Final', 'Updated'));
         self::assertSame('Updated', $this->repository->published($id, 'en')['body']);
         self::assertNull($this->repository->state($id, 'en')['state']->draftRevision);
-        self::assertSame('Published', $this->repository->revision($id, 'en', 1)['body']);
+        self::assertNull($this->repository->revision($id, 'en', 1));
+        self::assertNull($this->repository->revision($id, 'en', 3));
     }
 
     public function testWithdrawalIsAtomicAndDoesNotDiscardDraftOrAnotherLocale(): void
@@ -104,12 +105,12 @@ final class ContentRepositoryTest extends TestCase
         self::assertSame(4,$this->repository->unpublish($id,'fr',3,1));
         self::assertNull($this->repository->published($id,'fr'));
         self::assertSame(3,$this->repository->state($id,'fr')['state']->draftRevision);
-        self::assertSame('First',$this->repository->revision($id,'fr',1)['body']);
+        self::assertNull($this->repository->revision($id,'fr',1));
         self::assertSame('Help',$this->repository->published($id,'en')['title']);
         self::assertSame(5,$this->repository->publish($id,'fr',4,3));
         self::assertSame(6,$this->repository->unpublish($id,'fr',5,3));
         self::assertSame(3,$this->repository->state($id,'fr')['state']->draftRevision);
-        self::assertCount(2,$this->repository->history($id,'fr'));
+        self::assertCount(1,$this->repository->history($id,'fr'));
     }
 
     public function testListTitlesUsesWorkingRevisionAndSupportsFourLetterLanguage(): void
@@ -189,6 +190,40 @@ final class ContentRepositoryTest extends TestCase
         self::assertSame('Existing', $this->repository->published($id, 'en')['title']);
         self::assertNull($this->repository->published($id, 'en')['faq_items']);
         self::assertSame(2, $this->repository->state($id, 'en')['generation']);
+    }
+
+    public function testRetentionKeepsOnlyPointersAndOfficialVersionsAndPrunesLegacyRowsOnWrite(): void
+    {
+        $r = $this->repository;
+        $id = $r->create('page');
+        $r->addLocale($id,'fr','retention-fr');
+        $r->addLocale($id,'en','retention-en');
+        $r->saveAndPublish($id,'en',0,'English','Other locale');
+        $r->setRevisionMode($id,true,0 + $r->revisionMode($id)['revision_generation']);
+        $r->saveAndPublish($id,'fr',0,'Official','Original');
+        $r->saveDraft($id,'fr',2,'Discarded','Draft');
+        $r->saveDraft($id,'fr',3,'Working','Draft');
+        self::assertSame([4,1],array_column($r->history($id,'fr'),'revision'));
+        $r->setRevisionMode($id,false,$r->revisionMode($id)['revision_generation'],true);
+        $r->publish($id,'fr',4,4);
+        $r->saveDraft($id,'fr',5,'Next draft','Body');
+        self::assertSame([6,4,1],array_column($r->history($id,'fr'),'revision'));
+        // Simulate an obsolete revision from an installation predating this policy.
+        $legacy = $r->revision($id,'fr',4);
+        $legacy['revision'] = 3;
+        $this->connection->insert('symsvel_content_revisions',$legacy);
+        try {
+            $r->saveDraft($id,'fr',5,'Stale','Body');
+            self::fail('Stale save must not prune anything.');
+        } catch (\DomainException $error) {
+            self::assertSame('contents.revision.conflict',$error->getMessage());
+        }
+        self::assertNotNull($r->revision($id,'fr',3));
+        $r->saveAndPublish($id,'fr',6,'Ordinary','New public');
+        self::assertSame([7,1],array_column($r->history($id,'fr'),'revision'));
+        self::assertSame([1],array_column($r->officialVersions($id,'fr'),'revision'));
+        self::assertSame('Original',$r->revision($id,'fr',1)['body']);
+        self::assertSame('Other locale',$r->published($id,'en')['body']);
     }
 
     public function testOfficialVersionsAreOptionalAndRetainTheirNumberAcrossPolicyChanges(): void

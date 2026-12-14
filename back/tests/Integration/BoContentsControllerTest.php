@@ -509,30 +509,30 @@ final class BoContentsControllerTest extends TestCase
         $id = $this->repository->create('page');
         $this->repository->addLocale($id, 'fr', 'history');
         $this->repository->addLocale($id, 'en', 'history');
-        $this->repository->saveDraft($id, 'fr', 0, 'First', '<p onclick="alert(1)">Old</p>', 'SEO', 'Description');
-        $this->repository->saveDraft($id, 'fr', 1, 'Second', '<p>Live</p>');
-        $this->repository->publish($id, 'fr', 2, 2);
+        $this->repository->setRevisionMode($id,true,0);
+        $this->repository->saveAndPublish($id, 'fr', 0, 'First', '<p onclick="alert(1)">Old</p>', 'SEO', 'Description');
+        $this->repository->saveAndPublish($id, 'fr', 2, 'Second', '<p>Live</p>');
         $this->repository->saveDraft($id, 'en', 0, 'English', 'Different');
-        $restore = self::request(['generation' => 3, 'revision' => 1]);
+        $restore = self::request(['generation' => 4, 'revision' => 1]);
         self::assertSame(403, $this->controller->history(Request::create('/'), $id, 'fr')->getStatusCode());
         $this->grants = ['list'];
         $history = $this->controller->history(Request::create('/'), $id, 'fr');
-        self::assertSame([2,1], array_column(json_decode($history->getContent(),true)['data'],'revision'));
+        self::assertSame([3,1], array_column(json_decode($history->getContent(),true)['data'],'revision'));
         self::assertStringNotContainsString('onclick', $history->getContent());
-        self::assertSame([1], array_column(json_decode($this->controller->history(Request::create('/?before=2'),$id,'fr')->getContent(),true)['data'],'revision'));
+        self::assertSame([1], array_column(json_decode($this->controller->history(Request::create('/?before=3'),$id,'fr')->getContent(),true)['data'],'revision'));
         self::assertSame(400,$this->controller->history(Request::create('/?before=-1'),$id,'fr')->getStatusCode());
         self::assertSame(403,$this->controller->restore($restore,$id,'fr')->getStatusCode());
         $this->grants = ['edit'];
-        self::assertSame(404,$this->controller->restore(self::request(['generation'=>3,'revision'=>99]),$id,'fr')->getStatusCode());
+        self::assertSame(404,$this->controller->restore(self::request(['generation'=>4,'revision'=>99]),$id,'fr')->getStatusCode());
         self::assertSame(200,$this->controller->restore($restore,$id,'fr')->getStatusCode());
         self::assertSame(409,$this->controller->restore($restore,$id,'fr')->getStatusCode());
         self::assertSame('Second',$this->repository->published($id,'fr')['title']);
-        self::assertSame('First',$this->repository->revision($id,'fr',4)['title']);
-        self::assertSame('SEO',$this->repository->revision($id,'fr',4)['seo_title']);
-        self::assertStringNotContainsString('onclick',$this->repository->revision($id,'fr',4)['body']);
+        self::assertSame('First',$this->repository->revision($id,'fr',5)['title']);
+        self::assertSame('SEO',$this->repository->revision($id,'fr',5)['seo_title']);
+        self::assertStringNotContainsString('onclick',$this->repository->revision($id,'fr',5)['body']);
         self::assertStringContainsString('onclick',$this->repository->revision($id,'fr',1)['body']);
         self::assertSame(1,$this->repository->state($id,'en')['generation']);
-        self::assertSame([4,2,1],array_column($this->repository->history($id,'fr'),'revision'));
+        self::assertSame([5,3,1],array_column($this->repository->history($id,'fr'),'revision'));
     }
 
     public function testStructuredFaqSharesPublicationAndHistoryWithoutRawHtml(): void
@@ -575,6 +575,7 @@ final class BoContentsControllerTest extends TestCase
             $api = new ContentsDocumentsController($this->gate,$editorial,$this->exposure,new DocumentResponseFactory($service),$this->languages,new NullLogger());
             $id = $this->repository->create('page');
             $this->repository->addLocale($id,'fr','documents');
+            $this->repository->setRevisionMode($id,true,0);
             $other = $this->repository->create('page');
             $this->repository->addLocale($other,'fr','other-documents');
             $path = $root.'/upload.txt';
@@ -655,6 +656,7 @@ final class BoContentsControllerTest extends TestCase
             $id = $this->repository->create('section');
             $this->repository->addLocale($id,'fr','cover');
             $this->repository->addLocale($id,'en','cover');
+            $this->repository->setRevisionMode($id,true,0);
             $other = $this->repository->create('page');
             $this->repository->addLocale($other,'fr','other-cover');
             $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/l8AAAAASUVORK5CYII=',true);
