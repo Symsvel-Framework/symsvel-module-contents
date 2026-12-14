@@ -230,6 +230,63 @@ final class EditorialDocumentsTest extends TestCase
         finally { fclose($stream); }
     }
 
+    public function testUnusedRasterPurgeAndRecoveryNeverRemoveReferencedImages(): void
+    {
+        $id = $this->page();
+        $other = $this->page();
+        $this->contents->addLocale($id,'en','other-language');
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/l8AAAAASUVORK5CYII=',true);
+        $make = function () use ($png,$id): string {
+            $path = tempnam($this->root,'image-');
+            file_put_contents($path,$png);
+            return $this->editorial->upload($id,'fr',new UploadedFile($path,'image.png','image/png',UPLOAD_ERR_OK,true));
+        };
+        $unused=$make();$cover=$make();$gallery=$make();$interrupted=$make();
+        $original=$this->editorial->ownedDocument($id,'fr',$unused);
+        $this->contents->saveAndPublish($id,'fr',0,'Title','Body',attachments:[$gallery],cover:$cover);
+        $this->contents->saveAndPublish($id,'fr',2,'Removed','Body',attachments:[],cover:null);
+        $inventory=array_column($this->editorial->available($id,'fr'),'canPurge','id');
+        self::assertTrue($inventory[$unused]);
+        self::assertFalse($inventory[$cover]);
+        self::assertFalse($inventory[$gallery]);
+        self::assertFalse($this->editorial->purgeImage($other,'fr',$unused));
+        self::assertFalse($this->editorial->purgeImage($id,'en',$unused));
+        foreach ([$cover,$gallery] as $protected) {
+            try {
+                $this->editorial->purgeImage($id,'fr',$protected);
+                self::fail('Historical media is protected.');
+            } catch (\DomainException $error) {
+                self::assertSame('contents.documents.referenced',$error->getMessage());
+                self::assertNotNull($this->editorial->ownedDocument($id,'fr',$protected));
+            }
+        }
+        self::assertTrue($this->editorial->purgeImage($id,'fr',$unused));
+        self::assertNull($this->editorial->inspect($unused));
+        self::assertNull($this->documents->find($original->id));
+        self::assertFileDoesNotExist($this->root.'/private/'.$original->storageKey);
+        self::assertFalse($this->editorial->purgeImage($id,'fr',$unused));
+        self::assertSame(4,$this->contents->state($id,'fr')['generation']);
+
+        $pending=$this->editorial->ownedDocument($id,'fr',$interrupted);
+        $this->connection->update('symsvel_content_uploads',['document_id'=>null,'deleting_document_id'=>$pending->id],['id'=>$interrupted]);
+        self::assertNull($this->editorial->ownedDocument($id,'fr',$interrupted));
+        try {
+            $this->editorial->recoverReady($interrupted);
+            self::fail('A deletion intent cannot be adopted as a new upload.');
+        } catch (\DomainException $error) {
+            self::assertSame('contents.documents.recovery_conflict',$error->getMessage());
+        }
+        try {
+            $this->contents->saveDraft($id,'fr',4,'Invalid','Body',attachments:[$interrupted]);
+            self::fail('An in-flight purge cannot be attached.');
+        } catch (\InvalidArgumentException) {
+            self::assertSame(4,$this->contents->state($id,'fr')['generation']);
+        }
+        $this->editorial->resumeImagePurge($interrupted);
+        self::assertNull($this->editorial->inspect($interrupted));
+        self::assertFileDoesNotExist($this->root.'/private/'.$pending->storageKey);
+    }
+
     public function testRevisionOwnershipHistoryAndRestrictiveDeletion(): void
     {
         $id = $this->page();

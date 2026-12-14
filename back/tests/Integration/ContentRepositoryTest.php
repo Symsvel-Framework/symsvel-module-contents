@@ -16,6 +16,7 @@ use DoctrineMigrations\Version20261209080000;
 use DoctrineMigrations\Version20261209160000;
 use DoctrineMigrations\Version20261209180000;
 use DoctrineMigrations\Version20261214080000;
+use DoctrineMigrations\Version20261214103000;
 use DoctrineMigrations\Version20261202120000;
 use DoctrineMigrations\Version20261202140000;
 use PHPUnit\Framework\TestCase;
@@ -258,6 +259,7 @@ final class ContentRepositoryTest extends TestCase
         $manager = $this->connection->createSchemaManager();
         $from = $manager->introspectSchema();
         $to = clone $from;
+        (new Version20261214103000($this->connection, new NullLogger()))->down($to);
         (new Version20261214080000($this->connection, new NullLogger()))->down($to);
         (new Version20261209180000($this->connection, new NullLogger()))->down($to);
         (new Version20261209160000($this->connection, new NullLogger()))->down($to);

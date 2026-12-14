@@ -733,6 +733,15 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame(200,$this->controller->faqDraft(self::request(array_replace($faqDraft,['generation'=>3,'cover_id'=>null])),$faq,'fr',true)->getStatusCode());
             self::assertNull($this->repository->coverId($faq,'fr',4));
             self::assertSame(404,$api->publishedCover('front','fr',$faq,1,$faqCover)->getStatusCode());
+            file_put_contents($root.'/unused.png',$png);
+            $unused = $editorial->upload($id,'fr',new UploadedFile($root.'/unused.png','unused.png','image/png',UPLOAD_ERR_OK,true));
+            $this->grants = ['list'];
+            self::assertSame(403,$api->purge(Request::create('/','DELETE'),$id,'fr',$unused)->getStatusCode());
+            $this->grants = ['list','edit','publish'];
+            self::assertSame(404,$api->purge(Request::create('/','DELETE'),$other,'fr',$unused)->getStatusCode());
+            self::assertSame(409,$api->purge(Request::create('/','DELETE'),$id,'fr',$cover)->getStatusCode());
+            self::assertSame(200,$api->purge(Request::create('/','DELETE'),$id,'fr',$unused)->getStatusCode());
+            self::assertSame(404,$api->read(Request::create('/'),$id,'fr',$unused,'preview')->getStatusCode());
         } finally {
             $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST);
             foreach ($iterator as $entry) { $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname()); }
