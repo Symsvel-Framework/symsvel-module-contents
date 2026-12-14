@@ -223,7 +223,11 @@ describe('actual BO cover form',()=>{
     await expect.element(images).toBeVisible();
     expect(screen.getByText('No documents.',{exact:true}).query()).toBeNull();
     expect(screen.getByText('Revision images',{exact:true}).query()).toBeNull();
-    const thumbnail=images.getByRole('group',{name:'cover.png',exact:true}).getByRole('img',{name:'cover.png',exact:true});
+    const card=images.getByRole('group',{name:'cover.png',exact:true});
+    await expect.element(card).toBeVisible();
+    // Native Documents thumbnails are lazy: scroll the card into the viewport before waiting for its image.
+    card.element().scrollIntoView({block:'center',inline:'nearest'});
+    const thumbnail=card.getByRole('img',{name:'cover.png',exact:true});
     await expect.element(thumbnail).toBeVisible();
     await thumbnail.click();
     const modal=screen.getByRole('dialog',{name:'View document',exact:true});
