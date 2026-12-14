@@ -703,12 +703,17 @@
             <section class="media-content" aria-label={t('images')}>
               {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
               <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
-              {#if availableImages.length}
-                <DocumentSelector documents={availableImages} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
-              {/if}
               {#if gallery.length}
                 <EditorialMediaList items={gallery} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
                   heading={t('attachedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} onRemove={detach} onMove={reorderMedia} onChooseCover={supportsCover?chooseCover:undefined} onEditImage={editImage}/>
+              {/if}
+              {#if availableImages.length}
+                <details class="unused-images">
+                  <summary>{t('unusedImages')} ({availableImages.length})</summary>
+                  <p>{t('unusedImagesHint')}</p>
+                  <EditorialMediaList items={availableImages} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale&&attached.length<50}
+                    heading={t('unusedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} inactive onAttach={attach}/>
+                </details>
               {/if}
             </section>
           </details>
@@ -828,6 +833,8 @@
   .exposure-row label { flex:1; min-width:0; }
   .exposure-row :global(.bo-button) { min-height:var(--bo-control-height,44px); }
   .cover-field { gap:.75rem; }
+  .unused-images{border:1px dashed var(--bo-border);background:var(--bo-surface-muted);padding:.75rem;border-radius:var(--bo-radius-surface,6px);}
+  .unused-images summary{font-weight:600;}
   .metadata-form {display:grid;gap:1rem;min-width:0;}
   .metadata-form label {display:grid;gap:.4rem;}
   .metadata-form input,.metadata-form textarea {width:100%;min-width:0;box-sizing:border-box;}

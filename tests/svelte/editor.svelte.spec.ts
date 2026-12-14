@@ -285,6 +285,13 @@ describe('actual BO cover form',()=>{
     await expect.element(region.getByText('Cover description',{exact:true})).toBeVisible();
     await region.getByRole('button',{name:'Remove cover'}).click();
     await expect.poll(()=>document.querySelector('.cover-preview img')).toBeNull();
+    await screen.getByText('Unused images (1)',{exact:true}).click();
+    const unused=screen.getByRole('region',{name:'Unused images',exact:true});
+    await expect.element(unused.getByRole('group',{name:'cover.png',exact:true})).toBeVisible();
+    await expect.element(unused.getByText('Unused',{exact:true})).toBeVisible();
+    await expect.element(unused.getByRole('button',{name:'Add to gallery',exact:true})).toBeEnabled();
+    expect(unused.getByRole('button',{name:'Edit image',exact:true}).query()).toBeNull();
+    expect(images.getByRole('group',{name:'cover.png',exact:true}).query()).toBeNull();
     await screen.getByRole('button',{name:'Save draft'}).click();
     await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();
     expect(cover_id).toBeNull();
