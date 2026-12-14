@@ -50,7 +50,7 @@
       {#if href}<nav aria-label={t('parentSection')}><a {href}>{content.navigation.parent.title}</a></nav>{/if}
     {/if}
     <h1>{content.title}</h1>
-    {#if cover}<img class="editorial-cover" src={cover} alt="" decoding="async" referrerpolicy="no-referrer"/>{/if}{#if content.kind==='faq' && Array.isArray(content.faq_items)}<div class="editorial-body">{#each content.faq_items as item}<details><summary>{item.question}</summary><p class="faq-answer">{item.answer}</p></details>{/each}</div>{:else}<div class="editorial-body">{@html content.body}</div>{/if}
+    {#if cover}<img class="editorial-cover" src={cover} alt={content.cover?.alt??''} decoding="async" referrerpolicy="no-referrer"/>{/if}{#if content.kind==='faq' && Array.isArray(content.faq_items)}<div class="editorial-body">{#each content.faq_items as item}<details><summary>{item.question}</summary><p class="faq-answer">{item.answer}</p></details>{/each}</div>{:else}<div class="editorial-body">{@html content.body}</div>{/if}
     {#if content.kind==='section'}
       {#each [{kind:'section' as const,group:sections,key:'subsections' as const},{kind:'page' as const,group:articles,key:'articles' as const}] as entry (entry.kind)}
         {#if entry.group&&(entry.group.items.length||entry.group.next!==null)}
@@ -64,7 +64,7 @@
       {#if childError}<p role="alert">{t('childrenUnavailable')}</p>{/if}
     {/if}
     {#if content.attachments?.length}
-      <section><h2>{t('attachments')}</h2><ul>{#each content.attachments as item (item.id)}{@const href=attachmentUrl(content,item)}{#if href}<li><a {href} rel="noreferrer" referrerpolicy="no-referrer">{item.originalName}</a></li>{/if}{/each}</ul></section>
+      <section><h2>{t('attachments')}</h2><ul>{#each content.attachments as item (item.id)}{@const href=attachmentUrl(content,item)}{#if href}<li><a {href} rel="noreferrer" referrerpolicy="no-referrer">{item.displayName??item.originalName}</a></li>{/if}{/each}</ul></section>
     {/if}
   </article>
 {:else if status==='loading'}

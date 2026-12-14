@@ -89,12 +89,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Symsvel-Framework/symsvel-bo
-          ref: b21a1cfacd6954103a946ec3c8ab400c2131ae31
+          ref: 2c1d6efab4e8cec47e1918256feb8f5ff03334a2
           path: assembled
       - uses: actions/checkout@v4
         with:
           repository: Symsvel-Framework/symsvel-module-documents
-          ref: 04b7cd4d0d403fe31139994276881e26df083bf0
+          ref: d410bf9fdf741d975b049b3db7d62b7a05ca6321
           path: documents-native
       - uses: actions/checkout@v4
         with:
