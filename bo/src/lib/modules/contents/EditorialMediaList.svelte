@@ -3,12 +3,12 @@
   import DocumentViewer from '../documents/DocumentViewer.svelte';
   import type {DocumentItem} from '../documents/types';
   import {label,mediaName,type Attachment} from './presentation';
-  let {items,language,busy,canEdit,heading,empty,onPreview,onRemove,onMove,loadPrivatePreview,maxPreviewBytes=0,onChooseCover,onEditImage,inactive=false,onAttach,onPurge}:{
+  let {items,language,busy,canEdit,heading,empty,onPreview,onRemove,onMove,loadPrivatePreview,maxPreviewBytes=0,onChooseCover,onEditImage,inactive=false,onAttach,onPurge,canAttach=true}:{
     items:Attachment[];language:string|null;busy:boolean;canEdit:boolean;heading:string;empty:string;
     loadPrivatePreview?:(item:DocumentItem,signal:AbortSignal)=>Promise<Blob>;maxPreviewBytes?:number;
     onChooseCover?:(item:Attachment)=>void;
     onEditImage?:(item:Attachment)=>void;
-    inactive?:boolean;onAttach?:(item:Attachment)=>void;onPurge?:(item:Attachment)=>void;
+    inactive?:boolean;canAttach?:boolean;onAttach?:(item:Attachment)=>void;onPurge?:(item:Attachment)=>void;
     onPreview:(item:Attachment)=>void;onRemove?:(item:Attachment)=>void;onMove?:(source:string,target:string,after:boolean)=>void;
   }=$props();
   let selected=$state<string|null>(null);
@@ -63,11 +63,12 @@
       {/if}
       <span class="filename">{mediaName(item)}</span>
       {#if item.alt}<small>{item.alt}</small>{/if}
+      {#if inactive&&item.canPurge===false}<small>{t('imageProtected')}</small>{/if}
       <div class="actions">
         <Button variant="secondary" disabled={busy} onclick={()=>{clear();onPreview(item);}}>{t('mediaView')}</Button>
         {#if onRemove&&!inactive}<Button variant="secondary" disabled={busy||!canEdit} onclick={()=>{clear();onRemove?.(item);}}>{t('mediaDelete')}</Button>{/if}
-        {#if onAttach&&inactive}<Button variant="secondary" disabled={busy||!canEdit} onclick={()=>onAttach?.(item)}>{t('imageAttach')}</Button>{/if}
-        {#if onPurge&&inactive}<Button variant="secondary" disabled={busy||!canEdit} onclick={()=>onPurge?.(item)}>{t('imagePurge')}</Button>{/if}
+        {#if onAttach&&inactive}<Button variant="secondary" disabled={busy||!canEdit||!canAttach} onclick={()=>onAttach?.(item)}>{t('imageAttach')}</Button>{/if}
+        {#if onPurge&&inactive&&item.canPurge===true}<Button variant="secondary" disabled={busy||!canEdit} onclick={()=>onPurge?.(item)}>{t('imagePurge')}</Button>{/if}
         {#if onEditImage}<Button variant="secondary" disabled={busy||!canEdit} onclick={()=>{clear();onEditImage?.(item);}}>{t('editImageMetadata')}</Button>{/if}
         {#if onChooseCover}<Button variant="secondary" disabled={busy||!canEdit} onclick={()=>{clear();onChooseCover?.(item);}}>{t('mediaChooseCover')}</Button>{/if}
       </div>

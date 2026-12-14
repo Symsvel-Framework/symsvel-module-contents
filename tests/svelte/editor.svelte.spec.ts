@@ -170,6 +170,8 @@ describe('actual BO cover form',()=>{
     const pdf={id:'c'.repeat(32),originalName:'manual.pdf',mimeType:'application/pdf',size:128,visibility:'private'};
     const identity={id,kind,content_key:null,parent_id:null,sort_order:0,titles:{en:'Section A'}};
     const second={...image,id:'d'.repeat(32),originalName:'second.png'};
+    const trial={...image,id:'e'.repeat(32),originalName:'trial.png',canPurge:true};
+    let trialDeleted=false;
     let cover_id:string|null=null;
     let gallery=[image,second];
     let metadata:Array<{id:string;name:string;alt:string}>=[];
@@ -185,7 +187,8 @@ describe('actual BO cover form',()=>{
       if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,child_counts:{section:3,page:12},locales:[{locale:'en',slug:'section-a',generation,draft_revision:publishedRevision===null?generation:null,published_revision:publishedRevision}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
       if(path.includes('/revisions/'))return {data:{revision:publishedRevision??generation,title,body:'<p>Text</p>',seo_title:'',seo_description:'',faq_items:kind==='faq'?[{question:'Question?',answer:'Answer.'}]:null,attachments:gallery.map(present),cover_id,cover:cover_id===image.id?present(image):cover_id===second.id?present(second):null}};
       if(path.endsWith('/history'))return {data:[]};
-      if(path.endsWith('/documents'))return {data:[image,second,pdf]};
+      if(path.endsWith('/documents'))return {data:[{...image,canPurge:false},{...second,canPurge:false},pdf,...(trialDeleted?[]:[trial])]};
+      if(path.endsWith('/documents/'+trial.id)&&init?.method==='DELETE'){trialDeleted=true;return {data:{deleted:true}};}
       if((path.endsWith('/publish-draft')||path.endsWith('/publish-faq-draft'))&&init?.method==='PUT'){
         const body=JSON.parse(String(init.body));
         expect(body.generation).toBe(generation);
@@ -225,6 +228,19 @@ describe('actual BO cover form',()=>{
     await expect.element(images).toBeVisible();
     expect(screen.getByText('No documents.',{exact:true}).query()).toBeNull();
     expect(screen.getByText('Revision images',{exact:true}).query()).toBeNull();
+    await screen.getByText('Unused images (1)',{exact:true}).click();
+    const initialUnused=screen.getByRole('region',{name:'Unused images',exact:true});
+    await initialUnused.getByRole('group',{name:'trial.png',exact:true}).getByRole('button',{name:'Delete permanently',exact:true}).click();
+    const purge=screen.getByRole('dialog',{name:'Delete permanently',exact:true});
+    await expect.element(purge).toBeVisible();
+    await purge.getByRole('button',{name:'Cancel',exact:true}).click();
+    await expect.poll(()=>purge.query()).toBeNull();
+    expect(trialDeleted).toBe(false);
+    await initialUnused.getByRole('group',{name:'trial.png',exact:true}).getByRole('button',{name:'Delete permanently',exact:true}).click();
+    await purge.getByRole('button',{name:'Confirm deletion',exact:true}).click();
+    await expect.poll(()=>trialDeleted).toBe(true);
+    await expect.poll(()=>purge.query()).toBeNull();
+    expect(api.mock.calls.filter(([,init])=>init?.method==='DELETE')).toHaveLength(1);
     const card=images.getByRole('group',{name:'cover.png',exact:true});
     await expect.element(card).toBeVisible();
     // Native Documents thumbnails are lazy: scroll the card into the viewport before waiting for its image.
@@ -291,6 +307,8 @@ describe('actual BO cover form',()=>{
     await expect.element(unused.getByText('Unused',{exact:true})).toBeVisible();
     await expect.element(unused.getByRole('button',{name:'Add to gallery',exact:true})).toBeEnabled();
     expect(unused.getByRole('button',{name:'Edit image',exact:true}).query()).toBeNull();
+    expect(unused.getByRole('button',{name:'Delete permanently',exact:true}).query()).toBeNull();
+    await expect.element(unused.getByText('Retained in a saved revision.',{exact:true})).toBeVisible();
     expect(images.getByRole('group',{name:'cover.png',exact:true}).query()).toBeNull();
     await screen.getByRole('button',{name:'Save draft'}).click();
     await expect.element(screen.getByRole('button',{name:'Save draft'})).toBeDisabled();

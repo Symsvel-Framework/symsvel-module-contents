@@ -192,6 +192,8 @@ export default {
   "imageUnused": "Non utilisée",
   "imageAttach": "Ajouter à la galerie",
   "imagePurge": "Supprimer définitivement",
+  "imageProtected": "Conservée dans une révision enregistrée.",
+  "imagePurgeHint": "Cette image sera définitivement supprimée du stockage. Cette action est irréversible.",
   "mediaView": "Voir",
   "mediaDelete": "Retirer",
   "mediaChooseCover": "Sélectionner comme couverture"

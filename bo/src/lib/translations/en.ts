@@ -192,6 +192,8 @@ export default {
   "imageUnused": "Unused",
   "imageAttach": "Add to gallery",
   "imagePurge": "Delete permanently",
+  "imageProtected": "Retained in a saved revision.",
+  "imagePurgeHint": "This image will be permanently deleted from storage. This action cannot be undone.",
   "mediaView": "View",
   "mediaDelete": "Remove",
   "mediaChooseCover": "Select as cover"
