@@ -213,6 +213,17 @@ final readonly class EditorialDocuments
         $this->bind($id, $document);
     }
 
+    /** Read-only maintenance inventory of interrupted image purges. */
+    public function purgeIds(int $limit = 100, ?string $after = null): array
+    {
+        if ($limit < 1 || $limit > 1000) throw new \InvalidArgumentException('contents.documents.invalid');
+        if ($after !== null) self::folder($after);
+        $query = $this->connection->createQueryBuilder()->select('id')->from('symsvel_content_uploads')
+            ->where('deleting_document_id IS NOT NULL')->orderBy('id','ASC')->setMaxResults($limit);
+        if ($after !== null) $query->andWhere('id > :after')->setParameter('after',$after);
+        return $query->executeQuery()->fetchFirstColumn();
+    }
+
     /** Keyset maintenance inventory, including incomplete reservations. */
     public function reservations(?string $after = null): array
     {

@@ -282,7 +282,10 @@ final class EditorialDocumentsTest extends TestCase
         } catch (\InvalidArgumentException) {
             self::assertSame(4,$this->contents->state($id,'fr')['generation']);
         }
+        self::assertSame([$interrupted],$this->editorial->purgeIds());
+        self::assertSame([],$this->editorial->purgeIds(1,$interrupted));
         $this->editorial->resumeImagePurge($interrupted);
+        self::assertSame([],$this->editorial->purgeIds());
         self::assertNull($this->editorial->inspect($interrupted));
         self::assertFileDoesNotExist($this->root.'/private/'.$pending->storageKey);
     }
