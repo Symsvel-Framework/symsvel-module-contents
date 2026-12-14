@@ -665,6 +665,7 @@ final class ContentRepository
 
             $this->insertAttachments($id, $locale, $next, $selected);
             if ($selectedCover !== null) $this->insertCover($id, $locale, $next, $selectedCover);
+            $this->pruneSupersededRevisions($id, $locale);
             return $next;
         });
     }
@@ -823,6 +824,7 @@ final class ContentRepository
             if ($mode['revision']) {
                 $this->recordOfficialVersion($id, $locale, $expectedDraft);
             }
+            $this->pruneSupersededRevisions($id, $locale);
 
             return $next;
         });
@@ -844,6 +846,7 @@ final class ContentRepository
             $this->compareAndSwap($id, $locale, $expectedGeneration, [
                 'generation' => $next, 'published_revision' => null, 'draft_revision' => $withdrawn->draftRevision,
             ]);
+            $this->pruneSupersededRevisions($id, $locale);
             return $next;
         });
     }
@@ -911,6 +914,27 @@ final class ContentRepository
             'UPDATE symsvel_contents SET revision_generation = revision_generation WHERE id = ?',
             [$id],
         );
+    }
+
+    /** Called only after a successful editorial write under locale-then-identity locks.
+     * Keep working/public pointers and all official revisions, regardless of current mode.
+     * Remove relations before technical rows; restrictive official/evidence FKs remain.
+     * Never delete upload reservations, document metadata or physical files here.
+     */
+    private function pruneSupersededRevisions(string $id, string $locale): void
+    {
+        $state = $this->state($id, $locale)['state'];
+        $condition = 'content_id = ? AND locale = ? AND revision NOT IN (
+            SELECT revision FROM symsvel_content_official_versions WHERE content_id = ? AND locale = ?
+        )';
+        $parameters = [$id, $locale, $id, $locale];
+        foreach (array_unique(array_filter([$state->draftRevision, $state->publishedRevision], static fn ($value): bool => $value !== null)) as $keep) {
+            $condition .= ' AND revision <> ?';
+            $parameters[] = $keep;
+        }
+        foreach (['symsvel_content_revision_covers', 'symsvel_content_revision_documents', 'symsvel_content_revisions'] as $table) {
+            $this->connection->executeStatement('DELETE FROM '.$table.' WHERE '.$condition, $parameters);
+        }
     }
 
     private function compareAndSwap(string $id, string $locale, int $expected, array $values): void

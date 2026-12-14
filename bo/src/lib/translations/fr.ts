@@ -187,7 +187,14 @@ export default {
   "imageMetadataHint": "Les modifications seront enregistrées avec le contenu. Laissez le texte alternatif vide si l’image est décorative.",
   "imageMetadataInvalid": "Le nom ou le texte alternatif est invalide.",
   "imageMetadataDuplicate": "Ce nom est déjà utilisé par une image de ce contenu.",
+  "unusedImages": "Images non utilisées",
+  "unusedImagesHint": "Ces images ne font pas partie de la galerie ni de la couverture actuelle. Ajoutez-les à la galerie pour modifier leur nom et leur texte alternatif.",
+  "imageUnused": "Non utilisée",
+  "imageAttach": "Ajouter à la galerie",
+  "imagePurge": "Supprimer définitivement",
+  "imageProtected": "Conservée dans une révision enregistrée.",
+  "imagePurgeHint": "Cette image sera définitivement supprimée du stockage. Cette action est irréversible.",
   "mediaView": "Voir",
-  "mediaDelete": "Supprimer",
+  "mediaDelete": "Retirer",
   "mediaChooseCover": "Sélectionner comme couverture"
 } as const;

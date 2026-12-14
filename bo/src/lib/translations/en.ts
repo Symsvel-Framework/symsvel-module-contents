@@ -187,6 +187,13 @@ export default {
   "imageMetadataHint": "Changes are saved with the content. Leave alternative text empty for decorative images.",
   "imageMetadataInvalid": "The name or alternative text is invalid.",
   "imageMetadataDuplicate": "This name is already used by an image in this content.",
+  "unusedImages": "Unused images",
+  "unusedImagesHint": "These images are not part of the current gallery or cover. Add them to the gallery to edit their name and alternative text.",
+  "imageUnused": "Unused",
+  "imageAttach": "Add to gallery",
+  "imagePurge": "Delete permanently",
+  "imageProtected": "Retained in a saved revision.",
+  "imagePurgeHint": "This image will be permanently deleted from storage. This action cannot be undone.",
   "mediaView": "View",
   "mediaDelete": "Remove",
   "mediaChooseCover": "Select as cover"

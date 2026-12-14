@@ -61,6 +61,22 @@
   let documentCursor = $state<string|null>(null);
   let previewDocument = $state<Attachment|null>(null);
   let metadataItem = $state<Attachment|null>(null);
+  let purgeItem = $state<Attachment|null>(null);
+  function closePurge(){if(!busy)purgeItem=null;}
+  function requestPurge(item:Attachment){
+    if(busy||!context.canEdit||pendingLocale||!availableImages.some(row=>row.id===item.id&&row.canPurge===true))return;
+    purgeItem=item;
+  }
+  async function purgeImage(){
+    if(!purgeItem||!detail||!current||!context.canEdit||pendingLocale)return;
+    const item=purgeItem;
+    if(!availableImages.some(row=>row.id===item.id&&row.canPurge===true))return;
+    // Do not reload the content form: preserve unsaved editorial changes.
+    await boApi(documentPath(detail.id,current.locale)+'/'+item.id,{method:'DELETE'});
+    available=available.filter(row=>row.id!==item.id);
+    if(previewDocument?.id===item.id)previewDocument=null;
+    purgeItem=null;
+  }
   let metadataName = $state('');
   let metadataAlt = $state('');
   let metadataError = $state('');
@@ -224,7 +240,7 @@
   }
   async function selectLocale(row: LocaleRow|null) {
     // Clear the previous locale before awaiting: a failed load must not expose stale editable state.
-    current = null; saved = null; historyOpen=false; historyRows = []; disableRevisionOpen=false; inspected = null; restorePending = false; unpublishPending = false; faqItems = []; attached=[]; coverId=null; cover=null; available=[]; documentCursor=null; previewDocument=null; closeImageMetadata();
+    current = null; saved = null; historyOpen=false; historyRows = []; disableRevisionOpen=false; inspected = null; restorePending = false; unpublishPending = false; faqItems = []; attached=[]; coverId=null; cover=null; available=[]; documentCursor=null; previewDocument=null; purgeItem=null; closeImageMetadata();
     form = { title:'', body:'', seo_title:'', seo_description:'' };
     followSeoTitle=true;
     if(!row){
@@ -703,12 +719,17 @@
             <section class="media-content" aria-label={t('images')}>
               {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
               <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
-              {#if availableImages.length}
-                <DocumentSelector documents={availableImages} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
-              {/if}
               {#if gallery.length}
                 <EditorialMediaList items={gallery} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
                   heading={t('attachedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} onRemove={detach} onMove={reorderMedia} onChooseCover={supportsCover?chooseCover:undefined} onEditImage={editImage}/>
+              {/if}
+              {#if availableImages.length}
+                <details class="unused-images">
+                  <summary>{t('unusedImages')} ({availableImages.length})</summary>
+                  <p>{t('unusedImagesHint')}</p>
+                  <EditorialMediaList items={availableImages} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale} canAttach={attached.length<50}
+                    heading={t('unusedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} inactive onAttach={attach} onPurge={requestPurge}/>
+                </details>
               {/if}
             </section>
           </details>
@@ -760,6 +781,19 @@
         </div>
       </Modal>
       {/if}
+      <Modal open={purgeItem!==null} title={t('imagePurge')} onClose={closePurge}>
+        {#if purgeItem}
+          <div class="metadata-form">
+            <strong>{mediaName(purgeItem)}</strong>
+            <p>{t('imagePurgeHint')}</p>
+            {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
+            <div class="actions">
+              <Button disabled={busy||!context.canEdit} onclick={()=>run(purgeImage)}>{t('confirmDelete')}</Button>
+              <Button variant="secondary" disabled={busy} onclick={closePurge}>{t('cancel')}</Button>
+            </div>
+          </div>
+        {/if}
+      </Modal>
       <Modal open={metadataItem!==null} title={t('editImageMetadata')} onClose={closeImageMetadata}>
         {#if metadataItem}
           <div class="metadata-form">
@@ -828,6 +862,8 @@
   .exposure-row label { flex:1; min-width:0; }
   .exposure-row :global(.bo-button) { min-height:var(--bo-control-height,44px); }
   .cover-field { gap:.75rem; }
+  .unused-images{border:1px dashed var(--bo-border);background:var(--bo-surface-muted);padding:.75rem;border-radius:var(--bo-radius-surface,6px);}
+  .unused-images summary{font-weight:600;}
   .metadata-form {display:grid;gap:1rem;min-width:0;}
   .metadata-form label {display:grid;gap:.4rem;}
   .metadata-form input,.metadata-form textarea {width:100%;min-width:0;box-sizing:border-box;}

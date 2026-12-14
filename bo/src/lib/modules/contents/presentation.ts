@@ -21,7 +21,7 @@ export type StructureEntry = ContentIdentity & { parent_id:string|null; sort_ord
 export type Structure = { generation:number; items:StructureEntry[]; next:string|null };
 export type Detail = ContentIdentity & { parent_id:string|null; breadcrumbs:StructureEntry[]; structure_generation:number; child_counts?:{section:number;page:number}; revision?:boolean; revision_generation?:number; locales: LocaleRow[]; exposure: Record<Scope, Exposure> };
 export type FaqItem = { question: string; answer: string };
-export type Attachment = { id:string; originalName:string; mimeType:string; size:number; visibility:'private'; displayName?:string; alt?:string };
+export type Attachment = { id:string; originalName:string; mimeType:string; size:number; visibility:'private'; displayName?:string; alt?:string; canPurge?:boolean };
 export type ImageMetadata = {id:string;name:string;alt:string};
 export function mediaName(item:Attachment):string {return item.displayName??item.originalName;}
 export function selectedImageMetadata(items:readonly (Attachment|null)[]):ImageMetadata[] {
