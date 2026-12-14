@@ -234,7 +234,8 @@ describe('actual BO cover form',()=>{
     await expect.element(modal).toBeVisible();
     await expect.element(modal.getByRole('img',{name:'cover.png',exact:true})).toBeVisible();
     await modal.getByRole('button',{name:'Close',exact:true}).click();
-    await expect.element(modal).not.toBeVisible();
+    await expect.poll(()=>modal.query()).toBeNull();
+    await expect.poll(()=>document.querySelector('dialog[open]')).toBeNull();
     await region.getByRole('combobox',{name:'Choose cover image',exact:true}).selectOptions(image.id);
     await expect.element(region.getByRole('button',{name:'Remove cover'})).toBeEnabled();
     await expect.element(region.getByRole('img',{name:'cover.png'}).first()).toBeVisible();
@@ -242,7 +243,8 @@ describe('actual BO cover form',()=>{
     await region.getByRole('img',{name:'cover.png',exact:true}).click();
     await expect.element(modal).toBeVisible();
     await modal.getByRole('button',{name:'Close',exact:true}).click();
-    await expect.element(modal).not.toBeVisible();
+    await expect.poll(()=>modal.query()).toBeNull();
+    await expect.poll(()=>document.querySelector('dialog[open]')).toBeNull();
     expect(previewApi.mock.calls.some(([path])=>path===`/apibo/contents/${id}/en/documents/${image.id}/preview`)).toBe(true);
     expect(images.getByText('cover.png',{exact:true}).query()).toBeNull();
     expect(screen.getByRole('region',{name:'Images',exact:true}).getByText('cover.png',{exact:true}).query()).toBeNull();
