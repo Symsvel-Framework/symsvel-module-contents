@@ -54,6 +54,7 @@
   const supportsCover = $derived(detail?.kind==='section'||detail?.kind==='page');
   const gallery = $derived(attached.filter(item=>isCoverImage(item)&&item.id!==coverId));
   let available = $state<Attachment[]>([]);
+  const coverChoices = $derived([...gallery,...available.filter(item=>isCoverImage(item)&&item.id!==coverId&&!attached.some(doc=>doc.id===item.id))]);
   const attachedDocuments = $derived(attached.filter(item=>!isCoverImage(item)));
   const availableDocuments = $derived(available.filter(item=>!isCoverImage(item)&&!attached.some(doc=>doc.id===item.id)));
   const availableImages = $derived(available.filter(item=>isCoverImage(item)&&item.id!==coverId&&!attached.some(doc=>doc.id===item.id)));
@@ -252,11 +253,12 @@
     if(context.canEdit && candidate && candidate.id!==coverId && attached.length<50 && !attached.some(doc=>doc.id===candidate.id))attached=[...attached,candidate];
   }
   function chooseCover(item:Attachment) {
-    const candidate=attached.find(doc=>doc.id===item.id);
+    const candidate=attached.find(doc=>doc.id===item.id)??available.find(doc=>doc.id===item.id);
     if(busy||pendingLocale||!context.canEdit||!supportsCover||!candidate||candidate.id===coverId||!isCoverImage(candidate))return;
     const former=cover;
+    if(former&&!available.some(doc=>doc.id===former.id))available=[former,...available];
     if(previewDocument?.id===coverId)previewDocument=null;
-    // Swap the previous cover into the selected image's position, preserving gallery order and capacity.
+    // Gallery selection swaps the former cover into the selected position; inventory selection releases it to inventory.
     attached=attached.flatMap(doc=>doc.id===candidate.id
       ? (former&&!attached.some(other=>other.id===former.id)?[former]:[])
       : [doc]);
@@ -536,6 +538,35 @@
         {/if}
     <div class="form-grid">
       <aside class="form-sidebar">
+        {#if supportsCover}
+          <section class="panel cover-field" aria-label={t('cover')}>
+            <h2>{t('cover')}</h2>
+            <p>{t('coverHint')}</p>
+            {#if !current||pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
+            {#if cover&&current}
+              <div class="cover-preview">
+                {#key detail.id+'/'+current.locale+'/'+cover.id}
+                  <DocumentViewer document={cover} language={$uiLanguage} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview}/>
+                {/key}
+              </div>
+              <Button variant="secondary" disabled={busy} onclick={()=>preview(cover!)}>{t('viewCover')}</Button>
+            {:else if coverId}<Alert kind="error">{t('coverUnavailable')}</Alert>
+            {:else}<p>{t('noCover')}</p>{/if}
+            {#if coverId}<Button variant="secondary" disabled={busy||!context.canEdit||pendingLocale} onclick={removeCover}>{t('removeCover')}</Button>{/if}
+            {#if current&&!pendingLocale&&coverChoices.length}
+              <label>{t('chooseCover')}
+                <select value="" disabled={busy||!context.canEdit} onchange={event=>{
+                  const item=coverChoices.find(row=>row.id===event.currentTarget.value);
+                  if(item)chooseCover(item);
+                  event.currentTarget.value='';
+                }}>
+                  <option value="">{t('chooseCover')}</option>
+                  {#each coverChoices as item (item.id)}<option value={item.id}>{item.originalName}</option>{/each}
+                </select>
+              </label>
+            {:else if current&&!coverId&&!pendingLocale}<small>{t('chooseCoverFromGallery')}</small>{/if}
+          </section>
+        {/if}
           <section class="panel" aria-label={t('revisionMode')}>
             <label class="strategy"><input type="checkbox" checked={versioned} disabled={busy||!canChangeRevision} onchange={toggleRevision}/> {t('revisionMode')}</label>
             <small>{t('revisionModeHint')}</small>
@@ -564,25 +595,6 @@
             {/if}
           </Modal>
         {/if}
-      {#if current}        {#if supportsCover}
-          <section class="panel cover-field" aria-label={t('cover')}>
-            <h2>{t('cover')}</h2>
-            <p>{t('coverHint')}</p>
-            {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
-            {#if cover}
-              <div class="cover-preview">
-                {#key detail.id+'/'+current.locale+'/'+cover.id}
-                  <DocumentViewer document={cover} language={$uiLanguage} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview}/>
-                {/key}
-              </div>
-              <Button variant="secondary" disabled={busy} onclick={()=>preview(cover!)}>{t('viewCover')}</Button>
-            {:else if coverId}<Alert kind="error">{t('coverUnavailable')}</Alert>
-            {:else}<p>{t('noCover')}</p>{/if}
-            {#if coverId}<Button variant="secondary" disabled={busy||!context.canEdit||pendingLocale} onclick={removeCover}>{t('removeCover')}</Button>{/if}
-            {#if !coverId&&!pendingLocale}<small>{t('chooseCoverFromGallery')}</small>{/if}
-          </section>
-        {/if}
-{/if}
     <section class="panel">
       <h2>{t('exposure')}</h2>
       {#if newIdentity}<small>{t('saveBeforeMedia')}</small>{/if}
@@ -663,7 +675,7 @@
               {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
               <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
               {#if availableImages.length}
-                <DocumentSelector documents={availableImages} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
+                <DocumentSelector documents={availableImages} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
               {/if}
               {#if gallery.length}
                 <EditorialMediaList items={gallery} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}

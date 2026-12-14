@@ -183,5 +183,6 @@ export default {
   "chooseCoverFromGallery": "Sélectionnez une image de la galerie comme couverture.",
   "mediaView": "Voir",
   "mediaDelete": "Supprimer",
+  "chooseCover": "Choisir la couverture",
   "mediaChooseCover": "Sélectionner comme couverture"
 } as const;

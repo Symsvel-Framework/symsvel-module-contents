@@ -54,7 +54,7 @@
           aria-label={t('drag')+' : '+item.originalName} aria-pressed={selected===item.id}
           ondragstart={event=>start(event,item.id)} ondragend={clear} onclick={()=>choose(item.id)}><span aria-hidden="true">⠿</span></Button></div>{/if}
       {#if loadPrivatePreview}
-        <DocumentViewer document={item} {language} {loadPrivatePreview} {maxPreviewBytes} thumbnail/>
+        <DocumentViewer document={item} {language} {loadPrivatePreview} {maxPreviewBytes} onPreview={item=>onPreview(item)} thumbnail/>
       {:else}
         <div class="document-icon"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M5 2h9l5 5v15H5z M14 2v6h5 M8 13h8 M8 17h8"/></svg></div>
       {/if}
