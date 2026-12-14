@@ -8,6 +8,7 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Types\Types;
 use SymSvel\Module\Contents\Editorial\EditorialHtml;
 use SymSvel\Module\Contents\Editorial\FaqItems;
+use SymSvel\Module\Contents\Editorial\ImageMetadata;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Documents\DocumentService;
 use SymSvel\Module\Documents\DocumentVisibility;
@@ -73,7 +74,7 @@ final readonly class ContentAcceptance
             $attachments = [];
             foreach ($this->contents->attachmentIds($id, $locale, $revision) as $upload) {
                 if ($upload !== $coverId) {
-                    $attachments[] = $this->media($id, $locale, $upload);
+                    $attachments[] = $this->media($id, $locale, $upload, $revision);
                 }
             }
             $snapshot = [
@@ -83,7 +84,7 @@ final readonly class ContentAcceptance
                 'title' => $row['title'],
                 'body' => $this->html->sanitize($row['body']),
                 'faq_items' => $row['kind'] === 'faq' ? FaqItems::decode($row['faq_items']) : null,
-                'cover' => $coverId === null ? null : $this->media($id, $locale, $coverId),
+                'cover' => $coverId === null ? null : $this->media($id, $locale, $coverId, $revision),
                 'attachments' => $attachments,
             ];
             $json = json_encode($snapshot, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -166,11 +167,12 @@ final readonly class ContentAcceptance
             return null;
         }
         $snapshot = $proof['snapshot'];
+        $revision = (int) $snapshot['revision'];
         foreach (array_filter([$snapshot['cover'], ...$snapshot['attachments']]) as $media) {
             if ($media['id'] !== $upload) {
                 continue;
             }
-            $current = $this->media($id, $locale, $upload);
+            $current = $this->media($id, $locale, $upload, $revision);
             if ($current !== $media) {
                 throw new \RuntimeException('contents.acceptance.integrity');
             }
@@ -211,7 +213,7 @@ final readonly class ContentAcceptance
         return null;
     }
 
-    private function media(string $id, string $locale, string $upload): array
+    private function media(string $id, string $locale, string $upload, int $revision): array
     {
         $row = $this->connection->fetchAssociative(
             'SELECT u.id, d.original_name, d.mime_type, d.size, d.sha256
@@ -223,10 +225,10 @@ final readonly class ContentAcceptance
             || (int) $row['size'] < 0 || (int) $row['size'] > 10 * 1024 * 1024) {
             throw new \DomainException('contents.acceptance.integrity');
         }
-        return [
+        return ImageMetadata::present([
             'id'=>$row['id'], 'originalName'=>$row['original_name'], 'mimeType'=>$row['mime_type'],
             'size'=>(int) $row['size'], 'sha256'=>$row['sha256'],
-        ];
+        ], $this->contents->imageMetadata($id, $locale, $revision));
     }
 
     private static function validate(string $id, string $locale, int $version): void

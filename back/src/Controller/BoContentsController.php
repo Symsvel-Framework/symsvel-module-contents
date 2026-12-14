@@ -320,6 +320,7 @@ final readonly class BoContentsController
                 $row['attachments'] = $this->repository->attachments($id, $locale, $revision);
                 $row['cover'] = $this->repository->cover($id, $locale, $revision);
                 $row['cover_id'] = $this->repository->coverId($id, $locale, $revision);
+                unset($row['image_metadata']);
             }
             return $row;
         });
@@ -333,7 +334,7 @@ final readonly class BoContentsController
             if (($this->repository->find($id)['kind'] ?? null) === 'faq') {
                 throw new \InvalidArgumentException('contents.faq.invalid');
             }
-            $body = self::body($request, ['generation', 'title', 'body', 'seo_title', 'seo_description'], ['attachments','cover_id']);
+            $body = self::body($request, ['generation', 'title', 'body', 'seo_title', 'seo_description'], ['attachments','cover_id','image_metadata']);
             if (!is_int($body['generation'])) {
                 throw new \InvalidArgumentException();
             }
@@ -345,7 +346,7 @@ final readonly class BoContentsController
             $this->assertEditorialLanguage($locale);
             $operation = $directPublish ? 'saveAndPublish' : 'saveDraft';
             $generation = $this->repository->{$operation}(
-                $id, $locale, $body['generation'], $body['title'], $this->html->sanitize($body['body']), $body['seo_title'], $body['seo_description'], null, self::attachments($body), self::cover($body),
+                $id, $locale, $body['generation'], $body['title'], $this->html->sanitize($body['body']), $body['seo_title'], $body['seo_description'], null, self::attachments($body), self::cover($body), self::imageMetadata($body),
             );
             return $directPublish
                 ? ['generation' => $generation, 'draft_revision' => null, 'published_revision' => $generation - 1]
@@ -365,7 +366,7 @@ final readonly class BoContentsController
             if ($content['kind'] !== 'faq') {
                 throw new \InvalidArgumentException('contents.faq.invalid');
             }
-            $body = self::body($request, ['generation', 'title', 'items', 'seo_title', 'seo_description'], ['attachments','cover_id']);
+            $body = self::body($request, ['generation', 'title', 'items', 'seo_title', 'seo_description'], ['attachments','cover_id','image_metadata']);
             if (!is_int($body['generation']) || !is_array($body['items'])) {
                 throw new \InvalidArgumentException('contents.faq.invalid');
             }
@@ -379,7 +380,7 @@ final readonly class BoContentsController
             $operation = $directPublish ? 'saveAndPublish' : 'saveDraft';
             $generation = $this->repository->{$operation}(
                 $id, $locale, $body['generation'], $body['title'], $this->html->sanitize(FaqItems::html($items)),
-                $body['seo_title'], $body['seo_description'], $items, self::attachments($body), self::cover($body),
+                $body['seo_title'], $body['seo_description'], $items, self::attachments($body), self::cover($body), self::imageMetadata($body),
             );
             return $directPublish
                 ? ['generation' => $generation, 'draft_revision' => null, 'published_revision' => $generation - 1]
@@ -461,6 +462,7 @@ final readonly class BoContentsController
                 $this->html->sanitize($items === null ? $row['body'] : FaqItems::html($items)), $row['seo_title'], $row['seo_description'], $items,
                 $this->repository->attachmentIds($id, $locale, $body['revision']),
                 $this->repository->coverId($id, $locale, $body['revision']),
+                $this->repository->imageMetadata($id, $locale, $body['revision']),
             );
             return ['generation' => $generation, 'draft_revision' => $generation];
         });
@@ -526,6 +528,13 @@ final readonly class BoContentsController
         if (!array_key_exists('cover_id', $body)) return false;
         if ($body['cover_id'] !== null && !is_string($body['cover_id'])) throw new \InvalidArgumentException('contents.documents.invalid');
         return $body['cover_id'];
+    }
+
+    private static function imageMetadata(array $body): ?array
+    {
+        if (!array_key_exists('image_metadata', $body)) return null;
+        if (!is_array($body['image_metadata']) || !array_is_list($body['image_metadata'])) throw new \InvalidArgumentException('contents.documents.invalid');
+        return $body['image_metadata'];
     }
 
     private static function attachments(array $body): ?array

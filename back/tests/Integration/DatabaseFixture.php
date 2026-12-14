@@ -17,6 +17,7 @@ use DoctrineMigrations\Version20261208190000;
 use DoctrineMigrations\Version20261209080000;
 use DoctrineMigrations\Version20261209160000;
 use DoctrineMigrations\Version20261209180000;
+use DoctrineMigrations\Version20261214080000;
 use DoctrineMigrations\Version20261202120000;
 use DoctrineMigrations\Version20261202140000;
 use Psr\Log\NullLogger;
@@ -76,6 +77,7 @@ final class DatabaseFixture
         require_once dirname(__DIR__, 3).'/Migration/Version20261209080000.php';
         require_once dirname(__DIR__, 3).'/Migration/Version20261209160000.php';
         require_once dirname(__DIR__, 3).'/Migration/Version20261209180000.php';
+        require_once dirname(__DIR__, 3).'/Migration/Version20261214080000.php';
         $vendor = dirname(__DIR__, 3).'/vendor/symsvel-framework/module-documents/Migration/';
         require_once $vendor.'Version20261202120000.php';
         require_once $vendor.'Version20261202140000.php';
@@ -91,6 +93,7 @@ final class DatabaseFixture
         (new Version20261209080000($connection, new NullLogger()))->up($schema);
         (new Version20261209160000($connection, new NullLogger()))->up($schema);
         (new Version20261209180000($connection, new NullLogger()))->up($schema);
+        (new Version20261214080000($connection, new NullLogger()))->up($schema);
         foreach ($schema->toSql($connection->getDatabasePlatform()) as $sql) {
             $connection->executeStatement($sql);
         }

@@ -10,6 +10,7 @@ use Doctrine\DBAL\Types\Types;
 use Symfony\Component\String\Slugger\AsciiSlugger;
 use SymSvel\Module\Contents\Publication\PublicationState;
 use SymSvel\Module\Contents\Editorial\FaqItems;
+use SymSvel\Module\Contents\Editorial\ImageMetadata;
 
 /** @internal Persistence only. Does not grant access or sanitize editorial markup. */
 final class ContentRepository
@@ -610,7 +611,7 @@ final class ContentRepository
     }
 
     /** Save a new immutable revision. The current published pointer is never changed. */
-    public function saveDraft(string $id, string $locale, int $expectedGeneration, string $title, string $body, string $seoTitle = '', string $seoDescription = '', ?array $faqItems = null, ?array $attachments = null, string|false|null $cover = false): int
+    public function saveDraft(string $id, string $locale, int $expectedGeneration, string $title, string $body, string $seoTitle = '', string $seoDescription = '', ?array $faqItems = null, ?array $attachments = null, string|false|null $cover = false, ?array $imageMetadata = null): int
     {
         self::identity($id, $locale);
         self::text($title, 255, true);
@@ -619,7 +620,7 @@ final class ContentRepository
         self::text($seoDescription, 4096);
         $next = self::next($expectedGeneration);
 
-        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $next, $title, $body, $seoTitle, $seoDescription, $faqItems, $attachments, $cover): int {
+        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $next, $title, $body, $seoTitle, $seoDescription, $faqItems, $attachments, $cover, $imageMetadata): int {
             $this->lockEditorialRows($id, $locale);
             $faqJson = null;
             if ($faqItems !== null) {
@@ -636,6 +637,20 @@ final class ContentRepository
             // A cover is a dedicated media role, not a second gallery entry.
             self::assertAttachmentList($selected);
             if ($selectedCover !== null) $selected = array_values(array_filter($selected,static fn (string $upload):bool=>$upload!==$selectedCover));
+            $mediaIds = $selectedCover === null ? $selected : [...$selected, $selectedCover];
+            $previous = $source === null ? [] : $this->imageMetadata($id, $locale, $source);
+            $metadata = $imageMetadata ?? array_values(array_filter($previous, static fn(array $item): bool => in_array($item['id'], $mediaIds, true)));
+            $metadata = ImageMetadata::normalize($metadata);
+            if ($metadata !== []) {
+                $rows = $this->connection->fetchAllAssociative(
+                    'SELECT u.id, d.original_name, d.mime_type FROM symsvel_content_uploads u
+                     JOIN symsvel_documents d ON d.id = u.document_id
+                     WHERE u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ?
+                     AND u.id IN ('.implode(',', array_fill(0, max(1, count($mediaIds)), '?')).')',
+                    [$id, $locale, 'private', 'ready', ...($mediaIds === [] ? [''] : $mediaIds)],
+                );
+                ImageMetadata::assertSelection($metadata, $rows, self::COVER_TYPES);
+            }
             // Reserve the next generation with a compare-and-swap before inserting the revision.
             $this->compareAndSwap($id, $locale, $expectedGeneration, [
                 'generation' => $next, 'draft_revision' => $next,
@@ -645,6 +660,7 @@ final class ContentRepository
                 'title' => $title, 'body' => $body, 'seo_title' => $seoTitle, 'seo_description' => $seoDescription,
                 'created_at' => new \DateTimeImmutable('now', new \DateTimeZone('UTC')),
                 'faq_items' => $faqJson,
+                'image_metadata' => $metadata === [] ? null : json_encode($metadata, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE),
             ], ['created_at' => Types::DATETIME_IMMUTABLE]);
 
             $this->insertAttachments($id, $locale, $next, $selected);
@@ -654,12 +670,23 @@ final class ContentRepository
     }
 
     /** Save and promote using the existing revision engine in one outer transaction. */
-    public function saveAndPublish(string $id, string $locale, int $expectedGeneration, string $title, string $body, string $seoTitle = '', string $seoDescription = '', ?array $faqItems = null, ?array $attachments = null, string|false|null $cover = false): int
+    public function saveAndPublish(string $id, string $locale, int $expectedGeneration, string $title, string $body, string $seoTitle = '', string $seoDescription = '', ?array $faqItems = null, ?array $attachments = null, string|false|null $cover = false, ?array $imageMetadata = null): int
     {
-        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $title, $body, $seoTitle, $seoDescription, $faqItems, $attachments, $cover): int {
-            $draft = $this->saveDraft($id, $locale, $expectedGeneration, $title, $body, $seoTitle, $seoDescription, $faqItems, $attachments, $cover);
+        return $this->connection->transactional(function () use ($id, $locale, $expectedGeneration, $title, $body, $seoTitle, $seoDescription, $faqItems, $attachments, $cover, $imageMetadata): int {
+            $draft = $this->saveDraft($id, $locale, $expectedGeneration, $title, $body, $seoTitle, $seoDescription, $faqItems, $attachments, $cover, $imageMetadata);
             return $this->publish($id, $locale, $draft, $draft);
         });
+    }
+
+    /** Internal revision data; callers authorize access, including historical evidence after trash. */
+    public function imageMetadata(string $id, string $locale, int $revision): array
+    {
+        self::identity($id, $locale);
+        $json = $this->connection->fetchOne(
+            'SELECT image_metadata FROM symsvel_content_revisions WHERE content_id = ? AND locale = ? AND revision = ?',
+            [$id, $locale, $revision],
+        );
+        return $json === false || $json === null ? [] : ImageMetadata::normalize(json_decode($json, true, 16, JSON_THROW_ON_ERROR));
     }
 
     /** Exact revision reference, including historical unavailable files. */
@@ -688,7 +715,7 @@ final class ContentRepository
             [$id, $locale, $revision, 'private', 'ready'],
         );
         if ($row === false || !in_array($row['mime_type'], self::COVER_TYPES, true)) return null;
-        return ['id'=>$row['id'], 'originalName'=>$row['original_name'], 'mimeType'=>$row['mime_type'], 'size'=>(int)$row['size'], 'visibility'=>'private'];
+        return ImageMetadata::present(['id'=>$row['id'], 'originalName'=>$row['original_name'], 'mimeType'=>$row['mime_type'], 'size'=>(int)$row['size'], 'visibility'=>'private'], $this->imageMetadata($id, $locale, $revision));
     }
 
     private function insertCover(string $id, string $locale, int $revision, string $upload): void
@@ -731,10 +758,11 @@ final class ContentRepository
              ORDER BY r.sort_order',
             [$id, $locale, $revision, 'private', 'ready'],
         );
-        return array_map(static fn (array $row): array => [
+        $metadata = $this->imageMetadata($id, $locale, $revision);
+        return array_map(static fn (array $row): array => ImageMetadata::present([
             'id'=>$row['id'], 'originalName'=>$row['original_name'], 'mimeType'=>$row['mime_type'],
             'size'=>(int) $row['size'], 'visibility'=>'private',
-        ], $rows);
+        ], $metadata), $rows);
     }
 
     private static function assertAttachmentList(array $attachments): void

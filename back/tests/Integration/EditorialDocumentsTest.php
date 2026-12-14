@@ -176,6 +176,60 @@ final class EditorialDocumentsTest extends TestCase
         (new Version20261209180000($this->connection, new NullLogger()))->down($this->connection->createSchemaManager()->introspectSchema());
     }
 
+    public function testImageMetadataIsUniqueAndVersionScopedIncludingAcceptanceEvidence(): void
+    {
+        $id = $this->page();
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/l8AAAAASUVORK5CYII=', true);
+        $make = function (string $name) use ($png, $id): string {
+            $path = tempnam($this->root, 'image-');
+            file_put_contents($path, $png);
+            return $this->editorial->upload($id, 'fr', new UploadedFile($path, $name, 'image/png', UPLOAD_ERR_OK, true));
+        };
+        $first = $make('first.png');
+        $second = $make('second.png');
+        $text = $this->editorial->upload($id, 'fr', $this->file());
+        $original = $this->editorial->ownedDocument($id, 'fr', $first);
+        foreach ([
+            [['id'=>$first,'name'=>'SECOND.PNG','alt'=>'Collision']],
+            [['id'=>$text,'name'=>'text.png','alt'=>'Wrong MIME']],
+            [['id'=>str_repeat('f',32),'name'=>'other.png','alt'=>'Wrong owner']],
+            [['id'=>$first,'name'=>'../outside.png','alt'=>'Invalid']],
+        ] as $invalid) {
+            try {
+                $this->contents->saveDraft($id,'fr',0,'Title','Body',attachments:[$second,$text],cover:$first,imageMetadata:$invalid);
+                self::fail('Invalid image metadata must not be committed.');
+            } catch (\InvalidArgumentException | \DomainException) {
+                self::assertSame(0,$this->contents->state($id,'fr')['generation']);
+            }
+        }
+        $metadata = [['id'=>$first,'name'=>'Illustration.png','alt'=>'Une illustration'],['id'=>$second,'name'=>'Galerie.png','alt'=>'']];
+        $this->contents->setRevisionMode($id, true, $this->contents->revisionMode($id)['revision_generation']);
+        self::assertSame(2,$this->contents->saveAndPublish($id,'fr',0,'First','Body',attachments:[$second],cover:$first,imageMetadata:$metadata));
+        self::assertSame('first.png',$this->contents->cover($id,'fr',1)['originalName']);
+        self::assertSame('Illustration.png',$this->contents->cover($id,'fr',1)['displayName']);
+        self::assertSame('Une illustration',$this->contents->cover($id,'fr',1)['alt']);
+        self::assertSame('Galerie.png',$this->contents->attachments($id,'fr',1)[0]['displayName']);
+        $service = new ContentAcceptance($this->connection, $this->contents, new EditorialHtml(), $this->documents);
+        $holder = new AcceptanceSubject('app', 'image-holder');
+        $proof = $service->accept($holder,$id,'fr',1,true);
+        self::assertSame('Illustration.png',$proof['snapshot']['cover']['displayName']);
+        self::assertSame('Une illustration',$proof['snapshot']['cover']['alt']);
+        self::assertSame(3,$this->contents->saveDraft($id,'fr',2,'Second','Body'));
+        self::assertSame('Illustration.png',$this->contents->cover($id,'fr',3)['displayName']);
+        $changed = [['id'=>$first,'name'=>'Nouveau.png','alt'=>'Nouveau texte']];
+        self::assertSame(5,$this->contents->saveAndPublish($id,'fr',3,'Changed','Body',imageMetadata:$changed));
+        self::assertSame('Nouveau.png',$this->contents->cover($id,'fr',4)['displayName']);
+        self::assertSame('Illustration.png',$this->contents->cover($id,'fr',1)['displayName']);
+        self::assertSame($original->storageKey,$this->editorial->ownedDocument($id,'fr',$first)->storageKey);
+        self::assertSame($original->sha256,$this->editorial->ownedDocument($id,'fr',$first)->sha256);
+        self::assertSame($proof,$service->evidence($holder,$id,'fr',1));
+        $this->contents->unpublish($id,'fr',5,4);
+        $this->contents->delete($id,'trash',null,$this->contents->structureGeneration());
+        $stream = $service->openMedia($holder,$id,'fr',1,$first);
+        try { self::assertSame($png,stream_get_contents($stream)); }
+        finally { fclose($stream); }
+    }
+
     public function testRevisionOwnershipHistoryAndRestrictiveDeletion(): void
     {
         $id = $this->page();
