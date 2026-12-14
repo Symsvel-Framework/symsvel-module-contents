@@ -172,6 +172,8 @@ describe('actual BO cover form',()=>{
     const second={...image,id:'d'.repeat(32),originalName:'second.png'};
     let cover_id:string|null=null;
     let gallery=[image,second];
+    let metadata:Array<{id:string;name:string;alt:string}>=[];
+    const present=(row:typeof image)=>{const entry=metadata.find(item=>item.id===row.id);return entry?{...row,displayName:entry.name,alt:entry.alt}:row;};
     let generation=1;
     let publishedRevision:number|null=null;
     let title='Section A';
@@ -181,7 +183,7 @@ describe('actual BO cover form',()=>{
       if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'en',name:'English',primary:true,active:true,pre_open:false}],multilingual:false,canEdit:true,canPublish:true}};
       if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:1,items:[identity],next:null}};
       if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,child_counts:{section:3,page:12},locales:[{locale:'en',slug:'section-a',generation,draft_revision:publishedRevision===null?generation:null,published_revision:publishedRevision}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
-      if(path.includes('/revisions/'))return {data:{revision:publishedRevision??generation,title,body:'<p>Text</p>',seo_title:'',seo_description:'',faq_items:kind==='faq'?[{question:'Question?',answer:'Answer.'}]:null,attachments:gallery,cover_id,cover:cover_id===image.id?image:cover_id===second.id?second:null}};
+      if(path.includes('/revisions/'))return {data:{revision:publishedRevision??generation,title,body:'<p>Text</p>',seo_title:'',seo_description:'',faq_items:kind==='faq'?[{question:'Question?',answer:'Answer.'}]:null,attachments:gallery.map(present),cover_id,cover:cover_id===image.id?present(image):cover_id===second.id?present(second):null}};
       if(path.endsWith('/history'))return {data:[]};
       if(path.endsWith('/documents'))return {data:[image,second,pdf]};
       if((path.endsWith('/publish-draft')||path.endsWith('/publish-faq-draft'))&&init?.method==='PUT'){
@@ -193,7 +195,7 @@ describe('actual BO cover form',()=>{
       }
       if((path.endsWith('/draft')||path.endsWith('/faq-draft'))&&init?.method==='PUT'){
         const body=JSON.parse(String(init.body));
-        cover_id=body.cover_id;gallery=body.attachments.map((upload:string)=>[image,second].find(row=>row.id===upload)!);generation++;
+        cover_id=body.cover_id;gallery=body.attachments.map((upload:string)=>[image,second].find(row=>row.id===upload)!);metadata=body.image_metadata??metadata;generation++;
         return {data:{generation,draft_revision:generation}};
       }
       throw new Error('Unexpected request: '+path);
@@ -253,6 +255,23 @@ describe('actual BO cover form',()=>{
     await expect.element(images.getByRole('group',{name:'cover.png',exact:true})).toBeVisible();
     expect(images.getByRole('group',{name:'second.png',exact:true}).query()).toBeNull();
     await images.getByRole('group',{name:'cover.png',exact:true}).getByRole('button',{name:'Select as cover',exact:true}).click();
+    // The same editor applies to the cover and gallery. A collision never changes the draft.
+    await region.getByRole('button',{name:'Edit image',exact:true}).click();
+    const editor=screen.getByRole('dialog',{name:'Edit image',exact:true});
+    await editor.getByRole('textbox',{name:'Display name',exact:true}).fill('SECOND.PNG');
+    await editor.getByRole('button',{name:'Apply',exact:true}).click();
+    await expect.element(editor.getByText('This name is already used by an image in this content.')).toBeVisible();
+    await editor.getByRole('textbox',{name:'Display name',exact:true}).fill('Illustration.png');
+    await editor.getByRole('textbox',{name:'Alternative text',exact:true}).fill('Cover description');
+    await editor.getByRole('button',{name:'Apply',exact:true}).click();
+    await expect.poll(()=>editor.query()).toBeNull();
+    await expect.element(region.getByText('Illustration.png',{exact:true})).toBeVisible();
+    await images.getByRole('group',{name:'second.png',exact:true}).getByRole('button',{name:'Edit image',exact:true}).click();
+    await editor.getByRole('textbox',{name:'Display name',exact:true}).fill('Gallery.png');
+    await editor.getByRole('textbox',{name:'Alternative text',exact:true}).fill('Gallery description');
+    await editor.getByRole('button',{name:'Apply',exact:true}).click();
+    await expect.poll(()=>editor.query()).toBeNull();
+    await expect.element(images.getByRole('group',{name:'Gallery.png',exact:true})).toBeVisible();
     if(kind!=='page')await screen.getByText('Attachments',{exact:true}).click();
     expect(screen.getByText('No attachments.',{exact:true}).query()).toBeNull();
     await expect.element(screen.getByText('manual.pdf',{exact:true})).toBeVisible();
@@ -262,6 +281,8 @@ describe('actual BO cover form',()=>{
     await expect.element(region.getByRole('img',{name:'cover.png'}).first()).toBeVisible();
     const saved=api.mock.calls.find(([path,init])=>path.endsWith(kind==='faq'?'/faq-draft':'/draft')&&init?.method==='PUT');
     expect(JSON.parse(String(saved?.[1]?.body)).attachments).toEqual([second.id]);
+    expect(JSON.parse(String(saved?.[1]?.body)).image_metadata).toEqual([{id:image.id,name:'Illustration.png',alt:'Cover description'},{id:second.id,name:'Gallery.png',alt:'Gallery description'}]);
+    await expect.element(region.getByText('Cover description',{exact:true})).toBeVisible();
     await region.getByRole('button',{name:'Remove cover'}).click();
     await expect.poll(()=>document.querySelector('.cover-preview img')).toBeNull();
     await screen.getByRole('button',{name:'Save draft'}).click();

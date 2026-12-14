@@ -2,11 +2,12 @@
   import Button from '../../components/Button.svelte';
   import DocumentViewer from '../documents/DocumentViewer.svelte';
   import type {DocumentItem} from '../documents/types';
-  import {label,type Attachment} from './presentation';
-  let {items,language,busy,canEdit,heading,empty,onPreview,onRemove,onMove,loadPrivatePreview,maxPreviewBytes=0,onChooseCover}:{
+  import {label,mediaName,type Attachment} from './presentation';
+  let {items,language,busy,canEdit,heading,empty,onPreview,onRemove,onMove,loadPrivatePreview,maxPreviewBytes=0,onChooseCover,onEditImage}:{
     items:Attachment[];language:string|null;busy:boolean;canEdit:boolean;heading:string;empty:string;
     loadPrivatePreview?:(item:DocumentItem,signal:AbortSignal)=>Promise<Blob>;maxPreviewBytes?:number;
     onChooseCover?:(item:Attachment)=>void;
+    onEditImage?:(item:Attachment)=>void;
     onPreview:(item:Attachment)=>void;onRemove:(item:Attachment)=>void;onMove:(source:string,target:string,after:boolean)=>void;
   }=$props();
   let selected=$state<string|null>(null);
@@ -46,22 +47,24 @@
   {#if !items.length}<p>{empty}</p>{/if}
   <div class="media-cards">
   {#each items as item (item.id)}
-    <div class="media-row" role="group" aria-label={item.originalName}
+    <div class="media-row" role="group" aria-label={mediaName(item)}
       class:source={pointer&&selected===item.id} class:before={preview?.id===item.id&&!preview.after}
       class:after={preview?.id===item.id&&preview.after}
       ondragover={event=>over(event,item.id)} ondrop={event=>nativeDrop(event,item.id)} ondragleave={leave}>
       {#if items.length>1}<div class="media-top"><Button variant="secondary" class="handle" disabled={!sortable} draggable={sortable}
-          aria-label={t('drag')+' : '+item.originalName} aria-pressed={selected===item.id}
+          aria-label={t('drag')+' : '+mediaName(item)} aria-pressed={selected===item.id}
           ondragstart={event=>start(event,item.id)} ondragend={clear} onclick={()=>choose(item.id)}><span aria-hidden="true">⠿</span></Button></div>{/if}
       {#if loadPrivatePreview}
         <DocumentViewer document={item} {language} {loadPrivatePreview} {maxPreviewBytes} onPreview={()=>onPreview(item)} thumbnail/>
       {:else}
         <div class="document-icon"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M5 2h9l5 5v15H5z M14 2v6h5 M8 13h8 M8 17h8"/></svg></div>
       {/if}
-      <span class="filename">{item.originalName}</span>
+      <span class="filename">{mediaName(item)}</span>
+      {#if item.alt}<small>{item.alt}</small>{/if}
       <div class="actions">
         <Button variant="secondary" disabled={busy} onclick={()=>{clear();onPreview(item);}}>{t('mediaView')}</Button>
         <Button variant="secondary" disabled={busy||!canEdit} onclick={()=>{clear();onRemove(item);}}>{t('mediaDelete')}</Button>
+        {#if onEditImage}<Button variant="secondary" disabled={busy||!canEdit} onclick={()=>{clear();onEditImage?.(item);}}>{t('editImageMetadata')}</Button>{/if}
         {#if onChooseCover}<Button variant="secondary" disabled={busy||!canEdit} onclick={()=>{clear();onChooseCover?.(item);}}>{t('mediaChooseCover')}</Button>{/if}
       </div>
       {#if selected&&!pointer&&valid(item.id)}

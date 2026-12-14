@@ -181,6 +181,12 @@ export default {
   "slugStableHint": "The saved URL remains stable if the title changes.",
   "slugPreviewUnavailable": "Preview unavailable. The slug will be generated when saved.",
   "chooseCoverFromGallery": "Select an image from the gallery as the cover.",
+  "editImageMetadata": "Edit image",
+  "imageDisplayName": "Display name",
+  "imageAlt": "Alternative text",
+  "imageMetadataHint": "Changes are saved with the content. Leave alternative text empty for decorative images.",
+  "imageMetadataInvalid": "The name or alternative text is invalid.",
+  "imageMetadataDuplicate": "This name is already used by an image in this content.",
   "mediaView": "View",
   "mediaDelete": "Remove",
   "mediaChooseCover": "Select as cover"

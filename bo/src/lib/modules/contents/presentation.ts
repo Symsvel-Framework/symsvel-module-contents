@@ -21,7 +21,20 @@ export type StructureEntry = ContentIdentity & { parent_id:string|null; sort_ord
 export type Structure = { generation:number; items:StructureEntry[]; next:string|null };
 export type Detail = ContentIdentity & { parent_id:string|null; breadcrumbs:StructureEntry[]; structure_generation:number; child_counts?:{section:number;page:number}; revision?:boolean; revision_generation?:number; locales: LocaleRow[]; exposure: Record<Scope, Exposure> };
 export type FaqItem = { question: string; answer: string };
-export type Attachment = { id:string; originalName:string; mimeType:string; size:number; visibility:'private' };
+export type Attachment = { id:string; originalName:string; mimeType:string; size:number; visibility:'private'; displayName?:string; alt?:string };
+export type ImageMetadata = {id:string;name:string;alt:string};
+export function mediaName(item:Attachment):string {return item.displayName??item.originalName;}
+export function selectedImageMetadata(items:readonly (Attachment|null)[]):ImageMetadata[] {
+  return items.filter((item):item is Attachment=>item!==null&&isCoverImage(item)&&(item.displayName!==undefined||item.alt!==undefined))
+    .map(item=>({id:item.id,name:mediaName(item),alt:item.alt??''})).sort((a,b)=>a.id.localeCompare(b.id));
+}
+export function imageMetadataError(item:Attachment,name:string,alt:string,items:readonly (Attachment|null)[]):string|null {
+  const clean=name.trim(),description=alt.trim();
+  if(!clean||clean==='.'||clean==='..'||new TextEncoder().encode(name).length>255||new TextEncoder().encode(alt).length>2048
+    ||Array.from(description).length>512||/[\p{Cc}]/u.test(name+alt)||/[\\/:*?"<>|]/.test(name))return 'imageMetadataInvalid';
+  if(items.some(other=>other!==null&&other.id!==item.id&&isCoverImage(other)&&mediaName(other).trim().toLowerCase()===clean.toLowerCase()))return 'imageMetadataDuplicate';
+  return null;
+}
 export const coverTypes = ['image/jpeg','image/png','image/gif','image/webp','image/avif'] as const;
 export function isCoverImage(item: {mimeType:string}):boolean {return coverTypes.some(type=>type===item.mimeType);}
 export type Revision = { cover?:Attachment|null; cover_id?:string|null; attachments: Attachment[]; faq_items: FaqItem[] | null; revision: number; title: string; body: string; seo_title: string; seo_description: string };

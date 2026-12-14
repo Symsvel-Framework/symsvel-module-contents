@@ -20,6 +20,14 @@ describe('public revision cover',()=>{
     expect(document.querySelector('img.editorial-cover')?.getAttribute('src')).toBe('https://api.example.test/apiopen/contents/'+scope+'/en/id/'+content.id+'/revisions/4/cover/'+cover.id);
     expect(document.querySelector('img.editorial-cover')?.getAttribute('alt')).toBe('');
   });
+  it('renders the published alternative text and gallery display name as text',async()=>{
+    request.mockReset();request.mockResolvedValue({data:{...content,cover:{...cover,alt:'Illustration of the explanation'},attachments:[{...cover,id:'c'.repeat(32),displayName:'Gallery image.png'}]}});
+    const screen=render(PublicPage,{locale:'en',slug:'section-a'});
+    await expect.element(screen.getByRole('heading',{name:'Section A',exact:true})).toBeVisible();
+    expect(document.querySelector('img.editorial-cover')?.getAttribute('alt')).toBe('Illustration of the explanation');
+    await expect.element(screen.getByRole('link',{name:'Gallery image.png',exact:true})).toBeVisible();
+    expect(screen.getByRole('link',{name:'cover.png',exact:true}).query()).toBeNull();
+  });
   it('rejects invalid cover identities, locale, revision and non-raster MIME',()=>{
     expect(coverUrl({...content,cover:null})).toBeNull();
     expect(coverUrl({...content,cover:{...cover,id:'../unsafe'}})).toBeNull();

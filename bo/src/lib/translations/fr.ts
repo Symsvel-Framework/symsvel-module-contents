@@ -181,6 +181,12 @@ export default {
   "slugStableHint": "L’URL enregistrée reste stable si le titre change.",
   "slugPreviewUnavailable": "Aperçu indisponible. Le slug sera généré à l’enregistrement.",
   "chooseCoverFromGallery": "Sélectionnez une image de la galerie comme couverture.",
+  "editImageMetadata": "Modifier l’image",
+  "imageDisplayName": "Nom d’affichage",
+  "imageAlt": "Texte alternatif",
+  "imageMetadataHint": "Les modifications seront enregistrées avec le contenu. Laissez le texte alternatif vide si l’image est décorative.",
+  "imageMetadataInvalid": "Le nom ou le texte alternatif est invalide.",
+  "imageMetadataDuplicate": "Ce nom est déjà utilisé par une image de ce contenu.",
   "mediaView": "Voir",
   "mediaDelete": "Supprimer",
   "mediaChooseCover": "Sélectionner comme couverture"

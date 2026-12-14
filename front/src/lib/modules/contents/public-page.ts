@@ -1,5 +1,5 @@
 import { publicApi, apiBaseUrl } from '../../api/client';
-export type PublicAttachment = {id:string;originalName:string;mimeType:string;size:number;visibility:'private'};
+export type PublicAttachment = {id:string;originalName:string;mimeType:string;size:number;visibility:'private';displayName?:string;alt?:string};
 export type PublicLink = {id:string;kind:'section'|'page';title:string;slug:string};
 export type ChildPage = {items:PublicLink[];next:number|null};
 export type PublicNavigation = {parent:PublicLink|null;sections:ChildPage|null;articles:ChildPage|null};

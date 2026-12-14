@@ -64,7 +64,7 @@
       {#if proof.snapshot.cover||proof.snapshot.attachments.length}
         <h4>{t('attachments')}</h4>
         <ul>{#each [ ...(proof.snapshot.cover?[proof.snapshot.cover]:[]), ...proof.snapshot.attachments] as item (item.id)}
-          <li>{item.originalName} <button type="button" disabled={busy} onclick={()=>download(selected!,item)}>{t('acceptanceDownload')}</button></li>
+          <li>{item.displayName??item.originalName}{#if item.alt} <span>({item.alt})</span>{/if} <button type="button" disabled={busy} onclick={()=>download(selected!,item)}>{t('acceptanceDownload')}</button></li>
         {/each}</ul>
       {/if}
       <button type="button" disabled={busy} onclick={()=>{proof=null;selected=null;}}>{t('acceptanceClose')}</button>

@@ -19,12 +19,14 @@ describe('authenticated acceptance profile',()=>{
   it('reads the exact historical proof through authenticated paths only',async()=>{
     request.mockReset();binary.mockReset();
     request.mockResolvedValueOnce({data:{items:[item],next:null}});
-    request.mockResolvedValueOnce({data:{...item,snapshot_sha256:'d'.repeat(64),snapshot:{revision:7,published_at:'2026-12-09T14:00:00Z',title:item.title,kind:'legal',body:'<p>Ancien texte accepté.</p>',faq_items:null,cover:null,attachments:[file]}}});
+    request.mockResolvedValueOnce({data:{...item,snapshot_sha256:'d'.repeat(64),snapshot:{revision:7,published_at:'2026-12-09T14:00:00Z',title:item.title,kind:'legal',body:'<p>Ancien texte accepté.</p>',faq_items:null,cover:null,attachments:[file,{...file,id:'e'.repeat(32),originalName:'original.png',mimeType:'image/png',displayName:'Illustration.png',alt:'Description historique'}]}}});
     const screen=render(ProfileAcceptances,{language:'en'});
     await expect.element(screen.getByRole('heading',{name:item.title,exact:true})).toBeVisible();
     await screen.getByRole('button',{name:'View accepted document'}).click();
     await expect.element(screen.getByText('Ancien texte accepté.',{exact:true})).toBeVisible();
-    await expect.element(screen.getByRole('button',{name:'Download',exact:true})).toBeVisible();
+    await expect.element(screen.getByRole('button',{name:'Download',exact:true}).first()).toBeVisible();
+    await expect.element(screen.getByText('Description historique',{exact:false})).toBeVisible();
+    expect(document.body.textContent).toContain('Illustration.png');
     expect(request.mock.calls.map(([path])=>path)).toEqual(['/api/contents/acceptances','/api/contents/acceptances/'+item.content_id+'/fr/1']);
     binary.mockResolvedValue(new Blob(['text'],{type:'text/plain'}));
     await acceptanceMedia(item,file);
