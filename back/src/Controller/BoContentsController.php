@@ -365,7 +365,7 @@ final readonly class BoContentsController
             if ($content['kind'] !== 'faq') {
                 throw new \InvalidArgumentException('contents.faq.invalid');
             }
-            $body = self::body($request, ['generation', 'title', 'items', 'seo_title', 'seo_description'], ['attachments']);
+            $body = self::body($request, ['generation', 'title', 'items', 'seo_title', 'seo_description'], ['attachments','cover_id']);
             if (!is_int($body['generation']) || !is_array($body['items'])) {
                 throw new \InvalidArgumentException('contents.faq.invalid');
             }
@@ -379,7 +379,7 @@ final readonly class BoContentsController
             $operation = $directPublish ? 'saveAndPublish' : 'saveDraft';
             $generation = $this->repository->{$operation}(
                 $id, $locale, $body['generation'], $body['title'], $this->html->sanitize(FaqItems::html($items)),
-                $body['seo_title'], $body['seo_description'], $items, self::attachments($body),
+                $body['seo_title'], $body['seo_description'], $items, self::attachments($body), self::cover($body),
             );
             return $directPublish
                 ? ['generation' => $generation, 'draft_revision' => null, 'published_revision' => $generation - 1]

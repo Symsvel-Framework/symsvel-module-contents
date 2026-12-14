@@ -708,6 +708,26 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame(200,$this->controller->unpublish(self::request(['generation'=>7,'published_revision'=>6]),$id,'fr')->getStatusCode());
             self::assertSame(404,$api->publishedCover('front','fr',$id,6,$cover)->getStatusCode());
             self::assertSame($cover,$this->repository->coverId($id,'fr',1));
+
+            // FAQ uses the same protected, revision-scoped cover contract.
+            $faq = $this->repository->create('faq');
+            $this->repository->addLocale($faq,'fr','faq-cover');
+            file_put_contents($root.'/faq.png',$png);
+            $faqCover = $editorial->upload($faq,'fr',new UploadedFile($root.'/faq.png','faq.png','image/png',UPLOAD_ERR_OK,true));
+            $faqDraft = ['generation'=>0,'title'=>'FAQ','items'=>[['question'=>'Question?','answer'=>'Answer.']],'seo_title'=>'','seo_description'=>'','cover_id'=>$faqCover];
+            self::assertSame(400,$this->controller->faqDraft(self::request(array_replace($faqDraft,['cover_id'=>$cover])),$faq,'fr')->getStatusCode());
+            self::assertSame(200,$this->controller->faqDraft(self::request($faqDraft),$faq,'fr')->getStatusCode());
+            self::assertSame($faqCover,$this->repository->coverId($faq,'fr',1));
+            $this->exposure->change($faq,'front','public',0);
+            self::assertSame(404,$api->publishedCover('front','fr',$faq,1,$faqCover)->getStatusCode());
+            self::assertSame(200,$this->controller->publish(self::request(['generation'=>1,'draft_revision'=>1]),$faq,'fr')->getStatusCode());
+            self::assertSame(200,$api->publishedCover('front','fr',$faq,1,$faqCover)->getStatusCode());
+            $nextFaq = $faqDraft;unset($nextFaq['cover_id']);$nextFaq['generation']=2;
+            self::assertSame(200,$this->controller->faqDraft(self::request($nextFaq),$faq,'fr')->getStatusCode());
+            self::assertSame($faqCover,$this->repository->coverId($faq,'fr',3));
+            self::assertSame(200,$this->controller->faqDraft(self::request(array_replace($faqDraft,['generation'=>3,'cover_id'=>null])),$faq,'fr',true)->getStatusCode());
+            self::assertNull($this->repository->coverId($faq,'fr',4));
+            self::assertSame(404,$api->publishedCover('front','fr',$faq,1,$faqCover)->getStatusCode());
         } finally {
             $iterator = new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST);
             foreach ($iterator as $entry) { $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname()); }

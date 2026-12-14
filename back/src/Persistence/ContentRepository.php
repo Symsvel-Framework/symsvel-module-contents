@@ -693,7 +693,7 @@ final class ContentRepository
 
     private function insertCover(string $id, string $locale, int $revision, string $upload): void
     {
-        if (!preg_match('/\A[0-9a-f]{32}\z/D', $upload) || !in_array($this->find($id)['kind'] ?? null, ['page','section'], true)) {
+        if (!preg_match('/\A[0-9a-f]{32}\z/D', $upload) || !in_array($this->find($id)['kind'] ?? null, ['page','section','faq'], true)) {
             throw new \InvalidArgumentException('contents.documents.invalid');
         }
         $mime = $this->connection->fetchOne(

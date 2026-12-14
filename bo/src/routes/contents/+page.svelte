@@ -51,7 +51,7 @@
   let attached = $state<Attachment[]>([]);
   let coverId = $state<string|null>(null);
   let cover = $state<Attachment|null>(null);
-  const supportsCover = $derived(detail?.kind==='section'||detail?.kind==='page');
+  const supportsCover = $derived(detail?.kind==='section'||detail?.kind==='page'||detail?.kind==='faq');
   const gallery = $derived(attached.filter(item=>isCoverImage(item)&&item.id!==coverId));
   let available = $state<Attachment[]>([]);
   const coverChoices = $derived([...gallery,...available.filter(item=>isCoverImage(item)&&item.id!==coverId&&!attached.some(doc=>doc.id===item.id))]);
@@ -293,7 +293,10 @@
     if(!context.canEdit||busy||pendingLocale)return;
     attached=reorderAttachments(attached,source,target,after);
   }
-  function preview(item:Attachment) {previewDocument=item;}
+  function preview(item:DocumentItem) {
+    const owned=[cover,...attached,...available].find(row=>row?.id===item.id);
+    if(owned)previewDocument=owned;
+  }
   async function loadPreview(item:DocumentItem,signal:AbortSignal) {
     if(!detail||!current)throw new Error('Unavailable');
     return boApiBlob(documentPath(detail.id,current.locale)+'/'+item.id+'/preview',{maxBytes:maxDocumentBytes,mimeType:item.mimeType},{signal,skipLocales:true});
@@ -669,7 +672,7 @@
               {/if}
             </div>
           </details>
-          <details open={gallery.length>0||(!versioned&&detail.kind==='page')}>
+          <details open={gallery.length>0||(!versioned&&(detail.kind==='page'||detail.kind==='faq'))}>
             <summary>{t('images')}</summary>
             <section class="media-content" aria-label={t('images')}>
               {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
