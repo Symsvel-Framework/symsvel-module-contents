@@ -153,7 +153,7 @@ export default {
   "coverHint": "Optional, tied to the revision and language. Publish to make it visible when public exposure is allowed.",
   "noCover": "No cover.",
   "coverUnavailable": "The saved cover is unavailable. Select an image from the gallery to replace it.",
-  "chooseCover": "Choose an uploaded image",
+  "chooseCover": "Choose cover image",
   "viewCover": "View cover",
   "removeCover": "Remove cover",
   "attachedMenuHint": "An attached article is browsed from its section. Existing menu links remain available and can be removed; no new direct membership is offered.",
@@ -183,6 +183,5 @@ export default {
   "chooseCoverFromGallery": "Select an image from the gallery as the cover.",
   "mediaView": "View",
   "mediaDelete": "Remove",
-  "chooseCover": "Choose cover image",
   "mediaChooseCover": "Select as cover"
 } as const;

@@ -153,7 +153,7 @@ export default {
   "coverHint": "Facultative, liée à la révision et à la langue. Publiez pour la rendre visible lorsque la diffusion publique est autorisée.",
   "noCover": "Aucune couverture.",
   "coverUnavailable": "La couverture enregistrée n’est plus disponible. Sélectionnez une image de la galerie pour la remplacer.",
-  "chooseCover": "Choisir une image déjà importée",
+  "chooseCover": "Choisir la couverture",
   "viewCover": "Voir la couverture",
   "removeCover": "Retirer la couverture",
   "attachedMenuHint": "Un article rattaché se consulte depuis sa rubrique. Les liens de menus déjà enregistrés restent disponibles et peuvent être retirés ; aucune nouvelle association directe n’est proposée.",
@@ -183,6 +183,5 @@ export default {
   "chooseCoverFromGallery": "Sélectionnez une image de la galerie comme couverture.",
   "mediaView": "Voir",
   "mediaDelete": "Supprimer",
-  "chooseCover": "Choisir la couverture",
   "mediaChooseCover": "Sélectionner comme couverture"
 } as const;
