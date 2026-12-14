@@ -104,6 +104,23 @@ final class BoContentsControllerTest extends TestCase
         self::assertStringContainsString('<strong>world</strong>', $this->repository->published($id, 'en')['body']);
     }
 
+    public function testVisualPresentationSurvivesPublicationAndPublicReadForNonDeveloper(): void
+    {
+        $this->actorRole = 'ROLE_ADMIN';
+        $this->grants = ['list', 'edit', 'publish'];
+        $id = $this->repository->create('page');
+        $this->repository->addLocale($id, 'fr', 'styled');
+        $body = '<p><span style="color: #000000"><span style="background-color: #ffff00"><span class="editorial-lead">Text</span></span></span></p>';
+        $response = $this->controller->draft(self::request([
+            'generation' => 0, 'title' => 'Styled', 'body' => $body,
+            'seo_title' => '', 'seo_description' => '',
+        ]), $id, 'fr', true);
+        self::assertSame(200, $response->getStatusCode());
+        self::assertSame($body, $this->repository->published($id, 'fr')['body']);
+        $this->exposure->change($id, 'front', 'public', 0);
+        self::assertSame($body, $this->exposure->bySlug('front', 'fr', 'styled')['body']);
+    }
+
     public function testDirectPublicationRequiresBothPermissionsAndSanitizesPageAndFaq(): void
     {
         $id = $this->repository->create('page');

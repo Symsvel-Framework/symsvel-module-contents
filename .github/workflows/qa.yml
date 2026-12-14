@@ -89,7 +89,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Symsvel-Framework/symsvel-bo
-          ref: 89ff9bf2350b497afc4eedda4cf8c1e1a86d2441
+          ref: b21a1cfacd6954103a946ec3c8ab400c2131ae31
           path: assembled
       - uses: actions/checkout@v4
         with:
@@ -129,6 +129,20 @@ jobs:
         working-directory: assembled
         env:
           PUBLIC_API_URL: https://api.example.test
+      - name: Qualify project-owned editor configuration and stylesheet
+        run: |
+          set -euo pipefail
+          test ! -e assembled/src/lib/project-editor/editor.config.ts
+          test ! -e assembled/src/lib/project-editor/editor.css
+          mkdir -p assembled/src/lib/project-editor
+          cp tests/fixtures/editor.config.fixture assembled/src/lib/project-editor/editor.config.ts
+          cp tests/fixtures/editor.css.fixture assembled/src/lib/project-editor/editor.css
+          cp tests/fixtures/configured-editor.fixture assembled/src/lib/modules/contents/configured-editor.svelte.spec.ts
+          cd assembled
+          npm run check
+          npm run test:unit -- --run src/lib/modules/contents/configured-editor.svelte.spec.ts
+          PUBLIC_API_URL=https://api.example.test npm run build
+          rm src/lib/project-editor/editor.config.ts src/lib/project-editor/editor.css src/lib/modules/contents/configured-editor.svelte.spec.ts
       - name: Assemble optional Menus selector
         run: |
           mkdir -p assembled/src/lib/modules/menus assembled/src/lib/translations/menus
