@@ -126,6 +126,12 @@ final readonly class EditorialDocuments
                 || $this->connection->fetchOne('SELECT upload_id FROM symsvel_content_revision_covers WHERE upload_id = ?',[$upload]) !== false) {
                 throw new \DomainException('contents.documents.referenced');
             }
+            // Until coordinated generation withdrawal is available, refuse
+            // before recording a deletion intent that cannot be completed.
+            if ($this->connection->fetchOne('SELECT id FROM symsvel_content_image_confirmations WHERE upload_id = ?',[$upload]) !== false
+                || $this->connection->fetchOne('SELECT generation_id FROM symsvel_content_image_generations WHERE upload_id = ?',[$upload]) !== false) {
+                throw new \DomainException('contents.documents.recovery_conflict');
+            }
             if ($this->connection->executeStatement(
                 'UPDATE symsvel_content_uploads SET deleting_document_id = document_id, document_id = NULL
                  WHERE id = ? AND content_id = ? AND locale = ? AND document_id = ? AND deleting_document_id IS NULL',

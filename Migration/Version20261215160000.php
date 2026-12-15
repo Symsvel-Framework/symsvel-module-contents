@@ -19,21 +19,32 @@ final class Version20261215160000 extends AbstractMigration
         $table->addColumn('original_id','string',['length'=>32]);
         $table->addColumn('actor_id','bigint');
         $table->addColumn('image_usage','string',['length'=>16]);
-        $table->addColumn('receipt','text');
-        $table->addColumn('expires_at','bigint');
+        $table->addColumn('receipt','text',['notnull'=>false]);
+        $table->addColumn('expires_at','bigint',['notnull'=>false]);
         $table->addColumn('state','string',['length'=>16]);
         $table->setPrimaryKey(['id']);
         $table->addUniqueIndex(['upload_id','image_usage'],'uniq_content_image_confirmation_usage');
         $table->addIndex(['state','expires_at'],'idx_content_image_confirmation_expiry');
         $table->addForeignKeyConstraint('symsvel_content_uploads',['content_id','locale','upload_id'],['content_id','locale','id'],['onDelete'=>'RESTRICT'],'fk_content_image_confirmation_owner');
         $table->addForeignKeyConstraint('symsvel_documents',['original_id'],['id'],['onDelete'=>'RESTRICT'],'fk_content_image_confirmation_original');
+
+        $binding = $schema->createTable('symsvel_content_image_generations');
+        $binding->addColumn('upload_id','string',['length'=>32]);
+        $binding->addColumn('image_usage','string',['length'=>16]);
+        $binding->addColumn('generation_id','string',['length'=>32]);
+        $binding->setPrimaryKey(['upload_id','image_usage']);
+        $binding->addUniqueIndex(['generation_id'],'uniq_content_image_generation');
+        $binding->addForeignKeyConstraint('symsvel_content_uploads',['upload_id'],['id'],['onDelete'=>'RESTRICT'],'fk_content_image_generation_upload');
+        $binding->addForeignKeyConstraint('symsvel_image_generations',['generation_id'],['id'],['onDelete'=>'RESTRICT'],'fk_content_image_generation_native');
     }
 
     public function down(Schema $schema): void
     {
-        if ((int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_confirmations') > 0) {
+        if ((int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_confirmations') > 0
+            || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_generations') > 0) {
             $this->throwIrreversibleMigrationException('Unresolved image confirmation intents must be retained.');
         }
+        $schema->dropTable('symsvel_content_image_generations');
         $schema->dropTable('symsvel_content_image_confirmations');
     }
 }

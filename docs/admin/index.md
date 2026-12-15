@@ -210,3 +210,6 @@ FR : en mode ordinaire, enregistrer conserve la publication actuelle et le broui
 
 FR : préparation du mécanisme interne de confirmation d'image, sans changement visible. Le délai initial proposé est de dix minutes ; une confirmation déjà revendiquée ne peut pas être rejouée ni réinitialisée automatiquement. Le raccordement au BO et la récupération restent à livrer.
 EN: internal image confirmation preparation, no visible change. Proposed initial validity is ten minutes; claimed confirmation cannot be replayed or automatically reset. BO wiring and recovery remain to deliver.
+
+FR : les générations prêtes peuvent être rattachées à leur upload par un lien protégé. Une interruption conserve l'identifiant exact pour la maintenance ; ne pas relancer à l'aveugle. Le retrait coordonné des dérivés et l'interface d'import restent à livrer.
+EN: ready generations can be bound to their upload through a protected relation. Interruption retains the exact ID for maintenance; never blindly retry. Coordinated derivative withdrawal and import UI remain to deliver.

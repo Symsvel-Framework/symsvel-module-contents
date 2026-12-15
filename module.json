@@ -19,7 +19,8 @@
         "symsvel_content_trash",
         "symsvel_content_official_versions",
         "symsvel_content_acceptances",
-        "symsvel_content_image_confirmations"
+        "symsvel_content_image_confirmations",
+        "symsvel_content_image_generations"
     ],
     "components": {
         "back": "back",
@@ -46,6 +47,7 @@
         "symsvel_content_trash",
         "symsvel_content_official_versions",
         "symsvel_content_acceptances",
-        "symsvel_content_image_confirmations"
+        "symsvel_content_image_confirmations",
+        "symsvel_content_image_generations"
     ]
 }

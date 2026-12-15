@@ -115,7 +115,7 @@ final class DatabaseFixture
                 $connection->rollBack();
             }
             $schema = $connection->createSchemaManager();
-            foreach (['symsvel_content_image_confirmations', 'symsvel_content_acceptances', 'symsvel_content_official_versions', 'symsvel_content_trash', 'symsvel_content_positions', 'symsvel_content_structure', 'symsvel_content_revision_covers', 'symsvel_content_revision_documents', 'symsvel_content_uploads', 'symsvel_content_exposure', 'symsvel_content_revisions', 'symsvel_content_locales', 'symsvel_contents', 'symsvel_image_generation_slots', 'symsvel_image_generations', 'symsvel_document_deletions', 'symsvel_documents'] as $table) {
+            foreach (['symsvel_content_image_generations', 'symsvel_content_image_confirmations', 'symsvel_content_acceptances', 'symsvel_content_official_versions', 'symsvel_content_trash', 'symsvel_content_positions', 'symsvel_content_structure', 'symsvel_content_revision_covers', 'symsvel_content_revision_documents', 'symsvel_content_uploads', 'symsvel_content_exposure', 'symsvel_content_revisions', 'symsvel_content_locales', 'symsvel_contents', 'symsvel_image_generation_slots', 'symsvel_image_generations', 'symsvel_document_deletions', 'symsvel_documents'] as $table) {
                 if ($schema->tablesExist([$table])) {
                     $schema->dropTable($table);
                 }
