@@ -216,3 +216,6 @@ EN: ready generations can be bound to their upload through a protected relation.
 
 FR : la suppression définitive d'une image inutilisée retire ses déclinaisons privées et son original, avec conservation des références éditoriales et des intentions en cas d'interruption. Les tentatives en cours bloquent la suppression. En maintenance, confirmer les absences physiques individuellement ; ne pas relancer une suppression interrompue en ligne. Les projections publiques ne sont pas encore raccordées.
 EN: permanent deletion of unused media removes private variants and original while retaining editorial reference protections and interruption evidence. Active attempts block deletion. In maintenance, independently confirm each physical absence; never replay interrupted deletion online. Public projections are not yet wired.
+
+FR : un nouvel import d'image préparatoire ne devient disponible qu'après rattachement de sa génération initiale. Un avertissement annulé ne rend pas l'image sélectionnable. Les médias existants restent utilisables. Le raccordement au BO reste à livrer.
+EN: a new preparing image import becomes available only after its initial generation is bound. Cancelling a warning does not make the image selectable. Existing media remain usable. BO wiring remains to deliver.

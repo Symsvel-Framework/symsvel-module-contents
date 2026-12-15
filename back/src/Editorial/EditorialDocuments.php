@@ -33,6 +33,21 @@ final readonly class EditorialDocuments
     /** A durable business reservation always precedes filesystem mutation. */
     public function upload(string $contentId, string $locale, UploadedFile $file): string
     {
+        return $this->storeUpload($contentId,$locale,$file,null);
+    }
+
+    /**
+     * @internal Initial image import, before invoking the generation service.
+     * Reserve hidden state before native storage. Only completion of the
+     * requested usage can make the upload available for editorial selection.
+     */
+    public function uploadForImage(string $contentId,string $locale,UploadedFile $file,ImageUsage $usage): string
+    {
+        return $this->storeUpload($contentId,$locale,$file,$usage);
+    }
+
+    private function storeUpload(string $contentId,string $locale,UploadedFile $file,?ImageUsage $usage): string
+    {
         if (!$this->connection->isAutoCommit() || $this->connection->isTransactionActive()) {
             throw new \LogicException('contents.documents.active_transaction');
         }
@@ -40,12 +55,17 @@ final readonly class EditorialDocuments
         $id = bin2hex(random_bytes(16));
         $this->connection->insert('symsvel_content_uploads', [
             'id' => $id, 'content_id' => $contentId, 'locale' => $locale,
+            'preparing_usage' => $usage?->value,
             'created_at' => new \DateTimeImmutable('now', new \DateTimeZone('UTC')),
         ], ['created_at' => Types::DATETIME_IMMUTABLE]);
 
         // No blind deletion on failure. The exclusive folder identifies the
         // attempt even if the worker dies before recording the document ID.
-        $document = $this->documents->upload($file, DocumentVisibility::PRIVATE, self::policy(), self::folder($id));
+        $policy = self::policy();
+        if ($usage !== null) {
+            $policy = new UploadPolicy($policy->maxBytes,array_intersect_key($policy->allowedTypes,array_flip(ContentRepository::COVER_TYPES)));
+        }
+        $document = $this->documents->upload($file, DocumentVisibility::PRIVATE, $policy, self::folder($id));
         $this->bind($id, $document);
         return $id;
     }
@@ -65,7 +85,7 @@ final readonly class EditorialDocuments
                     THEN 0 ELSE 1 END AS can_purge')
             ->from('symsvel_content_uploads', 'u')
             ->innerJoin('u', 'symsvel_documents', 'd', 'd.id = u.document_id')
-            ->where('u.content_id = :content AND u.locale = :locale AND d.visibility = :visibility AND d.state = :state')
+            ->where('u.content_id = :content AND u.locale = :locale AND d.visibility = :visibility AND d.state = :state AND u.preparing_usage IS NULL')
             ->setParameters(['content'=>$contentId,'locale'=>$locale,'visibility'=>'private','state'=>'ready'])
             ->orderBy('u.id', 'ASC')->setMaxResults(100);
         if ($after !== null) {
@@ -77,13 +97,27 @@ final readonly class EditorialDocuments
     /** Access must be authorized by the caller, including revision membership for public reads. */
     public function ownedDocument(string $contentId, string $locale, string $upload): ?Document
     {
+        return $this->findOwnedOriginal($contentId,$locale,$upload,false);
+    }
+
+    /**
+     * @internal Trusted import/purge workflow only. This includes hidden
+     * originals and is never an HTTP preview, download or access grant.
+     */
+    public function ownedOriginal(string $contentId,string $locale,string $upload): ?Document
+    {
+        return $this->findOwnedOriginal($contentId,$locale,$upload,true);
+    }
+
+    private function findOwnedOriginal(string $contentId,string $locale,string $upload,bool $includePreparing): ?Document
+    {
         self::folder($upload);
         if ($this->contents->isTrashed($contentId)) return null;
         $row = $this->connection->fetchAssociative(
-            'SELECT document_id FROM symsvel_content_uploads WHERE id = ? AND content_id = ? AND locale = ?',
+            'SELECT document_id,preparing_usage FROM symsvel_content_uploads WHERE id = ? AND content_id = ? AND locale = ?',
             [$upload, $contentId, $locale],
         );
-        if ($row === false || $row['document_id'] === null) {
+        if ($row === false || $row['document_id'] === null || (!$includePreparing && $row['preparing_usage'] !== null)) {
             return null;
         }
         $document = $this->documents->find($row['document_id']);
@@ -143,7 +177,7 @@ final readonly class EditorialDocuments
                 $row = $this->reservation($upload);
                 if ($row === null || $row['content_id'] !== $contentId || $row['locale'] !== $locale) return null;
                 if ($row['deleting_document_id'] !== null) throw new \DomainException('contents.documents.recovery_conflict');
-                $document = $this->ownedDocument($contentId,$locale,$upload);
+                $document = $this->ownedOriginal($contentId,$locale,$upload);
                 if ($document === null) return null;
                 if (!in_array($document->mimeType, ContentRepository::COVER_TYPES, true)) {
                     throw new \InvalidArgumentException('contents.documents.invalid');
@@ -379,7 +413,7 @@ final readonly class EditorialDocuments
             self::folder($after);
         }
         $query = $this->connection->createQueryBuilder()
-            ->select('id', 'content_id', 'locale', 'document_id', 'deleting_document_id', 'created_at')
+            ->select('id', 'content_id', 'locale', 'document_id', 'deleting_document_id', 'preparing_usage', 'created_at')
             ->from('symsvel_content_uploads')->orderBy('id', 'ASC')->setMaxResults(100);
         if ($after !== null) {
             $query->where('id > :after')->setParameter('after', $after);

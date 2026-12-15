@@ -48,6 +48,7 @@ final readonly class EditorialImageConfirmations
         try {
             $this->connection->transactional(function () use ($actor,$contentId,$locale,$upload,$usage,$id): void {
                 $document = $this->lockOwner($contentId,$locale,$upload);
+                $this->assertPreparingUsage($upload,$usage);
                 if ($this->bindingId($upload,$usage) !== null) {
                     throw self::conflict();
                 }
@@ -153,6 +154,7 @@ final readonly class EditorialImageConfirmations
         self::assertId($id);
         return $this->connection->transactional(function () use ($id,$actor,$contentId,$locale,$upload,$usage): ImageGeneration {
             $document = $this->lockOwner($contentId,$locale,$upload);
+            $preparing = $this->assertPreparingUsage($upload,$usage);
             $row = $this->scopedAttempt($id,$actor,$contentId,$locale,$upload,$usage,$document);
             $generation = $this->generations->find($id);
             if ($generation === null || $generation->original != $document || $generation->usage !== $usage
@@ -177,6 +179,11 @@ final readonly class EditorialImageConfirmations
             $this->connection->insert(self::BINDINGS,[
                 'upload_id'=>$upload,'image_usage'=>$usage->value,'generation_id'=>$id,
             ]);
+            if ($preparing && $this->connection->update('symsvel_content_uploads',[
+                'preparing_usage'=>null,
+            ],['id'=>$upload,'preparing_usage'=>$usage->value,'document_id'=>$document->id]) !== 1) {
+                throw self::conflict();
+            }
             if ($this->connection->delete(self::TABLE,['id'=>$id,'state'=>$row['state']]) !== 1) {
                 throw self::conflict();
             }
@@ -247,11 +254,21 @@ final readonly class EditorialImageConfirmations
             'UPDATE symsvel_contents SET revision_generation = revision_generation WHERE id = ?',[$contentId],
         );
         $this->contents->state($contentId,$locale);
-        $document = $this->documents->ownedDocument($contentId,$locale,$upload);
+        $document = $this->documents->ownedOriginal($contentId,$locale,$upload);
         if ($document === null || !in_array($document->mimeType,ContentRepository::COVER_TYPES,true)) {
             throw self::conflict();
         }
         return $document;
+    }
+
+    /** Called under editorial locks. Null is a previously available upload. */
+    private function assertPreparingUsage(string $upload,ImageUsage $usage): bool
+    {
+        $preparing = $this->connection->fetchOne('SELECT preparing_usage FROM symsvel_content_uploads WHERE id = ?',[$upload]);
+        if ($preparing !== null && $preparing !== $usage->value) {
+            throw self::conflict();
+        }
+        return $preparing !== null;
     }
 
     private function assertIndependent(int $actor,int $now): void

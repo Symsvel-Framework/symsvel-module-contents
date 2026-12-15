@@ -11,6 +11,9 @@ final class Version20261215160000 extends AbstractMigration
 {
     public function up(Schema $schema): void
     {
+        // NULL preserves existing uploads. A non-null usage keeps a new
+        // image unavailable until its exact initial generation is bound.
+        $schema->getTable('symsvel_content_uploads')->addColumn('preparing_usage','string',['length'=>16,'notnull'=>false]);
         $table = $schema->createTable('symsvel_content_image_confirmations');
         $table->addColumn('id','string',['length'=>32]);
         $table->addColumn('content_id','string',['length'=>32]);
@@ -49,7 +52,8 @@ final class Version20261215160000 extends AbstractMigration
 
     public function down(Schema $schema): void
     {
-        if ((int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_confirmations') > 0
+        if ((int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_uploads WHERE preparing_usage IS NOT NULL') > 0
+            || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_confirmations') > 0
             || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_generations') > 0
             || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_deletions') > 0) {
             $this->throwIrreversibleMigrationException('Unresolved image confirmation intents must be retained.');
@@ -57,5 +61,6 @@ final class Version20261215160000 extends AbstractMigration
         $schema->dropTable('symsvel_content_image_deletions');
         $schema->dropTable('symsvel_content_image_generations');
         $schema->dropTable('symsvel_content_image_confirmations');
+        $schema->getTable('symsvel_content_uploads')->dropColumn('preparing_usage');
     }
 }

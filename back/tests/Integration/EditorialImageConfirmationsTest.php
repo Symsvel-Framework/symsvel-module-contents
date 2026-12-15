@@ -248,6 +248,90 @@ final class EditorialImageConfirmationsTest extends TestCase
         self::assertFileDoesNotExist($this->root.'/private/'.$derivative->storageKey);
     }
 
+    public function testPreparingImageIsHiddenUntilExpectedGenerationIsBound(): void
+    {
+        $legacy = $this->upload;
+        $hidden = $this->newPreparingUpload(ImageUsage::Cover);
+        $document = $this->documents->ownedOriginal($this->content,'fr',$hidden);
+        self::assertNotNull($document);
+        self::assertNull($this->documents->ownedDocument($this->content,'fr',$hidden));
+        self::assertNull($this->documents->ownedOriginal($this->content,'en',$hidden));
+        self::assertSame([$legacy],array_column($this->documents->available($this->content,'fr'),'id'));
+        $this->assertNotSelectable($hidden);
+        $this->reject(fn ()=>$this->confirmations->reserve(42,$this->content,'fr',$hidden,ImageUsage::Gallery,self::NOW));
+        $id = $this->confirmations->reserve(42,$this->content,'fr',$hidden,ImageUsage::Cover,self::NOW);
+        $native = new ImageGenerationRepository($this->connection);
+        $cover = ImageGeneration::prepare($document,new ImagePolicy(),str_repeat('a',64),ImageUsage::Cover,1,1,false,[],generationId:$id);
+        $native->reserve($cover);
+        $native->promoteVerified($cover);
+        // Native readiness alone must never expose an unbound upload.
+        $this->assertNotSelectable($hidden);
+        self::assertNull($this->documents->ownedDocument($this->content,'fr',$hidden));
+        $this->confirmations->complete($id,42,$this->content,'fr',$hidden,ImageUsage::Cover,self::NOW+1);
+        self::assertEquals($document,$this->documents->ownedDocument($this->content,'fr',$hidden));
+        self::assertSame(1,$this->contents->saveDraft($this->content,'fr',0,'Ready','Body',cover:$hidden));
+        self::assertSame($hidden,$this->contents->coverId($this->content,'fr',1));
+        // Later preparation of another usage must not hide an existing
+        // published or draft reference to the original.
+        $this->confirmations->reserve(42,$this->content,'fr',$hidden,ImageUsage::Gallery,self::NOW+2);
+        self::assertEquals($document,$this->documents->ownedDocument($this->content,'fr',$hidden));
+        self::assertSame($hidden,$this->contents->cover($this->content,'fr',1)['id']);
+    }
+
+    public function testCancelledWarningDoesNotExposePreparingImage(): void
+    {
+        $this->upload = $this->newPreparingUpload(ImageUsage::Gallery);
+        $document = $this->documents->ownedOriginal($this->content,'fr',$this->upload);
+        $receipt = $this->receipt();
+        $intent = $this->warning($receipt,self::NOW);
+        $this->assertNotSelectable($this->upload);
+        $this->confirmations->cancel($intent['id'],42,$this->content,'fr',$this->upload,ImageUsage::Gallery,self::NOW+1);
+        self::assertNull($this->documents->ownedDocument($this->content,'fr',$this->upload));
+        $this->assertNotSelectable($this->upload);
+        self::assertTrue($this->documents->purgeImage($this->content,'fr',$this->upload));
+        self::assertFileDoesNotExist($this->root.'/private/'.$document->storageKey);
+    }
+
+    public function testConfirmedPreparingGalleryBecomesAvailableOnlyAfterBinding(): void
+    {
+        $this->upload = $this->newPreparingUpload(ImageUsage::Gallery);
+        $document = $this->documents->ownedOriginal($this->content,'fr',$this->upload);
+        $receipt = $this->receipt();
+        $intent = $this->warning($receipt,self::NOW);
+        $id = $intent['id'];
+        $this->confirmations->claim($id,42,$this->content,'fr',$this->upload,ImageUsage::Gallery,true,self::NOW+1);
+        $this->assertNotSelectable($this->upload);
+        $native = new ImageGenerationRepository($this->connection);
+        $gallery = ImageGeneration::prepare($document,new ImagePolicy(),str_repeat('a',64),ImageUsage::Gallery,1,1,true,[],generationId:$id);
+        $native->reserve($gallery);
+        $native->promoteVerified($gallery);
+        $this->assertNotSelectable($this->upload);
+        $this->confirmations->complete($id,42,$this->content,'fr',$this->upload,ImageUsage::Gallery,self::NOW+2);
+        self::assertEquals($document,$this->documents->ownedDocument($this->content,'fr',$this->upload));
+        self::assertSame(1,$this->contents->saveDraft($this->content,'fr',0,'Ready','Body',attachments:[$this->upload]));
+        self::assertSame([$this->upload],$this->contents->attachmentIds($this->content,'fr',1));
+    }
+
+    private function newPreparingUpload(ImageUsage $usage): string
+    {
+        $path = tempnam($this->root,'preparing-');
+        file_put_contents($path,base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0uQAAAAASUVORK5CYII=',true));
+        return $this->documents->uploadForImage($this->content,'fr',new UploadedFile($path,'fixture.png','image/png',UPLOAD_ERR_OK,true),$usage);
+    }
+
+    private function assertNotSelectable(string $upload): void
+    {
+        foreach ([['attachments'=>[$upload]],['cover'=>$upload]] as $selection) {
+            try {
+                $this->contents->saveDraft($this->content,'fr',0,'Hidden','Body',...$selection);
+                self::fail('A preparing upload cannot enter a revision.');
+            } catch (\InvalidArgumentException $error) {
+                self::assertSame('contents.documents.invalid',$error->getMessage());
+            }
+            self::assertSame(0,$this->contents->state($this->content,'fr')['generation']);
+        }
+    }
+
     public function testWrongUsageDoesNotConsumeAttempt(): void
     {
         $document = $this->documents->ownedDocument($this->content,'fr',$this->upload);
@@ -270,7 +354,7 @@ final class EditorialImageConfirmationsTest extends TestCase
     private function receipt(): ImageImportConfirmation
     {
         // Metadata fixture only; real raster qualification belongs to Documents.
-        $document = $this->documents->ownedDocument($this->content,'fr',$this->upload);
+        $document = $this->documents->ownedOriginal($this->content,'fr',$this->upload);
         $source = new PreparedUpload(tmpfile(),'fixture.png','image/png','png',$document->size,$document->sha256);
         try {
             return ImageImportConfirmation::fromPreflight($document->id,ImagePreflight::forDimensions(

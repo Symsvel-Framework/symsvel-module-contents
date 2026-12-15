@@ -645,7 +645,7 @@ final class ContentRepository
                 $rows = $this->connection->fetchAllAssociative(
                     'SELECT u.id, d.original_name, d.mime_type FROM symsvel_content_uploads u
                      JOIN symsvel_documents d ON d.id = u.document_id
-                     WHERE u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ?
+                     WHERE u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ? AND u.preparing_usage IS NULL
                      AND u.id IN ('.implode(',', array_fill(0, max(1, count($mediaIds)), '?')).')',
                     [$id, $locale, 'private', 'ready', ...($mediaIds === [] ? [''] : $mediaIds)],
                 );
@@ -712,7 +712,7 @@ final class ContentRepository
              FROM symsvel_content_revision_covers r
              JOIN symsvel_content_uploads u ON u.id = r.upload_id AND u.content_id = r.content_id AND u.locale = r.locale
              JOIN symsvel_documents d ON d.id = u.document_id
-             WHERE r.content_id = ? AND r.locale = ? AND r.revision = ? AND d.visibility = ? AND d.state = ?',
+             WHERE r.content_id = ? AND r.locale = ? AND r.revision = ? AND d.visibility = ? AND d.state = ? AND u.preparing_usage IS NULL',
             [$id, $locale, $revision, 'private', 'ready'],
         );
         if ($row === false || !in_array($row['mime_type'], self::COVER_TYPES, true)) return null;
@@ -726,7 +726,7 @@ final class ContentRepository
         }
         $mime = $this->connection->fetchOne(
             'SELECT d.mime_type FROM symsvel_content_uploads u JOIN symsvel_documents d ON d.id = u.document_id
-             WHERE u.id = ? AND u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ?',
+             WHERE u.id = ? AND u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ? AND u.preparing_usage IS NULL',
             [$upload, $id, $locale, 'private', 'ready'],
         );
         if (!in_array($mime, self::COVER_TYPES, true)) throw new \InvalidArgumentException('contents.documents.invalid');
@@ -754,7 +754,7 @@ final class ContentRepository
              FROM symsvel_content_revision_documents r
              JOIN symsvel_content_uploads u ON u.id = r.upload_id AND u.content_id = r.content_id AND u.locale = r.locale
              JOIN symsvel_documents d ON d.id = u.document_id
-             WHERE r.content_id = ? AND r.locale = ? AND r.revision = ? AND d.visibility = ? AND d.state = ?
+             WHERE r.content_id = ? AND r.locale = ? AND r.revision = ? AND d.visibility = ? AND d.state = ? AND u.preparing_usage IS NULL
              AND NOT EXISTS (SELECT 1 FROM symsvel_content_revision_covers cv WHERE cv.content_id=r.content_id AND cv.locale=r.locale AND cv.revision=r.revision AND cv.upload_id=r.upload_id)
              ORDER BY r.sort_order',
             [$id, $locale, $revision, 'private', 'ready'],
@@ -786,7 +786,7 @@ final class ContentRepository
         foreach ($attachments as $position => $upload) {
             if ($this->connection->fetchOne(
                 'SELECT u.id FROM symsvel_content_uploads u JOIN symsvel_documents d ON d.id = u.document_id
-                 WHERE u.id = ? AND u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ?',
+                 WHERE u.id = ? AND u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ? AND u.preparing_usage IS NULL',
                 [$upload, $id, $locale, 'private', 'ready'],
             ) === false) {
                 throw new \InvalidArgumentException('contents.documents.invalid');
