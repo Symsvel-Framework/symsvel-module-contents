@@ -19,6 +19,11 @@ use SymSvel\Module\Contents\Editorial\EditorialHtml;
 use SymSvel\Module\Contents\Editorial\EditorialDocuments;
 use SymSvel\Module\Contents\Permission\ContentsPermissionProvider;
 use Symfony\Component\DependencyInjection\Argument\TaggedIteratorArgument;
+use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
+use SymSvel\Module\Contents\Editorial\EditorialImageConfirmations;
+use SymSvel\Module\Contents\Editorial\EditorialImageImports;
+use SymSvel\Module\Contents\Controller\ContentsImagesController;
+use SymSvel\Module\Documents\Image\ImageGenerationService;
 use SymSvel\Module\Contents\Declaration\ContentCatalogue;
 use SymSvel\Module\Contents\Declaration\DeclaredContentSynchronizer;
 use Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator;
@@ -41,6 +46,10 @@ final class ContentsBundle extends AbstractBundle
         }
         $builder->register(EditorialHtml::class);
         $builder->register(EditorialDocuments::class)->setAutowired(true);
+        $builder->register(EditorialImageConfirmations::class)->setAutowired(true);
+        $builder->register(EditorialImageImports::class)->setAutowired(true)
+            ->setArgument('$generationService',new ServiceClosureArgument(new Reference(ImageGenerationService::class)));
+        $builder->register(ContentsImagesController::class)->setAutowired(true)->addTag('controller.service_arguments');
         $builder->register(ContentsDocumentsController::class)->setAutowired(true)->addTag('controller.service_arguments');
         $builder->register(ContentExposure::class)->setAutowired(true);
         $builder->register(PublicContentsController::class)->setAutowired(true)->addTag('controller.service_arguments');

@@ -12,10 +12,12 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: pdo_sqlite, fileinfo
+          extensions: pdo_sqlite, fileinfo, gd, exif, pcntl, posix
           coverage: none
       - run: composer install --no-interaction --prefer-dist
       - run: composer qa
+        env:
+          SYMSVEL_CONTENTS_QUALIFY_IMAGES: '1'
       - uses: actions/checkout@v4
         with:
           repository: Symsvel-Framework/symsvel-module-auth
@@ -73,13 +75,14 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: pdo_sqlite, pdo_pgsql, pdo_mysql, fileinfo
+          extensions: pdo_sqlite, pdo_pgsql, pdo_mysql, fileinfo, gd, exif, pcntl, posix
           coverage: none
       - run: composer install --no-interaction --prefer-dist
       - name: Execute real database integration suite
         env:
           SYMSVEL_CONTENTS_TEST_ENGINE: ${{ matrix.engine }}
           SYMSVEL_CONTENTS_TEST_PASSWORD: symsvel_ci_only
+          SYMSVEL_CONTENTS_QUALIFY_IMAGES: '1'
         run: vendor/bin/phpunit -c back/phpunit.xml.dist --testsuite Integration
 
   bo-integration:

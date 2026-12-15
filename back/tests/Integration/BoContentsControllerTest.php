@@ -13,9 +13,25 @@ use Doctrine\ORM\Tools\SchemaTool;
 use Doctrine\Persistence\ManagerRegistry;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Psr\Log\NullLogger;
 use SymSvel\Module\Contents\Controller\ContentsDocumentsController;
+use SymSvel\Module\Contents\Controller\ContentsImagesController;
+use SymSvel\Module\Contents\Editorial\EditorialImageImports;
+use SymSvel\Module\Contents\Editorial\EditorialImageConfirmations;
+use SymSvel\Module\Documents\Image\ImageDecodeBudget;
+use SymSvel\Module\Documents\Image\ImageGenerationService;
+use SymSvel\Module\Documents\Image\ImageGenerationWriter;
+use SymSvel\Module\Documents\Image\ImageWorkerClient;
+use SymSvel\Module\Documents\Image\LinuxImageWorkerLimits;
+use SymSvel\Module\Documents\Image\Settings\ImagePolicyDefinitionProvider;
+use SymSvel\Module\Documents\Image\Settings\ImagePolicySettings;
+use SymSvel\Module\Documents\Persistence\ImageGenerationRepository;
+use SymSvel\Module\Documents\Http\DocumentErrorTranslator;
+use Symfony\Component\Translation\Translator;
+use Symfony\Component\Translation\Loader\ArrayLoader;
+use Symfony\Component\Yaml\Yaml;
 use SymSvel\Module\Contents\Editorial\EditorialDocuments;
 use SymSvel\Module\Documents\DocumentService;
 use SymSvel\Module\Documents\Persistence\DocumentRepository;
@@ -53,6 +69,7 @@ final class BoContentsControllerTest extends TestCase
     private LanguageCatalog $languages;
     private array $grants = [];
     private string $actorRole = 'ROLE_DEV';
+    private int $actorId = 1;
     private SettingManager $settings;
     private BoAccessGate $gate;
 
@@ -67,7 +84,7 @@ final class BoContentsControllerTest extends TestCase
         $gate = $this->createStub(BoAccessGate::class);
         $gate->method('check')->willReturnCallback(fn (Request $request, string $resource, string $action) =>
             $resource === 'contents' && in_array($action, $this->grants, true)
-                ? new BoAccessDecision(200, 1, $this->actorRole) : new BoAccessDecision(403));
+                ? new BoAccessDecision(200, $this->actorId, $this->actorRole) : new BoAccessDecision(403));
         $this->gate = $gate;
         $this->languages = $languages;
         $this->exposure = new ContentExposure($this->connection, $this->repository, new ContentCatalogue([]), $languages, new EditorialHtml());
@@ -563,6 +580,101 @@ final class BoContentsControllerTest extends TestCase
         self::assertSame(400,$this->controller->faqDraft(self::request($payload),$page,'fr')->getStatusCode());
     }
 
+    public function testImageHttpImportConfirmationCancellationAndExistingUsage(): void
+    {
+        if (PHP_OS_FAMILY !== 'Linux' || !function_exists('imagepng') || !function_exists('pcntl_alarm')
+            || !function_exists('posix_setrlimit') || !function_exists('proc_open')) {
+            if (getenv('SYMSVEL_CONTENTS_QUALIFY_IMAGES') === '1') self::fail('Image qualification prerequisites missing.');
+            self::markTestSkipped('Linux GD worker qualification prerequisites missing.');
+        }
+        $root = sys_get_temp_dir().'/symsvel-contents-image-http-'.bin2hex(random_bytes(12));
+        mkdir($root,0700);
+        foreach (['system','private','public'] as $directory) mkdir($root.'/'.$directory,0700);
+        try {
+            $storage = new LocalStorageOperator($root);
+            $repository = new DocumentRepository($this->connection);
+            $service = new DocumentService($repository,$storage,new StorageUrlResolver('https://cdn.example.test'));
+            $editorial = new EditorialDocuments($this->connection,$this->repository,$service,new DocumentRecovery($repository,$storage));
+            $generations = new ImageGenerationRepository($this->connection);
+            $confirmations = new EditorialImageConfirmations($this->connection,$this->repository,$editorial);
+            $resolved = 0;
+            $factory = function () use (&$resolved,$root,$storage,$repository,$generations): ImageGenerationService {
+                ++$resolved;
+                return new ImageGenerationService($repository,$storage,new ImageWorkerClient($root,
+                    new ImageDecodeBudget(4_000_000,128*1024*1024),
+                    new LinuxImageWorkerLimits(768*1024*1024,15,25,16*1024*1024),1048576,30,PHP_BINARY),
+                    new ImageGenerationWriter($repository,$generations,$storage));
+            };
+            $imports = new EditorialImageImports($editorial,$confirmations,$generations,new ImagePolicySettings($this->settings),$factory);
+            $translator = new Translator('en');
+            $translator->addLoader('array',new ArrayLoader());
+            $translationDir = dirname((new \ReflectionClass(DocumentService::class))->getFileName()).'/translations';
+            foreach (['fr','en'] as $language) $translator->addResource('array',Yaml::parseFile($translationDir.'/documents.'.$language.'.yaml'),$language,'documents');
+            $api = new ContentsImagesController($this->gate,$imports,$this->languages,new DocumentErrorTranslator($translator),new NullLogger());
+            $id = $this->repository->create('page');
+            $this->repository->addLocale($id,'fr','images');
+            $this->repository->addLocale($id,'en','images-en');
+            $other = $this->repository->create('page');
+            $this->repository->addLocale($other,'fr','other-images');
+            $path = $root.'/source.png';
+            $image = imagecreatetruecolor(3840,960);
+            imagepng($image,$path);
+            unset($image);
+            $file = static fn () => Request::create('/','POST',[],[],['file'=>new UploadedFile($path,'source.png','image/png',UPLOAD_ERR_OK,true)]);
+            $body = static fn (JsonResponse $response) => json_decode($response->getContent(),true,8,JSON_THROW_ON_ERROR);
+            self::assertSame(403,$api->upload($file(),$id,'fr','gallery')->getStatusCode());
+            self::assertSame(0,$resolved);
+            $this->grants = ['edit','list'];
+            self::assertSame(400,$api->upload($file(),$id,'de','gallery')->getStatusCode());
+            self::assertSame(0,$resolved);
+            $warningResponse = $api->upload($file(),$id,'fr','gallery');
+            self::assertSame(202,$warningResponse->getStatusCode());
+            self::assertTrue($warningResponse->headers->hasCacheControlDirective('no-store'));
+            $warning = $body($warningResponse)['data'];
+            self::assertSame(['status','uploadId','usage','confirmationId','expiresAt','width','height','insufficient'],array_keys($warning));
+            self::assertSame(['modal'],$warning['insufficient']);
+            $upload = $warning['uploadId'];
+            $intent = $warning['confirmationId'];
+            self::assertNull($editorial->ownedDocument($id,'fr',$upload));
+            self::assertSame([],$editorial->available($id,'fr'));
+            self::assertSame(400,$api->confirm(self::request(['confirmed'=>'true']),$id,'fr',$upload,'gallery',$intent)->getStatusCode());
+            $this->grants = ['list'];
+            self::assertSame(403,$api->confirm(self::request(['confirmed'=>true]),$id,'fr',$upload,'gallery',$intent)->getStatusCode());
+            $this->grants = ['edit','list'];
+            $this->actorId = 2;
+            self::assertSame(409,$api->confirm(self::request(['confirmed'=>true]),$id,'fr',$upload,'gallery',$intent)->getStatusCode());
+            $this->actorId = 1;
+            foreach ([[$other,'fr','gallery'],[$id,'en','gallery'],[$id,'fr','cover']] as [$owner,$locale,$usage]) {
+                self::assertSame(409,$api->confirm(self::request(['confirmed'=>true]),$owner,$locale,$upload,$usage,$intent)->getStatusCode());
+            }
+            $ready = $api->confirm(self::request(['confirmed'=>true]),$id,'fr',$upload,'gallery',$intent);
+            self::assertSame(200,$ready->getStatusCode());
+            self::assertSame($upload,$body($ready)['data']['document']['id']);
+            self::assertNotNull($editorial->ownedDocument($id,'fr',$upload));
+            self::assertSame(409,$api->confirm(self::request(['confirmed'=>true]),$id,'fr',$upload,'gallery',$intent)->getStatusCode());
+            self::assertSame(200,$api->prepare(Request::create('/','POST'),$id,'fr',$upload,'cover')->getStatusCode());
+            $before = $resolved;
+            self::assertSame(200,$api->prepare(Request::create('/','POST'),$id,'fr',$upload,'cover')->getStatusCode());
+            self::assertSame($before,$resolved);
+            $cancel = $body($api->upload($file(),$id,'fr','gallery'))['data'];
+            $this->actorId = 2;
+            self::assertSame(409,$api->cancel(Request::create('/','DELETE'),$id,'fr',$cancel['uploadId'],'gallery',$cancel['confirmationId'])->getStatusCode());
+            $this->actorId = 1;
+            self::assertSame(200,$api->cancel(Request::create('/','DELETE'),$id,'fr',$cancel['uploadId'],'gallery',$cancel['confirmationId'])->getStatusCode());
+            self::assertNull($editorial->ownedOriginal($id,'fr',$cancel['uploadId']));
+            self::assertSame([], $confirmations->attemptIds());
+            $direct = $api->upload($file(),$id,'fr','cover');
+            self::assertSame(201,$direct->getStatusCode());
+            self::assertSame('ready',$body($direct)['data']['status']);
+            self::assertSame([],glob($root.'/public/*'));
+        } finally {
+            foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST) as $entry) {
+                $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
+            }
+            rmdir($root);
+        }
+    }
+
     public function testDocumentApiUsesExactRevisionScopeAndLanguage(): void
     {
         $root = sys_get_temp_dir().'/symsvel-contents-http-'.bin2hex(random_bytes(12));
@@ -878,6 +990,9 @@ final class BoContentsControllerTest extends TestCase
         $doctrineRegistry->method('getManagerForClass')->with(Setting::class)->willReturn($em);
         $registry = new SettingRegistry([]);
         $registry->registerOwned(new LanguagesSettingDefinitionProvider(), 'languages', new SettingKeyQualifier());
+        $registry->registerOwned(new ImagePolicyDefinitionProvider(), 'documents', new SettingKeyQualifier());
+        $em->persist(new Setting(ImagePolicyDefinitionProvider::KEY));
+        $em->flush();
         $settings = new SettingManager($registry, new SettingRepository($doctrineRegistry), $em,
             new SettingSecretCipher('test-secret'));
         return [new LanguageCatalog($connection, $settings), $settings, $connection];

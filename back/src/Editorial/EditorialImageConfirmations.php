@@ -120,14 +120,14 @@ final readonly class EditorialImageConfirmations
         });
     }
 
-    /** Explicit cancellation of a pending intent, even expired; never deletes the original. */
+    /** Explicit cancellation of a pending intent, even expired; returns whether initial upload is hidden. */
     public function cancel(
         string $id, int $actor, string $contentId, string $locale, string $upload,
         ImageUsage $usage, int $now,
-    ): void {
+    ): bool {
         $this->assertIndependent($actor,$now);
         self::assertId($id);
-        $this->connection->transactional(function () use ($id,$actor,$contentId,$locale,$upload,$usage): void {
+        return $this->connection->transactional(function () use ($id,$actor,$contentId,$locale,$upload,$usage): bool {
             $document = $this->lockOwner($contentId,$locale,$upload);
             $row = $this->connection->fetchAssociative('SELECT * FROM '.self::TABLE.' WHERE id = ?',[$id]);
             if ($row === false || $row['content_id'] !== $contentId || $row['locale'] !== $locale
@@ -136,9 +136,36 @@ final readonly class EditorialImageConfirmations
                 || $row['state'] !== 'pending') {
                 throw self::conflict();
             }
-            if ($this->connection->delete(self::TABLE,['id'=>$id,'state'=>'pending']) !== 1) {
+            $preparing = $this->assertPreparingUsage($upload,$usage);
+            if ($this->generations->find($id) !== null || $this->generations->findPending($id) !== null
+                || $this->connection->delete(self::TABLE,['id'=>$id,'state'=>'pending']) !== 1) {
                 throw self::conflict();
             }
+            return $preparing;
+        });
+    }
+
+    /**
+     * @internal Only the synchronous owner of a definitively refused attempt
+     * may release it. Never call after ambiguous worker/transport/DB failure.
+     * A native generation (pending or ready) prevents release.
+     */
+    public function releaseRejected(
+        string $id,int $actor,string $contentId,string $locale,string $upload,ImageUsage $usage,string $state,int $now,
+    ): bool {
+        $this->assertIndependent($actor,$now);
+        self::assertId($id);
+        if (!in_array($state,['processing','claimed'],true)) throw self::conflict();
+        return $this->connection->transactional(function () use ($id,$actor,$contentId,$locale,$upload,$usage,$state): bool {
+            $document = $this->lockOwner($contentId,$locale,$upload);
+            $preparing = $this->assertPreparingUsage($upload,$usage);
+            $row = $this->scopedAttempt($id,$actor,$contentId,$locale,$upload,$usage,$document);
+            if ($row['state'] !== $state || $this->generations->find($id) !== null
+                || $this->generations->findPending($id) !== null
+                || $this->connection->delete(self::TABLE,['id'=>$id,'state'=>$state]) !== 1) {
+                throw self::conflict();
+            }
+            return $preparing;
         });
     }
 

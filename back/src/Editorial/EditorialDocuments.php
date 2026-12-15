@@ -23,6 +23,8 @@ use SymSvel\Module\Documents\UploadPolicy;
 /** Trusted business service only. The caller must enforce BO authorization. */
 final readonly class EditorialDocuments
 {
+    public const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+
     public function __construct(
         private Connection $connection,
         private ContentRepository $contents,
@@ -41,15 +43,22 @@ final readonly class EditorialDocuments
      * Reserve hidden state before native storage. Only completion of the
      * requested usage can make the upload available for editorial selection.
      */
-    public function uploadForImage(string $contentId,string $locale,UploadedFile $file,ImageUsage $usage): string
+    public function uploadForImage(string $contentId,string $locale,UploadedFile $file,ImageUsage $usage,?int $maxBytes = null): string
     {
-        return $this->storeUpload($contentId,$locale,$file,$usage);
+        return $this->storeUpload($contentId,$locale,$file,$usage,$maxBytes);
     }
 
-    private function storeUpload(string $contentId,string $locale,UploadedFile $file,?ImageUsage $usage): string
+    private function storeUpload(string $contentId,string $locale,UploadedFile $file,?ImageUsage $usage,?int $maxBytes = null): string
     {
         if (!$this->connection->isAutoCommit() || $this->connection->isTransactionActive()) {
             throw new \LogicException('contents.documents.active_transaction');
+        }
+        $policy = self::policy();
+        if ($usage !== null) {
+            $policy = new UploadPolicy(min($policy->maxBytes,$maxBytes ?? $policy->maxBytes),array_intersect_key($policy->allowedTypes,array_flip(ContentRepository::COVER_TYPES)));
+            if (!$file->isValid() || $file->getSize() > $policy->maxBytes) {
+                throw new \InvalidArgumentException('documents.upload.too_large');
+            }
         }
         $this->contents->state($contentId, $locale);
         $id = bin2hex(random_bytes(16));
@@ -61,10 +70,6 @@ final readonly class EditorialDocuments
 
         // No blind deletion on failure. The exclusive folder identifies the
         // attempt even if the worker dies before recording the document ID.
-        $policy = self::policy();
-        if ($usage !== null) {
-            $policy = new UploadPolicy($policy->maxBytes,array_intersect_key($policy->allowedTypes,array_flip(ContentRepository::COVER_TYPES)));
-        }
         $document = $this->documents->upload($file, DocumentVisibility::PRIVATE, $policy, self::folder($id));
         $this->bind($id, $document);
         return $id;
@@ -460,7 +465,7 @@ final readonly class EditorialDocuments
 
     private static function policy(): UploadPolicy
     {
-        return new UploadPolicy(10 * 1024 * 1024, [
+        return new UploadPolicy(self::MAX_UPLOAD_BYTES, [
             'image/jpeg' => 'jpg', 'image/png' => 'png', 'image/gif' => 'gif',
             'image/webp' => 'webp', 'image/avif' => 'avif', 'application/pdf' => 'pdf', 'text/plain' => 'txt',
         ]);

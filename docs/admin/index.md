@@ -219,3 +219,6 @@ EN: permanent deletion of unused media removes private variants and original whi
 
 FR : un nouvel import d'image préparatoire ne devient disponible qu'après rattachement de sa génération initiale. Un avertissement annulé ne rend pas l'image sélectionnable. Les médias existants restent utilisables. Le raccordement au BO reste à livrer.
 EN: a new preparing image import becomes available only after its initial generation is bound. Cancelling a warning does not make the image selectable. Existing media remain usable. BO wiring remains to deliver.
+
+FR : l'API dédiée permet les imports raster avec avertissement, confirmation et annulation via les droits éditoriaux existants. Un refus définitif nettoie l'original préparatoire ; une interruption ambiguë conserve les preuves. Le BO et les projections publiques restent à raccorder avant mise en production.
+EN: dedicated API supports raster imports with warning, confirmation and cancellation through existing editorial permissions. Definitive refusal cleans preparing original; ambiguous interruption preserves evidence. BO and public projections remain to wire before production.
