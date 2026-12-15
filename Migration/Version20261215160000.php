@@ -1,0 +1,39 @@
+<?php
+
+declare(strict_types=1);
+
+namespace DoctrineMigrations;
+
+use Doctrine\DBAL\Schema\Schema;
+use Doctrine\Migrations\AbstractMigration;
+
+final class Version20261215160000 extends AbstractMigration
+{
+    public function up(Schema $schema): void
+    {
+        $table = $schema->createTable('symsvel_content_image_confirmations');
+        $table->addColumn('id','string',['length'=>32]);
+        $table->addColumn('content_id','string',['length'=>32]);
+        $table->addColumn('locale','string',['length'=>20]);
+        $table->addColumn('upload_id','string',['length'=>32]);
+        $table->addColumn('original_id','string',['length'=>32]);
+        $table->addColumn('actor_id','bigint');
+        $table->addColumn('image_usage','string',['length'=>16]);
+        $table->addColumn('receipt','text');
+        $table->addColumn('expires_at','bigint');
+        $table->addColumn('state','string',['length'=>16]);
+        $table->setPrimaryKey(['id']);
+        $table->addUniqueIndex(['upload_id','image_usage'],'uniq_content_image_confirmation_usage');
+        $table->addIndex(['state','expires_at'],'idx_content_image_confirmation_expiry');
+        $table->addForeignKeyConstraint('symsvel_content_uploads',['content_id','locale','upload_id'],['content_id','locale','id'],['onDelete'=>'RESTRICT'],'fk_content_image_confirmation_owner');
+        $table->addForeignKeyConstraint('symsvel_documents',['original_id'],['id'],['onDelete'=>'RESTRICT'],'fk_content_image_confirmation_original');
+    }
+
+    public function down(Schema $schema): void
+    {
+        if ((int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_confirmations') > 0) {
+            $this->throwIrreversibleMigrationException('Unresolved image confirmation intents must be retained.');
+        }
+        $schema->dropTable('symsvel_content_image_confirmations');
+    }
+}

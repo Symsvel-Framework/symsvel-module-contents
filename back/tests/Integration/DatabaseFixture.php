@@ -21,6 +21,8 @@ use DoctrineMigrations\Version20261214080000;
 use DoctrineMigrations\Version20261214103000;
 use DoctrineMigrations\Version20261202120000;
 use DoctrineMigrations\Version20261202140000;
+use DoctrineMigrations\Version20261215070000;
+use DoctrineMigrations\Version20261215160000;
 use Psr\Log\NullLogger;
 
 /** Only test-owned SQLite or explicitly dedicated, local CI databases. */
@@ -80,12 +82,15 @@ final class DatabaseFixture
         require_once dirname(__DIR__, 3).'/Migration/Version20261209180000.php';
         require_once dirname(__DIR__, 3).'/Migration/Version20261214080000.php';
         require_once dirname(__DIR__, 3).'/Migration/Version20261214103000.php';
+        require_once dirname(__DIR__, 3).'/Migration/Version20261215160000.php';
         $vendor = dirname(__DIR__, 3).'/vendor/symsvel-framework/module-documents/Migration/';
         require_once $vendor.'Version20261202120000.php';
         require_once $vendor.'Version20261202140000.php';
+        require_once $vendor.'Version20261215070000.php';
         $schema = new Schema();
         (new Version20261202120000($connection, new NullLogger()))->up($schema);
         (new Version20261202140000($connection, new NullLogger()))->up($schema);
+        (new Version20261215070000($connection, new NullLogger()))->up($schema);
         (new Version20261207141000($connection, new NullLogger()))->up($schema);
         (new Version20261207154000($connection, new NullLogger()))->up($schema);
         (new Version20261207170000($connection, new NullLogger()))->up($schema);
@@ -97,6 +102,7 @@ final class DatabaseFixture
         (new Version20261209180000($connection, new NullLogger()))->up($schema);
         (new Version20261214080000($connection, new NullLogger()))->up($schema);
         (new Version20261214103000($connection, new NullLogger()))->up($schema);
+        (new Version20261215160000($connection, new NullLogger()))->up($schema);
         foreach ($schema->toSql($connection->getDatabasePlatform()) as $sql) {
             $connection->executeStatement($sql);
         }
@@ -109,7 +115,7 @@ final class DatabaseFixture
                 $connection->rollBack();
             }
             $schema = $connection->createSchemaManager();
-            foreach (['symsvel_content_acceptances', 'symsvel_content_official_versions', 'symsvel_content_trash', 'symsvel_content_positions', 'symsvel_content_structure', 'symsvel_content_revision_covers', 'symsvel_content_revision_documents', 'symsvel_content_uploads', 'symsvel_content_exposure', 'symsvel_content_revisions', 'symsvel_content_locales', 'symsvel_contents', 'symsvel_document_deletions', 'symsvel_documents'] as $table) {
+            foreach (['symsvel_content_image_confirmations', 'symsvel_content_acceptances', 'symsvel_content_official_versions', 'symsvel_content_trash', 'symsvel_content_positions', 'symsvel_content_structure', 'symsvel_content_revision_covers', 'symsvel_content_revision_documents', 'symsvel_content_uploads', 'symsvel_content_exposure', 'symsvel_content_revisions', 'symsvel_content_locales', 'symsvel_contents', 'symsvel_image_generation_slots', 'symsvel_image_generations', 'symsvel_document_deletions', 'symsvel_documents'] as $table) {
                 if ($schema->tablesExist([$table])) {
                     $schema->dropTable($table);
                 }
