@@ -17,6 +17,7 @@ final class ContentsBundleTest extends TestCase
             self::assertContains('symsvel_content_acceptances', $manifest[$key]);
             self::assertContains('symsvel_content_image_confirmations', $manifest[$key]);
             self::assertContains('symsvel_content_image_generations', $manifest[$key]);
+            self::assertContains('symsvel_content_image_deletions', $manifest[$key]);
         }
     }
 

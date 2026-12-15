@@ -22,6 +22,8 @@ use SymSvel\Module\Documents\Recovery\ImageGenerationRecovery;
 use Doctrine\DBAL\Exception\ForeignKeyConstraintViolationException;
 use SymSvel\Module\Documents\Persistence\DocumentRepository;
 use SymSvel\Module\Documents\Recovery\DocumentRecovery;
+use SymSvel\Module\Documents\Recovery\RecoveryStatus;
+use SymSvel\Module\Documents\Image\ImageGenerationWriter;
 use SymSvel\Module\Documents\Storage\LocalStorageOperator;
 use SymSvel\Module\Documents\Storage\StorageUrlResolver;
 use SymSvel\Module\Documents\Upload\PreparedUpload;
@@ -140,8 +142,110 @@ final class EditorialImageConfirmationsTest extends TestCase
                 self::assertEquals($generation,$native->find($generation->id));
             }
         }
-        $this->reject(fn ()=>$this->documents->purgeImage($this->content,'fr',$this->upload));
+        self::assertTrue($this->documents->purgeImage($this->content,'fr',$this->upload));
+        self::assertNull($this->documents->ownedDocument($this->content,'fr',$this->upload));
+        self::assertNull($native->find($coverId));
+        self::assertNull($native->find($id));
+        self::assertSame([],$this->documents->purgeIds());
+    }
+
+    public function testGroupedPurgeRollsBackForUnlistedGenerationAndProtectsOfficialHistory(): void
+    {
+        $document = $this->documents->ownedDocument($this->content,'fr',$this->upload);
+        $native = new ImageGenerationRepository($this->connection);
+        $repository = new DocumentRepository($this->connection);
+        $storage = new LocalStorageOperator($this->root);
+        $recovery = new DocumentRecovery($repository,$storage);
+        $id = $this->confirmations->reserve(42,$this->content,'fr',$this->upload,ImageUsage::Cover,self::NOW);
+        // Byte-level metadata fixture; raster qualification is in Documents.
+        $bytes = 'synthetic cover bytes';
+        $stream = tmpfile();
+        fwrite($stream,$bytes);
+        $output = new PreparedUpload($stream,'cover.png','image/png','png',strlen($bytes),hash('sha256',$bytes));
+        try {
+            $cover = ImageGeneration::prepare($document,new ImagePolicy(),str_repeat('a',64),ImageUsage::Cover,3840,960,false,['cover'=>$output],generationId:$id);
+            (new ImageGenerationWriter($repository,$native,$storage))->store($cover,['cover'=>$output]);
+        } finally {
+            $output->close();
+        }
+        $this->confirmations->complete($id,42,$this->content,'fr',$this->upload,ImageUsage::Cover,self::NOW);
+        $derivative = $cover->outputs['cover'];
+
+        // An unbound generation (even without output bytes) prevents
+        // deletion of the original and restores all business metadata.
+        $extra = ImageGeneration::prepare($document,new ImagePolicy(),str_repeat('b',64),ImageUsage::Cover,1,1,false,[]);
+        $native->reserve($extra);
+        try {
+            $this->documents->prepareImagePurge($this->content,'fr',$this->upload);
+            self::fail('Unlisted generation must prevent purge.');
+        } catch (\DomainException $error) {
+            self::assertSame('contents.documents.referenced',$error->getMessage());
+        }
+        self::assertEquals($cover,$native->find($id));
+        self::assertSame($id,$this->confirmations->bindingId($this->upload,ImageUsage::Cover));
+        self::assertSame([],$recovery->deletionIds());
         self::assertNotNull($this->documents->ownedDocument($this->content,'fr',$this->upload));
+        $native->abandonPending($extra);
+
+        // Official history protects the exact upload and its binding.
+        $this->contents->setRevisionMode($this->content,true,0);
+        $this->contents->saveAndPublish($this->content,'fr',0,'Live','Body',cover:$this->upload);
+        $this->contents->saveAndPublish($this->content,'fr',2,'Removed','Body',cover:null);
+        try {
+            $this->documents->prepareImagePurge($this->content,'fr',$this->upload);
+            self::fail('Official history must retain image.');
+        } catch (\DomainException $error) {
+            self::assertSame('contents.documents.referenced',$error->getMessage());
+        }
+        self::assertEquals($cover,$native->find($id));
+        self::assertSame([],$recovery->deletionIds());
+    }
+
+    public function testGroupedPurgeReconcilesEachMissingFileIndependently(): void
+    {
+        $document = $this->documents->ownedDocument($this->content,'fr',$this->upload);
+        $native = new ImageGenerationRepository($this->connection);
+        $repository = new DocumentRepository($this->connection);
+        $storage = new LocalStorageOperator($this->root);
+        $recovery = new DocumentRecovery($repository,$storage);
+        $id = $this->confirmations->reserve(42,$this->content,'fr',$this->upload,ImageUsage::Cover,self::NOW);
+        $bytes = 'synthetic cover bytes';
+        $stream = tmpfile();
+        fwrite($stream,$bytes);
+        $output = new PreparedUpload($stream,'cover.png','image/png','png',strlen($bytes),hash('sha256',$bytes));
+        try {
+            $cover = ImageGeneration::prepare($document,new ImagePolicy(),str_repeat('a',64),ImageUsage::Cover,3840,960,false,['cover'=>$output],generationId:$id);
+            (new ImageGenerationWriter($repository,$native,$storage))->store($cover,['cover'=>$output]);
+        } finally {
+            $output->close();
+        }
+        $this->confirmations->complete($id,42,$this->content,'fr',$this->upload,ImageUsage::Cover,self::NOW);
+        $derivative = $cover->outputs['cover'];
+        $ids = $this->documents->prepareImagePurge($this->content,'fr',$this->upload);
+        self::assertSame([$derivative->id,$document->id],$ids);
+        self::assertNull($native->find($id));
+        self::assertNull($this->documents->ownedDocument($this->content,'fr',$this->upload));
+        self::assertSame([$this->upload],$this->documents->purgeIds());
+        $this->reject(fn ()=>$this->documents->purgeImage($this->content,'fr',$this->upload));
+        $service = new DocumentService($repository,$storage,new StorageUrlResolver('https://cdn.example.test'));
+        // Simulate process death after unlink but before either acknowledgement.
+        $service->deletePreparedBytes($repository->findDeletion($derivative->id));
+        self::assertSame(RecoveryStatus::NOT_VISIBLE,$recovery->inspectDeletion($derivative->id));
+        self::assertSame(RecoveryStatus::PRESENT,$recovery->inspectDeletion($document->id));
+        self::assertSame([
+            ['id'=>$derivative->id,'status'=>RecoveryStatus::NOT_VISIBLE],
+            ['id'=>$document->id,'status'=>RecoveryStatus::PRESENT],
+        ],$this->documents->inspect($this->upload)['groupedDeletions']);
+        $this->reject(fn ()=>$this->documents->resumeImagePurge($this->upload,true));
+        $this->reject(fn ()=>$this->documents->resumeGroupedImagePurge($this->upload));
+        $this->reject(fn ()=>$this->documents->resumeGroupedImagePurge($this->upload,[$document->id]));
+        self::assertSame(RecoveryStatus::PRESENT,$recovery->inspectDeletion($document->id));
+        $this->documents->resumeGroupedImagePurge($this->upload,[$derivative->id]);
+        self::assertSame([],$recovery->deletionIds());
+        self::assertSame([],$this->documents->purgeIds());
+        self::assertNull($this->documents->inspect($this->upload));
+        self::assertFileDoesNotExist($this->root.'/private/'.$document->storageKey);
+        self::assertFileDoesNotExist($this->root.'/private/'.$derivative->storageKey);
     }
 
     public function testWrongUsageDoesNotConsumeAttempt(): void

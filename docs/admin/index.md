@@ -213,3 +213,6 @@ EN: internal image confirmation preparation, no visible change. Proposed initial
 
 FR : les générations prêtes peuvent être rattachées à leur upload par un lien protégé. Une interruption conserve l'identifiant exact pour la maintenance ; ne pas relancer à l'aveugle. Le retrait coordonné des dérivés et l'interface d'import restent à livrer.
 EN: ready generations can be bound to their upload through a protected relation. Interruption retains the exact ID for maintenance; never blindly retry. Coordinated derivative withdrawal and import UI remain to deliver.
+
+FR : la suppression définitive d'une image inutilisée retire ses déclinaisons privées et son original, avec conservation des références éditoriales et des intentions en cas d'interruption. Les tentatives en cours bloquent la suppression. En maintenance, confirmer les absences physiques individuellement ; ne pas relancer une suppression interrompue en ligne. Les projections publiques ne sont pas encore raccordées.
+EN: permanent deletion of unused media removes private variants and original while retaining editorial reference protections and interruption evidence. Active attempts block deletion. In maintenance, independently confirm each physical absence; never replay interrupted deletion online. Public projections are not yet wired.

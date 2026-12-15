@@ -36,14 +36,25 @@ final class Version20261215160000 extends AbstractMigration
         $binding->addUniqueIndex(['generation_id'],'uniq_content_image_generation');
         $binding->addForeignKeyConstraint('symsvel_content_uploads',['upload_id'],['id'],['onDelete'=>'RESTRICT'],'fk_content_image_generation_upload');
         $binding->addForeignKeyConstraint('symsvel_image_generations',['generation_id'],['id'],['onDelete'=>'RESTRICT'],'fk_content_image_generation_native');
+
+        $deletion = $schema->createTable('symsvel_content_image_deletions');
+        $deletion->addColumn('upload_id','string',['length'=>32]);
+        $deletion->addColumn('sort_order','integer');
+        $deletion->addColumn('document_id','string',['length'=>32]);
+        $deletion->setPrimaryKey(['upload_id','sort_order']);
+        $deletion->addUniqueIndex(['document_id'],'uniq_content_image_deletion_doc');
+        $deletion->addForeignKeyConstraint('symsvel_content_uploads',['upload_id'],['id'],['onDelete'=>'RESTRICT'],'fk_content_image_deletion_upload');
+        $deletion->addForeignKeyConstraint('symsvel_document_deletions',['document_id'],['id'],['onDelete'=>'RESTRICT'],'fk_content_image_deletion_native');
     }
 
     public function down(Schema $schema): void
     {
         if ((int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_confirmations') > 0
-            || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_generations') > 0) {
+            || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_generations') > 0
+            || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_deletions') > 0) {
             $this->throwIrreversibleMigrationException('Unresolved image confirmation intents must be retained.');
         }
+        $schema->dropTable('symsvel_content_image_deletions');
         $schema->dropTable('symsvel_content_image_generations');
         $schema->dropTable('symsvel_content_image_confirmations');
     }
