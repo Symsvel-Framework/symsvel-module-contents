@@ -47,6 +47,9 @@ use SymSvel\Module\Contents\Editorial\EditorialHtml;
 use SymSvel\Module\Contents\Publication\ContentExposure;
 use SymSvel\Module\Contents\Publication\EditorialImageDestinations;
 use SymSvel\Module\Contents\Publication\EditorialImageProjectionJournal;
+use SymSvel\Module\Contents\Publication\EditorialImageProjectionRecovery;
+use SymSvel\Module\Documents\Recovery\ImagePublicProjectionRecovery;
+use SymSvel\Module\Documents\Recovery\RecoveryStatus;
 use SymSvel\Module\Contents\Publication\EditorialImagePublication;
 use SymSvel\Module\Contents\Publication\EditorialPublicationLock;
 use SymSvel\Module\Documents\Persistence\ImagePublicProjectionRepository;
@@ -685,6 +688,9 @@ final class BoContentsControllerTest extends TestCase
             $native = new ImagePublicProjectionRepository($this->connection);
             $journal = new EditorialImageProjectionJournal($this->connection,$destinations,$generations,$native,$repository);
             $publisher = new ImagePublicProjectionService($repository,$generations,$native,$storage);
+            $lock = new EditorialPublicationLock($root);
+            $recovery = new EditorialImageProjectionRecovery($this->connection,$lock,$journal,
+                new ImagePublicProjectionRecovery($repository,$native,new DocumentRecovery($repository,$storage)),$repository,$publisher);
             $reconcile = fn (string $scope) => $this->connection->transactional(fn () => $journal->reconcileInTransaction($scope,'fr',$id));
             $reconcile('front');
             $reconcile('app');
@@ -703,13 +709,29 @@ final class BoContentsControllerTest extends TestCase
             } catch (\DomainException) {}
             $publisher->prepare($intent,'thumbnail',$projectionId);
             $public = $publisher->publishAuthorized($projectionId);
-            $this->connection->transactional(fn () => $journal->markReadyInTransaction($projectionId));
-            self::assertSame('ready',$journal->find($projectionId)['state']);
+            // Crash window: native ready, business claim not acknowledged.
+            self::assertSame('publishing',$recovery->inspect($projectionId)['attempt']['state']);
+            self::assertSame(RecoveryStatus::VERIFIED,$recovery->inspect($projectionId)['native']['public']);
+            self::assertCount(4,$journal->attemptIds());
+            $abandonedId = array_column($attempts,'id','slot')['list'];
+            $this->connection->transactional(fn () => $journal->claimInTransaction($abandonedId));
+            $publisher->prepare($intent,'list',$abandonedId);
+            self::assertSame('prepared',$recovery->inspect($abandonedId)['native']['state']);
+            try {
+                $recovery->stageAbandonedCreation($abandonedId);
+                self::fail('A still-authorized destination must not be abandoned.');
+            } catch (\DomainException) {}
 
             $this->exposure->change($id,'front','hidden',1);
             self::assertSame([],$destinations->desired('front','fr',$id));
+            try {
+                $recovery->recoverAuthorizedCreation($projectionId);
+                self::fail('Stale destination evidence is not publication authority.');
+            } catch (\DomainException) {}
             $reconcile('front');
             self::assertCount(1,$journal->destinations($projectionId));
+            $recovery->recoverAuthorizedCreation($projectionId);
+            self::assertSame('ready',$journal->find($projectionId)['state']);
             try {
                 $this->connection->transactional(fn () => $journal->stageWithdrawalInTransaction($projectionId));
                 self::fail('App still owns a destination.');
@@ -734,7 +756,20 @@ final class BoContentsControllerTest extends TestCase
             self::assertNull($native->find($projectionId));
             self::assertNotNull($repository->findDeletion($projectionId));
             $publisher->deleteWithdrawnBytes($deletion);
-            $this->connection->transactional(fn () => $journal->acknowledgeVerifiedWithdrawalInTransaction($deletion));
+            // Crash window: unlink succeeded but both journals remain.
+            self::assertSame(RecoveryStatus::NOT_VISIBLE,$recovery->inspect($projectionId)['withdrawal']);
+            try {
+                $recovery->resumeWithdrawal($projectionId);
+                self::fail('Missing is not verified absence.');
+            } catch (\DomainException) {}
+            self::assertNotNull($journal->find($projectionId));
+            self::assertFileDoesNotExist($root.'/public/'.$public->document->storageKey);
+            $recovery->resumeWithdrawal($projectionId,true);
+            $recovery->stageAbandonedCreation($abandonedId);
+            self::assertSame('withdrawing',$journal->find($abandonedId)['state']);
+            self::assertNotNull($repository->findDeletion($abandonedId));
+            $recovery->resumeWithdrawal($abandonedId,true);
+            self::assertNull($journal->find($abandonedId));
             self::assertNull($journal->find($projectionId));
             self::assertNull($repository->findDeletion($projectionId));
             self::assertNotNull($generations->find($intent));
@@ -745,10 +780,9 @@ final class BoContentsControllerTest extends TestCase
             $reconcile('app');
             self::assertSame(0,(int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_public_destinations'));
             // Unused attempts remain durable, never silently forgotten.
-            self::assertSame(4,(int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_public_projections'));
+            self::assertSame(3,(int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_public_projections'));
             self::assertSame([],glob($root.'/public/image-projections/*'));
 
-            $lock = new EditorialPublicationLock($root);
             $publication = new EditorialImagePublication($this->connection,$lock,$journal,$generations,$publisher,$factory);
             // Independent PHP process, same volume, must not enter the callback.
             $lock->run(function () use ($root): void {
@@ -785,7 +819,7 @@ final class BoContentsControllerTest extends TestCase
             $this->languages->update('en',true,false);
             $this->settings->set('languages.multilingual','1');
             $this->settings->flush();
-            $publication->synchronize($id,'en');
+            $publication->mutateAndSynchronizeAll(static fn () => null);
             self::assertSame($published,$journal->attemptsForContent($id));
             self::assertCount(2,$journal->destinations($modalId));
             $publication->mutateAndSynchronize($id,'fr',fn () => $this->exposure->change($id,'front','public',2));
@@ -794,10 +828,23 @@ final class BoContentsControllerTest extends TestCase
             $publication->mutateAndSynchronize($id,'fr',fn () => $this->exposure->change($id,'app','hidden',1));
             self::assertCount(2,$journal->destinations($modalId));
             self::assertCount(4,glob($root.'/public/image-projections/*'));
-            $publication->mutateAndSynchronize($id,'fr',fn () => $this->exposure->change($id,'front','hidden',3));
+            $section = $this->repository->create('section');
+            $this->repository->move($id,$section,null,$this->repository->structureGeneration());
+            $structure = $this->repository->structureGeneration();
+            $nextStructure = $publication->mutateAndSynchronizeBatch(
+                fn () => $this->repository->delete($section,'trash',null,$structure),
+                fn () => $this->connection->fetchFirstColumn(
+                    'SELECT content_id FROM symsvel_content_trash WHERE batch_id = ? ORDER BY content_id',[$section],
+                ),
+            );
+            self::assertSame($structure+1,$nextStructure);
+            self::assertTrue($this->repository->isTrashed($id));
             self::assertSame([],$journal->attemptsForContent($id));
             self::assertSame([],glob($root.'/public/image-projections/*'));
+            self::assertNull($editorial->ownedDocument($id,'fr',$upload));
+            $this->repository->restoreTrash($section,$nextStructure);
             self::assertNotNull($editorial->ownedDocument($id,'fr',$upload));
+            self::assertSame([],$destinations->desired('front','fr',$id));
 
             $cancel = $body($api->upload($file(),$id,'fr','gallery'))['data'];
             $this->actorId = 2;

@@ -11,7 +11,7 @@ use SymSvel\Module\Documents\Image\ImagePublicProjectionService;
 use SymSvel\Module\Documents\Persistence\ImageGenerationRepository;
 
 /**
- * @internal Trusted single-article orchestration. NOT activated in DI/HTTP.
+ * @internal Trusted editorial orchestration. NOT activated in DI/HTTP.
  * Every visibility-affecting mutation (including Languages/Settings and
  * subtree trash) must cooperate with the volume lock before activation.
  */
@@ -36,24 +36,61 @@ final readonly class EditorialImagePublication
      */
     public function mutateAndSynchronize(string $contentId,string $locale,callable $mutation): mixed
     {
-        $this->assertIndependent();
-        return $this->lock->run(function () use ($contentId,$locale,$mutation): mixed {
-            $this->assertIndependent();
-            $result = $this->connection->transactional(function () use ($contentId,$locale,$mutation): mixed {
+        return $this->mutateAndSynchronizeBatch(
+            function () use ($contentId,$locale,$mutation): mixed {
                 $result = $mutation();
-                $locales = $this->connection->fetchFirstColumn(
-                    'SELECT locale FROM symsvel_content_locales WHERE content_id = ? ORDER BY locale',[$contentId],
-                );
-                if (!in_array($locale,$locales,true)) throw new \DomainException('contents.locale.not_found');
-                foreach ($locales as $destinationLocale) {
-                    foreach (['app','front'] as $scope) {
-                        $this->journal->reconcileInTransaction($scope,$destinationLocale,$contentId);
+                if ($this->connection->fetchOne(
+                    'SELECT locale FROM symsvel_content_locales WHERE content_id = ? AND locale = ?',[$contentId,$locale],
+                ) === false) throw new \DomainException('contents.locale.not_found');
+                return $result;
+            },
+            static fn () => [$contentId],
+        );
+    }
+
+    /**
+     * Both callbacks execute under the volume lock in the same SQL transaction.
+     * The affected identity resolver runs AFTER the mutation (e.g. trash batch).
+     * It must return every affected content ID, including trashed identities.
+     * No storage I/O or independently committed metadata in either callback.
+     * Global settings/language writers must share this connection and lock.
+     *
+     * @param callable(mixed):list<string> $affectedContents
+     */
+    public function mutateAndSynchronizeBatch(callable $mutation,callable $affectedContents): mixed
+    {
+        $this->assertIndependent();
+        return $this->lock->run(function () use ($mutation,$affectedContents): mixed {
+            $this->assertIndependent();
+            [$result,$ids] = $this->connection->transactional(function () use ($mutation,$affectedContents): array {
+                $result = $mutation();
+                $ids = $affectedContents($result);
+                if (!is_array($ids) || !array_is_list($ids)) throw new \InvalidArgumentException('contents.documents.invalid');
+                foreach ($ids as $id) {
+                    if (!is_string($id) || !preg_match('/\A[a-f0-9]{32}\z/D',$id)
+                        || $this->connection->fetchOne('SELECT id FROM symsvel_contents WHERE id = ?',[$id]) === false) {
+                        throw new \InvalidArgumentException('contents.documents.invalid');
                     }
                 }
-                return $result;
+                $ids = array_values(array_unique($ids));
+                sort($ids,SORT_STRING);
+                foreach ($ids as $id) {
+                    foreach ($this->connection->fetchFirstColumn(
+                        'SELECT locale FROM symsvel_content_locales WHERE content_id = ? ORDER BY locale',[$id],
+                    ) as $locale) {
+                        foreach (['app','front'] as $scope) {
+                            $this->journal->reconcileInTransaction($scope,$locale,$id);
+                        }
+                    }
+                }
+                return [$result,$ids];
             });
             $this->assertIndependent();
-            $this->complete($contentId);
+            // Prioritize withdrawals over new publications across the batch.
+            // A physical failure preserves all committed obligations.
+            foreach ($ids as $id) $this->withdraw($id);
+            foreach ($ids as $id) $this->assertCompletable($id);
+            foreach ($ids as $id) $this->create($id);
             return $result;
         });
     }
@@ -63,7 +100,15 @@ final readonly class EditorialImagePublication
         $this->mutateAndSynchronize($contentId,$locale,static fn () => null);
     }
 
-    private function complete(string $contentId): void
+    /** Explicit full reconciliation for a global eligibility change. */
+    public function mutateAndSynchronizeAll(callable $mutation): mixed
+    {
+        return $this->mutateAndSynchronizeBatch($mutation,fn () => $this->connection->fetchFirstColumn(
+            'SELECT id FROM symsvel_contents ORDER BY id',
+        ));
+    }
+
+    private function withdraw(string $contentId): void
     {
         $attempts = $this->journal->attemptsForContent($contentId);
         // Withdraw obsolete ready files before creating new public files.
@@ -80,14 +125,21 @@ final readonly class EditorialImagePublication
             }
         }
 
-        $attempts = $this->journal->attemptsForContent($contentId);
-        foreach ($attempts as $attempt) {
+    }
+
+    private function assertCompletable(string $contentId): void
+    {
+        foreach ($this->journal->attemptsForContent($contentId) as $attempt) {
             if (!in_array($attempt['state'],['reserved','ready'],true)
                 || $this->journal->destinations($attempt['id']) === []) {
                 throw new \DomainException('contents.documents.recovery_conflict');
             }
         }
-        foreach ($attempts as $attempt) {
+    }
+
+    private function create(string $contentId): void
+    {
+        foreach ($this->journal->attemptsForContent($contentId) as $attempt) {
             if ($attempt['state'] === 'ready') continue;
             $id = $attempt['id'];
             $generation = $this->generations->find($attempt['generation_id'])

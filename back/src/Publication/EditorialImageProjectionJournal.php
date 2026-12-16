@@ -6,6 +6,7 @@ namespace SymSvel\Module\Contents\Publication;
 
 use Doctrine\DBAL\Connection;
 use SymSvel\Module\Documents\Image\ImageGeneration;
+use SymSvel\Module\Documents\Image\ImagePublicProjection;
 use SymSvel\Module\Documents\Persistence\DocumentRepository;
 use SymSvel\Module\Documents\Persistence\ImageGenerationRepository;
 use SymSvel\Module\Documents\Persistence\ImagePublicProjectionRepository;
@@ -105,6 +106,79 @@ final readonly class EditorialImageProjectionJournal
              WHERE u.content_id = ? ORDER BY p.id',
             [$contentId],
         );
+    }
+
+    /** Bounded maintenance inventory; no storage or public access grant. */
+    public function attemptIds(int $limit=100,?string $after=null): array
+    {
+        if ($limit<1 || $limit>100 || ($after!==null && !preg_match('/\A[a-f0-9]{32}\z/D',$after))) {
+            throw new \InvalidArgumentException('contents.documents.invalid');
+        }
+        $query=$this->connection->createQueryBuilder()->select('id')->from(self::PROJECTIONS)
+            ->orderBy('id','ASC')->setMaxResults($limit);
+        if ($after!==null) $query->where('id > :after')->setParameter('after',$after);
+        return $query->executeQuery()->fetchFirstColumn();
+    }
+
+    /**
+     * Maintenance only, under exclusive ownership. Recompute ALL exact
+     * destinations without mutating journal evidence. A stale record is
+     * never authority to adopt bytes or delete a still-published image.
+     */
+    public function assertCurrentDestinations(string $id): int
+    {
+        $row=$this->find($id) ?? throw self::conflict();
+        $owners=$this->connection->fetchFirstColumn(
+            'SELECT u.content_id FROM symsvel_content_uploads u
+             JOIN symsvel_image_generations g ON g.original_id = u.document_id
+             WHERE g.id = ?',[$row['generation_id']],
+        );
+        if (count($owners)!==1) throw self::conflict();
+        $contentId=$owners[0];
+        $expected=[];
+        foreach ($this->connection->fetchFirstColumn(
+            'SELECT locale FROM symsvel_content_locales WHERE content_id = ? ORDER BY locale',[$contentId],
+        ) as $locale) {
+            foreach (['app','front'] as $scope) {
+                foreach ($this->planner->desired($scope,$locale,$contentId) as $destination) {
+                    if ($destination['generationId']!==$row['generation_id']) continue;
+                    foreach ($destination['slots'] as $slot=>$canonical) {
+                        if ($canonical!==$row['slot']) continue;
+                        $expected[]=implode('|',[$scope,$contentId,$locale,$destination['revision'],
+                            $destination['uploadId'],$destination['usage'],$slot]);
+                    }
+                }
+            }
+        }
+        $recorded=array_map(static fn (array $destination): string => implode('|',[
+            $destination['scope'],$destination['content_id'],$destination['locale'],$destination['revision'],
+            $destination['upload_id'],$destination['image_usage'],$destination['slot'],
+        ]),$this->destinations($id));
+        sort($expected,SORT_STRING);
+        sort($recorded,SORT_STRING);
+        if ($expected!==$recorded) throw self::conflict();
+        return count($expected);
+    }
+
+    /** Maintenance-only correlation; native repository rechecks exact state. */
+    public function stageInterruptedWithdrawalInTransaction(ImagePublicProjection $projection,string $nativeState): DeletionIntent
+    {
+        $this->assertTransaction();
+        $id=$projection->document->id;
+        $row=$this->find($id) ?? throw self::conflict();
+        if ($row['state']!=='publishing' || $row['ready_id']!==null || $row['deletion_id']!==null
+            || $row['generation_id']!==$projection->generation->id || $row['slot']!==$projection->slot
+            || $this->assertCurrentDestinations($id)!==0
+            || !in_array($nativeState,['prepared','publishing','ready'],true)
+            || $this->connection->update(self::PROJECTIONS,['state'=>'withdrawing'],['id'=>$id,'state'=>'publishing'])!==1) {
+            throw self::conflict();
+        }
+        $intent=$nativeState==='ready'
+            ? $this->native->requestWithdrawalInTransaction($projection)
+            : $this->native->requestIncompleteWithdrawalInTransaction($projection,$nativeState);
+        if ($intent->id!==$id || $this->connection->update(self::PROJECTIONS,
+            ['deletion_id'=>$id],['id'=>$id,'state'=>'withdrawing'])!==1) throw self::conflict();
+        return $intent;
     }
 
     /** Only an unclaimed, never-native reservation can be cancelled online. */
