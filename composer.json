@@ -11,7 +11,7 @@
         "symfony/string": "^8.1",
         "symsvel-framework/module-acls": "^1.0",
         "symsvel-framework/module-languages": "^1.0",
-        "symsvel-framework/module-documents": "dev-feat/image-variants#bc72ef9f2663958ca39a41ccfa5deeb15eba5c57 as 1.0.x-dev",
+        "symsvel-framework/module-documents": "dev-feat/image-variants#99caaa13222ab094dbce9e404cd6146debc1988a as 1.0.x-dev",
         "symsvel-framework/module-settings": "dev-feat/module-managed-settings#c69ae4812ad52b71fba66089197ed29edd58f490 as 1.0.x-dev"
     },
     "autoload": {

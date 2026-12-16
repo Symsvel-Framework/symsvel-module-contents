@@ -45,6 +45,7 @@ use SymSvel\Module\Contents\Controller\BoContentsController;
 use SymSvel\Module\Contents\Declaration\ContentCatalogue;
 use SymSvel\Module\Contents\Editorial\EditorialHtml;
 use SymSvel\Module\Contents\Publication\ContentExposure;
+use SymSvel\Module\Contents\Publication\EditorialImageDestinations;
 use SymSvel\Module\Contents\Controller\PublicContentsController;
 use SymSvel\Module\Contents\Declaration\ContentDefinition;
 use SymSvel\Module\Contents\Declaration\ContentDefinitionProvider;
@@ -656,6 +657,41 @@ final class BoContentsControllerTest extends TestCase
             $before = $resolved;
             self::assertSame(200,$api->prepare(Request::create('/','POST'),$id,'fr',$upload,'cover')->getStatusCode());
             self::assertSame($before,$resolved);
+
+            // Planning uses the exact published revision, not the current
+            // draft or whichever generation happens to be bound now.
+            $destinations = new EditorialImageDestinations($this->exposure,$this->repository,$editorial,$generations);
+            $this->repository->saveDraft($id,'fr',0,'Images','<p>Text</p>',attachments:[$upload]);
+            $this->exposure->change($id,'front','public',0);
+            self::assertSame([],$destinations->desired('front','fr',$id));
+            $this->repository->publish($id,'fr',1,1);
+            $gallery = $destinations->desired('front','fr',$id);
+            self::assertSame([[
+                'scope'=>'front','contentId'=>$id,'locale'=>'fr','revision'=>1,
+                'uploadId'=>$upload,'usage'=>'gallery','generationId'=>$intent,
+                'slots'=>['thumbnail'=>'thumbnail','list'=>'list','cover'=>'cover','modal'=>'modal'],
+            ]],$gallery);
+            self::assertSame([],$destinations->desired('app','fr',$id));
+            self::assertSame([],$destinations->desired('front','en',$id));
+            self::assertSame([],$destinations->desired('front','fr',$other));
+            $this->exposure->change($id,'app','public',0);
+            self::assertSame([array_replace($gallery[0],['scope'=>'app'])],$destinations->desired('app','fr',$id));
+            $this->exposure->change($id,'front','hidden',1);
+            self::assertSame([],$destinations->desired('front','fr',$id));
+
+            $this->repository->saveDraft($id,'fr',2,'Cover','<p>Text</p>',attachments:[],cover:$upload);
+            self::assertSame([array_replace($gallery[0],['scope'=>'app'])],$destinations->desired('app','fr',$id));
+            $this->repository->publish($id,'fr',3,3);
+            $cover = $destinations->desired('app','fr',$id);
+            self::assertCount(1,$cover);
+            self::assertSame(3,$cover[0]['revision']);
+            self::assertSame('cover',$cover[0]['usage']);
+            self::assertSame(['cover'=>'cover'],$cover[0]['slots']);
+            self::assertNotSame($intent,$cover[0]['generationId']);
+            $this->repository->unpublish($id,'fr',4,3);
+            self::assertSame([],$destinations->desired('app','fr',$id));
+            self::assertSame([],glob($root.'/public/*'));
+
             $cancel = $body($api->upload($file(),$id,'fr','gallery'))['data'];
             $this->actorId = 2;
             self::assertSame(409,$api->cancel(Request::create('/','DELETE'),$id,'fr',$cancel['uploadId'],'gallery',$cancel['confirmationId'])->getStatusCode());
