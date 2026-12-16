@@ -95,6 +95,34 @@ final readonly class EditorialImageProjectionJournal
         );
     }
 
+    /** All retained attempts owned by this locale, even without destinations. */
+    public function attemptsForLocale(string $contentId,string $locale): array
+    {
+        return $this->connection->fetchAllAssociative(
+            'SELECT p.* FROM '.self::PROJECTIONS.' p
+             JOIN symsvel_image_generations g ON g.id = p.generation_id
+             JOIN symsvel_content_uploads u ON u.document_id = g.original_id
+             WHERE u.content_id = ? AND u.locale = ? ORDER BY p.id',
+            [$contentId,$locale],
+        );
+    }
+
+    /** Only an unclaimed, never-native reservation can be cancelled online. */
+    public function cancelUnusedReservationInTransaction(string $id): void
+    {
+        $this->assertTransaction();
+        $row = $this->find($id) ?? throw self::conflict();
+        $generation = $this->generations->find($row['generation_id']) ?? throw self::conflict();
+        if ($row['state'] !== 'reserved' || $row['ready_id'] !== null || $row['deletion_id'] !== null
+            || $this->destinations($id) !== []
+            || $this->native->projectionIdForSlot($generation,$row['slot']) !== null
+            || $this->documents->find($id) !== null || $this->documents->findPending($id) !== null
+            || $this->documents->findDeletion($id) !== null
+            || $this->connection->delete(self::PROJECTIONS,['id'=>$id,'state'=>'reserved']) !== 1) {
+            throw self::conflict();
+        }
+    }
+
     /** Single irreversible claim; commit before any native I/O. */
     public function claimInTransaction(string $id): void
     {

@@ -47,6 +47,8 @@ use SymSvel\Module\Contents\Editorial\EditorialHtml;
 use SymSvel\Module\Contents\Publication\ContentExposure;
 use SymSvel\Module\Contents\Publication\EditorialImageDestinations;
 use SymSvel\Module\Contents\Publication\EditorialImageProjectionJournal;
+use SymSvel\Module\Contents\Publication\EditorialImagePublication;
+use SymSvel\Module\Contents\Publication\EditorialPublicationLock;
 use SymSvel\Module\Documents\Persistence\ImagePublicProjectionRepository;
 use SymSvel\Module\Documents\Image\ImagePublicProjectionService;
 use SymSvel\Module\Contents\Controller\PublicContentsController;
@@ -745,6 +747,45 @@ final class BoContentsControllerTest extends TestCase
             // Unused attempts remain durable, never silently forgotten.
             self::assertSame(4,(int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_public_projections'));
             self::assertSame([],glob($root.'/public/image-projections/*'));
+
+            $lock = new EditorialPublicationLock($root);
+            $publication = new EditorialImagePublication($this->connection,$lock,$journal,$generations,$publisher,$factory);
+            // Independent PHP process, same volume, must not enter the callback.
+            $lock->run(function () use ($root): void {
+                $code = 'require $argv[1]; try { (new \SymSvel\Module\Contents\Publication\EditorialPublicationLock($argv[2]))->run(static fn () => exit(9)); } catch (\DomainException) { exit(0); } exit(8);';
+                $process = proc_open([PHP_BINARY,'-r',$code,dirname(__DIR__,3).'/vendor/autoload.php',$root],
+                    [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+                self::assertIsResource($process);
+                fclose($pipes[0]);
+                $stdout = stream_get_contents($pipes[1]);
+                $stderr = stream_get_contents($pipes[2]);
+                fclose($pipes[1]);
+                fclose($pipes[2]);
+                self::assertSame(0,proc_close($process),$stdout.$stderr);
+            });
+            self::assertSame('released',(new EditorialPublicationLock($root))->run(static fn () => 'released'));
+
+            $publication->synchronize($id,'fr');
+            self::assertSame([],$journal->attemptsForLocale($id,'fr'));
+            $next = $publication->mutateAndSynchronize($id,'fr',fn () =>
+                $this->repository->saveAndPublish($id,'fr',5,'Gallery','<p>Text</p>',attachments:[$upload],cover:null));
+            self::assertSame(7,$next);
+            $published = $journal->attemptsForLocale($id,'fr');
+            self::assertCount(4,$published);
+            self::assertSame(['ready'],array_values(array_unique(array_column($published,'state'))));
+            $modalId = array_column($published,'id','slot')['modal'];
+            self::assertTrue($native->find($modalId)->reencodedOriginal);
+            self::assertNotSame($editorial->ownedDocument($id,'fr',$upload)->id,$modalId);
+            self::assertCount(4,glob($root.'/public/image-projections/*'));
+            $publication->mutateAndSynchronize($id,'fr',fn () => $this->exposure->change($id,'front','public',2));
+            self::assertSame($published,$journal->attemptsForLocale($id,'fr'));
+            self::assertCount(2,$journal->destinations($modalId));
+            $publication->mutateAndSynchronize($id,'fr',fn () => $this->exposure->change($id,'app','hidden',1));
+            self::assertCount(1,$journal->destinations($modalId));
+            $publication->mutateAndSynchronize($id,'fr',fn () => $this->exposure->change($id,'front','hidden',3));
+            self::assertSame([],$journal->attemptsForLocale($id,'fr'));
+            self::assertSame([],glob($root.'/public/image-projections/*'));
+            self::assertNotNull($editorial->ownedDocument($id,'fr',$upload));
 
             $cancel = $body($api->upload($file(),$id,'fr','gallery'))['data'];
             $this->actorId = 2;
