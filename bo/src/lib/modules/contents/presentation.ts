@@ -78,6 +78,7 @@ export function publicationStatus(language: string | null, row: LocaleRow, versi
 
 export function errorKey(error: unknown): string {
   if (error instanceof ApiError) {
+    if (error.code === 'committed_write_incomplete') return 'errors.committed_write_incomplete';
     const keys: Record<number, string> = {400:'invalid_request',401:'unauthorized',403:'forbidden',404:'not_found',409:'conflict'};
     return 'errors.' + (keys[error.status] ?? 'unavailable');
   }

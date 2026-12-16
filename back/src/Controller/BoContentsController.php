@@ -15,9 +15,11 @@ use SymSvel\Module\Contents\Declaration\DeclaredContentSynchronizer;
 use SymSvel\Module\Contents\Editorial\EditorialHtml;
 use SymSvel\Module\Contents\Editorial\FaqItems;
 use SymSvel\Module\Contents\Publication\ContentExposure;
+use SymSvel\Module\Contents\Publication\EditorialImagePublication;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Languages\Service\LanguageCatalog;
 use SymSvel\Module\Settings\Service\SettingManager;
+use SymSvel\Module\Settings\Service\CommittedWriteIncomplete;
 
 #[Route('/apibo/contents', name: 'symsvel_contents_bo_')]
 final readonly class BoContentsController
@@ -29,6 +31,9 @@ final readonly class BoContentsController
         private EditorialHtml $html,
         private LanguageCatalog $languages,
         private ContentExposure $exposure,
+        // Explicit qualification injection only until all visibility writers
+        // and maintenance share the publication lock. Bundle binds null.
+        private ?EditorialImagePublication $publication = null,
     ) {}
 
     #[Route('', name: 'list', methods: ['GET'])]
@@ -147,10 +152,21 @@ final readonly class BoContentsController
         return $this->run($request,'edit',function () use ($request,$id,$locale,$directPublish): ?array {
             $content=$this->repository->find($id);
             if ($content === null) return null;
-            $this->assertEditorialLanguage($locale);
-            $body=self::body($request,['title','body','seo_title','seo_description'],['items']);
-            [$html,$items]=$this->firstDraftBody($body,$content['kind']);
-            return $this->repository->createTranslationDraft($id,$locale,$body['title'],$html,$body['seo_title'],$body['seo_description'],$items,$directPublish);
+            return $this->publicationMutation($id,$locale,$directPublish,function () use ($request,$id,$locale,$directPublish,$content): array {
+                $this->assertEditorialLanguage($locale);
+                $body=self::body($request,['title','body','seo_title','seo_description'],['items','media_source']);
+                [$html,$items]=$this->firstDraftBody($body,$content['kind']);
+                $source = $body['media_source'] ?? null;
+                if (array_key_exists('media_source',$body) && (!is_array($source) || count($source)!==2
+                    || !is_string($source['locale']??null) || !is_int($source['revision']??null) || $source['revision']<1)) {
+                    throw new \InvalidArgumentException('contents.documents.invalid');
+                }
+                $primary = null;
+                foreach ($this->languages->availableForAdministration() as $language) {
+                    if ($language['primary']) {$primary=$language['iso_code'];break;}
+                }
+                return $this->repository->createTranslationDraft($id,$locale,$body['title'],$html,$body['seo_title'],$body['seo_description'],$items,$directPublish,$primary,$source);
+            });
         },201,$directPublish ? 'publish' : null);
     }
 
@@ -212,7 +228,8 @@ final readonly class BoContentsController
         return $this->run($request,'edit',function () use ($request,$id):array {
             $body=self::body($request,['generation']);
             if (!is_int($body['generation'])) throw new \InvalidArgumentException();
-            return ['generation'=>$this->repository->restoreTrash($id,$body['generation'])];
+            $mutation=fn () => $this->repository->restoreTrash($id,$body['generation']);
+            return ['generation'=>$this->publication===null ? $mutation() : $this->publication->mutateTrashBatch($id,$mutation,true)];
         });
     }
 
@@ -233,7 +250,8 @@ final readonly class BoContentsController
         return $this->run($request,'edit',function () use ($request,$id): array {
             $body=self::body($request,['strategy','target','generation']);
             if (!is_string($body['strategy'])||($body['target']!==null&&!is_string($body['target']))||!is_int($body['generation'])) throw new \InvalidArgumentException();
-            return ['generation'=>$this->repository->delete($id,$body['strategy'],$body['target'],$body['generation'])];
+            $mutation=fn () => $this->repository->delete($id,$body['strategy'],$body['target'],$body['generation']);
+            return ['generation'=>$this->publication===null ? $mutation() : $this->publication->mutateTrashBatch($id,$mutation)];
         });
     }
 
@@ -273,7 +291,8 @@ final readonly class BoContentsController
                 || (array_key_exists('confirm_disable', $body) && !is_bool($body['confirm_disable']))) {
                 throw new \InvalidArgumentException();
             }
-            return $this->repository->setRevisionMode($id, $body['revision'], $body['revision_generation'], $body['confirm_disable'] ?? false);
+            $mutation=fn () => $this->repository->setRevisionMode($id, $body['revision'], $body['revision_generation'], $body['confirm_disable'] ?? false);
+            return $this->publication===null ? $mutation() : $this->publication->mutateContent($id,$mutation);
         }, 200, 'publish');
     }
 
@@ -343,11 +362,13 @@ final readonly class BoContentsController
                     throw new \InvalidArgumentException();
                 }
             }
-            $this->assertEditorialLanguage($locale);
-            $operation = $directPublish ? 'saveAndPublish' : 'saveDraft';
-            $generation = $this->repository->{$operation}(
-                $id, $locale, $body['generation'], $body['title'], $this->html->sanitize($body['body']), $body['seo_title'], $body['seo_description'], null, self::attachments($body), self::cover($body), self::imageMetadata($body),
-            );
+            $generation = $this->publicationMutation($id,$locale,$directPublish,function () use ($id,$locale,$body,$directPublish): int {
+                $this->assertEditorialLanguage($locale);
+                $operation = $directPublish ? 'saveAndPublish' : 'saveDraft';
+                return $this->repository->{$operation}(
+                    $id, $locale, $body['generation'], $body['title'], $this->html->sanitize($body['body']), $body['seo_title'], $body['seo_description'], null, self::attachments($body), self::cover($body), self::imageMetadata($body),
+                );
+            });
             return $directPublish
                 ? ['generation' => $generation, 'draft_revision' => null, 'published_revision' => $generation - 1]
                 : ['generation' => $generation, 'draft_revision' => $generation];
@@ -375,13 +396,15 @@ final readonly class BoContentsController
                     throw new \InvalidArgumentException('contents.faq.invalid');
                 }
             }
-            $this->assertEditorialLanguage($locale);
-            $items = FaqItems::normalize($body['items']);
-            $operation = $directPublish ? 'saveAndPublish' : 'saveDraft';
-            $generation = $this->repository->{$operation}(
-                $id, $locale, $body['generation'], $body['title'], $this->html->sanitize(FaqItems::html($items)),
-                $body['seo_title'], $body['seo_description'], $items, self::attachments($body), self::cover($body), self::imageMetadata($body),
-            );
+            $generation = $this->publicationMutation($id,$locale,$directPublish,function () use ($id,$locale,$body,$directPublish): int {
+                $this->assertEditorialLanguage($locale);
+                $items = FaqItems::normalize($body['items']);
+                $operation = $directPublish ? 'saveAndPublish' : 'saveDraft';
+                return $this->repository->{$operation}(
+                    $id, $locale, $body['generation'], $body['title'], $this->html->sanitize(FaqItems::html($items)),
+                    $body['seo_title'], $body['seo_description'], $items, self::attachments($body), self::cover($body), self::imageMetadata($body),
+                );
+            });
             return $directPublish
                 ? ['generation' => $generation, 'draft_revision' => null, 'published_revision' => $generation - 1]
                 : ['generation' => $generation, 'draft_revision' => $generation];
@@ -396,13 +419,16 @@ final readonly class BoContentsController
             if (!is_int($body['generation']) || !is_int($body['draft_revision'])) {
                 throw new \InvalidArgumentException();
             }
-            $this->assertEditorialLanguage($locale);
-            $row = $this->repository->revision($id, $locale, $body['draft_revision']);
-            if ($row === null || $this->html->sanitize($row['body']) !== $row['body']) {
-                // Never promote historical unsafe markup; it must be saved as a new draft.
-                throw new \DomainException('contents.revision.conflict');
-            }
-            return ['generation' => $this->repository->publish($id, $locale, $body['generation'], $body['draft_revision'])];
+            $generation=$this->publicationMutation($id,$locale,true,function () use ($id,$locale,$body): int {
+                $this->assertEditorialLanguage($locale);
+                $row = $this->repository->revision($id, $locale, $body['draft_revision']);
+                if ($row === null || $this->html->sanitize($row['body']) !== $row['body']) {
+                    // Never promote historical unsafe markup; it must be saved as a new draft.
+                    throw new \DomainException('contents.revision.conflict');
+                }
+                return $this->repository->publish($id, $locale, $body['generation'], $body['draft_revision']);
+            });
+            return ['generation'=>$generation];
         });
     }
 
@@ -415,7 +441,8 @@ final readonly class BoContentsController
                 throw new \InvalidArgumentException();
             }
             // Withdrawal must remain possible for an inactive language.
-            return ['generation' => $this->repository->unpublish($id, $locale, $body['generation'], $body['published_revision'])];
+            return ['generation'=>$this->publicationMutation($id,$locale,true,
+                fn () => $this->repository->unpublish($id, $locale, $body['generation'], $body['published_revision']))];
         });
     }
 
@@ -427,7 +454,8 @@ final readonly class BoContentsController
             if (!is_int($body['generation']) || !is_string($body['visibility'])) {
                 throw new \InvalidArgumentException();
             }
-            return ['generation' => $this->exposure->change($id, $scope, $body['visibility'], $body['generation'])];
+            $mutation=fn () => $this->exposure->change($id, $scope, $body['visibility'], $body['generation']);
+            return ['generation'=>$this->publication===null ? $mutation() : $this->publication->mutateContent($id,$mutation)];
         });
     }
 
@@ -468,6 +496,17 @@ final readonly class BoContentsController
         });
     }
 
+    /**
+     * Existing routes retain their authorization and CAS contracts. Draft-only
+     * writes do not affect public destinations. Direct publication must perform
+     * the language check and metadata write inside the shared lock.
+     */
+    private function publicationMutation(string $id,string $locale,bool $publishing,callable $mutation): mixed
+    {
+        if (!$publishing || $this->publication===null) return $mutation();
+        return $this->publication->mutateAndSynchronize($id,$locale,$mutation);
+    }
+
     private function assertEditorialLanguage(string $locale): void
     {
         if (!in_array($locale, array_column($this->languages->availableForAdministration(), 'iso_code'), true)) {
@@ -494,6 +533,8 @@ final readonly class BoContentsController
             }
             $data = $operation();
             return $data === null ? self::fail(404) : self::reply(['data' => $data], $status);
+        } catch (CommittedWriteIncomplete) {
+            return self::reply(['error'=>['code'=>CommittedWriteIncomplete::CODE]],503);
         } catch (\InvalidArgumentException | \JsonException) {
             return self::fail(400);
         } catch (UniqueConstraintViolationException) {

@@ -44,6 +44,12 @@ final readonly class ContentExposure
         return $result;
     }
 
+    /** Exact revision membership; a managed image must never use raw public download. */
+    public function usesImageGeneration(array $page,string $upload,\SymSvel\Module\Documents\Image\ImageUsage $usage): bool
+    {
+        return $this->repository->revisionImageGenerationId($page['id'],$page['locale'],$page['revision'],$upload,$usage)!==null;
+    }
+
     /** Menu membership eligibility is not public exposure. Existing links remain valid. */
     public function menuScopes(string $id): array
     {

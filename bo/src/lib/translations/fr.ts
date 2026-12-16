@@ -11,6 +11,7 @@ export default {
     "forbidden": "Action interdite.",
     "not_found": "Contenu introuvable.",
     "conflict": "Le contenu a changé ou une donnée existe déjà.",
+    "committed_write_incomplete": "Modification enregistrée, mais la publication ou le retrait des images reste inachevé. Rechargez la version enregistrée et faites vérifier la récupération avant de recommencer.",
     "unavailable": "Service indisponible."
   },
   "intro": "Rédigez les contenus, préparez leurs langues et gérez leur publication.",

@@ -578,3 +578,49 @@ describe('actual BO section deletion',()=>{
     expect(deleted).toBe(true);
   });
 });
+
+
+describe('shared media when creating a translation',()=>{
+  it('displays inherited cover and gallery before the first save and submits the observed source revision',async()=>{
+    setUiLanguage('en');setTranslationLanguage('fr');
+    const api=vi.mocked(boApi);api.mockReset();
+    const blob=new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII='),char=>char.charCodeAt(0))],{type:'image/png'});
+    vi.mocked(boApiBlob).mockReset();vi.mocked(boApiBlob).mockResolvedValue(blob);
+    const id='a'.repeat(32);
+    const cover={id:'b'.repeat(32),originalName:'cover.png',mimeType:'image/png',size:blob.size,visibility:'private'};
+    const gallery={...cover,id:'c'.repeat(32),originalName:'gallery.png',displayName:'Gallery.png',alt:'Description française'};
+    const identity={id,kind:'page',content_key:null,parent_id:null,sort_order:0,titles:{fr:'Article source'}};
+    const fr={locale:'fr',slug:'source',generation:2,draft_revision:null,published_revision:1};
+    const en={locale:'en',slug:'translation',generation:1,draft_revision:1,published_revision:null};
+    let created=false;
+    api.mockImplementation(async(path,init)=>{
+      if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'fr',name:'Français',primary:true,active:true,pre_open:false},{iso_code:'en',name:'English',primary:false,active:true,pre_open:false}],multilingual:true,canEdit:true,canPublish:true}};
+      if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:1,items:[identity],next:null}};
+      if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,locales:created?[en,fr]:[fr],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
+      if(path.includes('/revisions/'))return {data:{revision:1,title:path.includes('/en/')?'Translation':'Article source',body:'',seo_title:'',seo_description:'',faq_items:null,cover_id:cover.id,cover,attachments:[path.includes('/en/')?{...gallery,alt:''}:gallery]}};
+      if(path.endsWith('/documents'))return {data:[cover,gallery]};
+      if(path.startsWith('/apibo/contents/slug-preview?'))return {data:{slug:'translation'}};
+      if(path.endsWith('/en/initial-draft')&&init?.method==='POST'){
+        const data=JSON.parse(String(init.body));
+        expect(data.media_source).toEqual({locale:'fr',revision:1});
+        expect(data.title).toBe('Translation');
+        created=true;return {data:en};
+      }
+      throw new Error('Unexpected request: '+path);
+    });
+    const screen=render(ContentsPage);
+    await screen.getByRole('button',{name:'Standalone articles',exact:true}).click();
+    await screen.getByRole('button',{name:'Open',exact:true}).click();
+    await expect.element(screen.getByRole('textbox',{name:'Title',exact:true})).toHaveValue('Article source');
+    await screen.getByRole('button',{name:'Translation language'}).click();
+    await screen.getByRole('option',{name:/English/}).click();
+    await expect.element(screen.getByRole('textbox',{name:'Title',exact:true})).toHaveValue('');
+    await expect.element(screen.getByRole('region',{name:'Cover image'}).getByRole('button',{name:'View cover',exact:true})).toBeVisible();
+    await expect.element(screen.getByRole('region',{name:'Gallery',exact:true}).getByRole('group',{name:'Gallery.png',exact:true})).toBeVisible();
+    expect(screen.getByText('Description française',{exact:true}).query()).toBeNull();
+    await screen.getByRole('textbox',{name:'Title',exact:true}).fill('Translation');
+    await screen.getByRole('button',{name:'Save draft'}).click();
+    await expect.poll(()=>created).toBe(true);
+    await expect.element(screen.getByRole('textbox',{name:'Title',exact:true})).toHaveValue('Translation');
+  });
+});

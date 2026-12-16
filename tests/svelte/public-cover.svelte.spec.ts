@@ -1,7 +1,7 @@
 import {describe,it,expect,vi} from 'vitest';
 import {render} from 'vitest-browser-svelte';
 import PublicPage from './PublicPage.svelte';
-import {coverUrl,editorialHref,type EditorialPage} from './public-page';
+import {coverUrl,variantUrl,attachmentUrl,editorialHref,type EditorialPage} from './public-page';
 
 const {request}=vi.hoisted(()=>({request:vi.fn()}));
 vi.mock('../../api/client',()=>({api:request,publicApi:request,apiBaseUrl:()=> 'https://api.example.test'}));
@@ -34,6 +34,23 @@ describe('public revision cover',()=>{
     expect(coverUrl({...content,cover:{...cover,mimeType:'image/svg+xml'}})).toBeNull();
     expect(coverUrl({...content,locale:'en/invalid'})).toBeNull();
     expect(coverUrl({...content,revision:0})).toBeNull();
+  });
+  it('uses only ready managed projections and never falls back to original downloads',async()=>{
+    const url='https://cdn.example.test/media/image-projections/'+'d'.repeat(32)+'.png';
+    const modal='https://cdn.example.test/media/image-projections/'+'e'.repeat(32)+'.png';
+    const image={...cover,id:'c'.repeat(32),displayName:'Managed image',alt:'Localized alt',variants:{list:url,modal}};
+    const missing={...cover,id:'f'.repeat(32),variants:{}};
+    request.mockReset();request.mockResolvedValue({data:{...content,cover:{...cover,variants:{cover:url}},attachments:[image,missing]}});
+    const screen=render(PublicPage,{locale:'en',slug:'section-a'});
+    await expect.element(screen.getByRole('heading',{name:'Section A',exact:true})).toBeVisible();
+    expect(document.querySelector('img.editorial-cover')?.getAttribute('src')).toBe(url);
+    await expect.element(screen.getByRole('link',{name:'Managed image',exact:true})).toHaveAttribute('href',modal);
+    await expect.element(screen.getByRole('img',{name:'Localized alt'})).toHaveAttribute('src',url);
+    expect(document.querySelectorAll('a[href*="/documents/"]')).toHaveLength(0);
+    expect(coverUrl({...content,cover:{...cover,variants:{}}})).toBeNull();
+    expect(attachmentUrl(content,missing)).toBeNull();
+    expect(variantUrl({...image,variants:{list:'javascript:alert(1)'}},'list')).toBeNull();
+    expect(variantUrl({...image,variants:{list:'https://cdn.example.test/private/source.png'}},'list')).toBeNull();
   });
   it('does not render a missing cover',async()=>{
     request.mockReset();request.mockResolvedValue({data:{...content,cover:null}});
