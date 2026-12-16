@@ -7,6 +7,9 @@ namespace SymSvel\Module\Contents\Tests\Integration;
 use DoctrineMigrations\Version20261216100000;
 use DoctrineMigrations\Version20261216110000;
 use PHPUnit\Framework\TestCase;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use SymSvel\Tooling\Module\ModuleMigrationCompiler;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpFoundation\File\UploadedFile;
 use SymSvel\Module\Contents\Editorial\EditorialDocuments;
@@ -19,6 +22,8 @@ use SymSvel\Module\Documents\Storage\StorageUrlResolver;
 
 final class SharedMediaMigrationTest extends TestCase
 {
+    #[RunInSeparateProcess]
+    #[PreserveGlobalState(false)]
     public function testUpgradeOfPopulatedSchemaRetainsFilesAndAllowsCrossLocaleReferences(): void
     {
         $connection = DatabaseFixture::connect();
@@ -44,6 +49,22 @@ final class SharedMediaMigrationTest extends TestCase
             // Exercise the real DBAL schema diff on the existing populated
             // database, not just creation from a final in-memory schema.
             $manager = $connection->createSchemaManager();
+            // The isolated process loads either the original classes or
+            // Tooling's real generated classes (identical version names).
+            $compilerPath=getenv('SYMSVEL_CONTENTS_MIGRATION_COMPILER');
+            if ($compilerPath!==false && $compilerPath!=='') require_once $compilerPath;
+            $compiler=($compilerPath!==false && $compilerPath!=='') ? new ModuleMigrationCompiler() : null;
+            foreach (['Version20261216100000.php','Version20261216110000.php'] as $name) {
+                $source=dirname(__DIR__,3).'/Migration/'.$name;
+                if ($compiler===null) {
+                    require_once $source;
+                } else {
+                    $compiled=$compiler->compile($root,[[
+                        'module'=>'contents','name'=>$name,'path'=>$source,'sha256'=>hash_file('sha256',$source),
+                    ]]);
+                    require_once $compiled['path'];
+                }
+            }
             foreach ([
                 new Version20261216100000($connection,new NullLogger()),
                 new Version20261216110000($connection,new NullLogger()),
@@ -80,6 +101,10 @@ final class SharedMediaMigrationTest extends TestCase
             self::assertEquals($before,$documents->ownedDocument($id,'en',$upload));
             self::assertSame(1,(int)$connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_uploads'));
             self::assertFileExists($root.'/private/'.$before->storageKey);
+            try {
+                (new Version20261216110000($connection,new NullLogger()))->down($manager->introspectSchema());
+                self::fail('Rollback cannot discard a shared locale reference.');
+            } catch (\Doctrine\Migrations\Exception\IrreversibleMigration) {}
             if ($connection->getDatabasePlatform() instanceof \Doctrine\DBAL\Platforms\SQLitePlatform) {
                 self::assertSame(1,(int)$connection->fetchOne('PRAGMA foreign_keys'));
                 self::assertSame([],$connection->fetchAllAssociative('PRAGMA foreign_key_check'));

@@ -85,8 +85,6 @@ final class DatabaseFixture
         require_once dirname(__DIR__, 3).'/Migration/Version20261214080000.php';
         require_once dirname(__DIR__, 3).'/Migration/Version20261214103000.php';
         require_once dirname(__DIR__, 3).'/Migration/Version20261215160000.php';
-        require_once dirname(__DIR__, 3).'/Migration/Version20261216100000.php';
-        require_once dirname(__DIR__, 3).'/Migration/Version20261216110000.php';
         $vendor = dirname(__DIR__, 3).'/vendor/symsvel-framework/module-documents/Migration/';
         require_once $vendor.'Version20261202120000.php';
         require_once $vendor.'Version20261202140000.php';
@@ -108,10 +106,12 @@ final class DatabaseFixture
         (new Version20261214103000($connection, new NullLogger()))->up($schema);
         (new Version20261215160000($connection, new NullLogger()))->up($schema);
         if ($sharedMedia) {
+            require_once dirname(__DIR__, 3).'/Migration/Version20261216100000.php';
+            require_once dirname(__DIR__, 3).'/Migration/Version20261216110000.php';
             // Fresh fixture builds the final schema in memory; the upgrade
             // test separately executes the real migration's index DDL.
-            $schema->getTable(Version20261216100000::TABLE)->addUniqueIndex(
-                Version20261216100000::COLUMNS,Version20261216100000::INDEX,
+            $schema->getTable('symsvel_content_uploads')->addUniqueIndex(
+                ['content_id','id'],'uniq_content_upload_identity',
             );
             (new Version20261216110000($connection, new NullLogger()))->up($schema);
         }

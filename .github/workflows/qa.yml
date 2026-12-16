@@ -15,9 +15,15 @@ jobs:
           extensions: pdo_sqlite, fileinfo, gd, exif, pcntl, posix
           coverage: none
       - run: composer install --no-interaction --prefer-dist
+      - uses: actions/checkout@v4
+        with:
+          repository: Symsvel-Framework/symsvel-tooling
+          ref: 575dec1eec94680d7e6461f151768c8c15e9a0f1
+          path: tooling-native
       - run: composer qa
         env:
           SYMSVEL_CONTENTS_QUALIFY_IMAGES: '1'
+          SYMSVEL_CONTENTS_MIGRATION_COMPILER: ${{ github.workspace }}/tooling-native/src/Module/ModuleMigrationCompiler.php
       - uses: actions/checkout@v4
         with:
           repository: Symsvel-Framework/symsvel-module-auth
@@ -78,8 +84,14 @@ jobs:
           extensions: pdo_sqlite, pdo_pgsql, pdo_mysql, fileinfo, gd, exif, pcntl, posix
           coverage: none
       - run: composer install --no-interaction --prefer-dist
+      - uses: actions/checkout@v4
+        with:
+          repository: Symsvel-Framework/symsvel-tooling
+          ref: 575dec1eec94680d7e6461f151768c8c15e9a0f1
+          path: tooling-native
       - name: Execute real database integration suite
         env:
+          SYMSVEL_CONTENTS_MIGRATION_COMPILER: ${{ github.workspace }}/tooling-native/src/Module/ModuleMigrationCompiler.php
           SYMSVEL_CONTENTS_TEST_ENGINE: ${{ matrix.engine }}
           SYMSVEL_CONTENTS_TEST_PASSWORD: symsvel_ci_only
           SYMSVEL_CONTENTS_QUALIFY_IMAGES: '1'
