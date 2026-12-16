@@ -51,6 +51,8 @@ use SymSvel\Module\Contents\Publication\EditorialImageProjectionRecovery;
 use SymSvel\Module\Documents\Recovery\ImagePublicProjectionRecovery;
 use SymSvel\Module\Documents\Recovery\RecoveryStatus;
 use SymSvel\Module\Contents\Publication\EditorialImagePublication;
+use SymSvel\Module\Contents\Publication\EditorialLanguageWriteParticipant;
+use SymSvel\Module\Contents\Publication\EditorialSettingWriteParticipant;
 use SymSvel\Module\Contents\Publication\EditorialPublicationLock;
 use SymSvel\Module\Documents\Persistence\ImagePublicProjectionRepository;
 use SymSvel\Module\Documents\Image\ImagePublicProjectionService;
@@ -600,6 +602,23 @@ final class BoContentsControllerTest extends TestCase
         mkdir($root,0700);
         foreach (['system','private','public'] as $directory) mkdir($root.'/'.$directory,0700);
         try {
+            // Qualify all runtime eligibility writes on the SAME connection
+            // as Contents, not on the isolated language fixture used by
+            // other controller tests. Resolve the coordinator lazily.
+            $publication=null;
+            $sharedSettings=null;
+            $resolvePublication=static function () use (&$publication): EditorialImagePublication {
+                return $publication ?? throw new \LogicException('Publication unavailable');
+            };
+            $resolveSettings=static function () use (&$sharedSettings): SettingManager {
+                return $sharedSettings ?? throw new \LogicException('Settings unavailable');
+            };
+            $languageParticipant=new EditorialLanguageWriteParticipant($this->connection,$resolvePublication);
+            $settingParticipant=new EditorialSettingWriteParticipant($this->connection,$resolvePublication,$resolveSettings);
+            [$this->languages,$sharedSettings]=$this->services($this->connection,[$languageParticipant],[$settingParticipant]);
+            $this->settings=$sharedSettings;
+            $this->languages->initializePrimary('fr');
+            $this->exposure=new ContentExposure($this->connection,$this->repository,new ContentCatalogue([]),$this->languages,new EditorialHtml());
             $storage = new LocalStorageOperator($root);
             $repository = new DocumentRepository($this->connection);
             $service = new DocumentService($repository,$storage,new StorageUrlResolver('https://cdn.example.test'));
@@ -614,6 +633,15 @@ final class BoContentsControllerTest extends TestCase
                     new LinuxImageWorkerLimits(768*1024*1024,15,25,16*1024*1024),1048576,30,PHP_BINARY),
                     new ImageGenerationWriter($repository,$generations,$storage));
             };
+            $destinations = new EditorialImageDestinations($this->exposure,$this->repository,$editorial,$generations);
+            $native = new ImagePublicProjectionRepository($this->connection);
+            $journal = new EditorialImageProjectionJournal($this->connection,$destinations,$generations,$native,$repository);
+            $publisher = new ImagePublicProjectionService($repository,$generations,$native,$storage);
+            $lock = new EditorialPublicationLock($root);
+            $recovery = new EditorialImageProjectionRecovery($this->connection,$lock,$journal,
+                new ImagePublicProjectionRecovery($repository,$native,new DocumentRecovery($repository,$storage)),$repository,$publisher);
+            $publication = new EditorialImagePublication($this->connection,$lock,$journal,$generations,$publisher,$factory);
+            $this->languages->update('en',false,true);
             $imports = new EditorialImageImports($editorial,$confirmations,$generations,new ImagePolicySettings($this->settings),$factory);
             $translator = new Translator('en');
             $translator->addLoader('array',new ArrayLoader());
@@ -668,7 +696,6 @@ final class BoContentsControllerTest extends TestCase
 
             // Planning uses the exact published revision, not the current
             // draft or whichever generation happens to be bound now.
-            $destinations = new EditorialImageDestinations($this->exposure,$this->repository,$editorial,$generations);
             $this->repository->saveDraft($id,'fr',0,'Images','<p>Text</p>',attachments:[$upload]);
             $this->exposure->change($id,'front','public',0);
             self::assertSame([],$destinations->desired('front','fr',$id));
@@ -685,12 +712,7 @@ final class BoContentsControllerTest extends TestCase
             $this->exposure->change($id,'app','public',0);
             self::assertSame([array_replace($gallery[0],['scope'=>'app'])],$destinations->desired('app','fr',$id));
 
-            $native = new ImagePublicProjectionRepository($this->connection);
-            $journal = new EditorialImageProjectionJournal($this->connection,$destinations,$generations,$native,$repository);
-            $publisher = new ImagePublicProjectionService($repository,$generations,$native,$storage);
-            $lock = new EditorialPublicationLock($root);
-            $recovery = new EditorialImageProjectionRecovery($this->connection,$lock,$journal,
-                new ImagePublicProjectionRecovery($repository,$native,new DocumentRecovery($repository,$storage)),$repository,$publisher);
+
             $reconcile = fn (string $scope) => $this->connection->transactional(fn () => $journal->reconcileInTransaction($scope,'fr',$id));
             $reconcile('front');
             $reconcile('app');
@@ -783,7 +805,6 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame(3,(int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_public_projections'));
             self::assertSame([],glob($root.'/public/image-projections/*'));
 
-            $publication = new EditorialImagePublication($this->connection,$lock,$journal,$generations,$publisher,$factory);
             // Independent PHP process, same volume, must not enter the callback.
             $lock->run(function () use ($root): void {
                 $code = 'require $argv[1]; try { (new \SymSvel\Module\Contents\Publication\EditorialPublicationLock($argv[2]))->run(static fn () => exit(9)); } catch (\DomainException) { exit(0); } exit(8);';
@@ -830,9 +851,29 @@ final class BoContentsControllerTest extends TestCase
             $this->languages->update('en',true,false);
             $this->settings->set('languages.multilingual','1');
             $this->settings->flush();
-            $publication->mutateAndSynchronizeAll(static fn () => null);
+            // No manual reconciliation after either native write.
             self::assertSame($published,$journal->attemptsForContent($id));
             self::assertCount(2,$journal->destinations($modalId));
+            $this->languages->update('en',false,true);
+            self::assertCount(1,$journal->destinations($modalId));
+            self::assertSame($published,$journal->attemptsForContent($id));
+            self::assertCount(4,glob($root.'/public/image-projections/*'));
+            $this->languages->update('en',true,false);
+            self::assertCount(2,$journal->destinations($modalId));
+            $this->settings->set('languages.multilingual','0');
+            $this->settings->flush();
+            self::assertCount(1,$journal->destinations($modalId));
+            self::assertSame($published,$journal->attemptsForContent($id));
+            $this->settings->set('languages.multilingual','1');
+            $this->settings->flush();
+            self::assertCount(2,$journal->destinations($modalId));
+            // An independently committed connection cannot join this write.
+            try {
+                $languageParticipant->write($this->languageDb,static fn () => throw new \LogicException('must not execute'));
+                self::fail('Mismatched connection accepted.');
+            } catch (\LogicException $error) {
+                self::assertSame('contents.documents.active_transaction',$error->getMessage());
+            }
             self::assertSame(200,$controller->exposure(self::request(['generation'=>2,'visibility'=>'public']),$id,'front')->getStatusCode());
             self::assertSame($published,$journal->attemptsForContent($id));
             self::assertCount(4,$journal->destinations($modalId));
@@ -847,6 +888,24 @@ final class BoContentsControllerTest extends TestCase
             self::assertCount(2,$journal->destinations($modalId));
             self::assertCount(4,glob($root.'/public/image-projections/*'));
             $section = $this->repository->create('section');
+            // EN is now the sole public destination; disabling it must
+            // withdraw all four files automatically, not merely hide the API.
+            self::assertSame(200,$controller->unpublish(self::request(['generation'=>7,'published_revision'=>6]),$id,'fr')->getStatusCode());
+            self::assertCount(1,$journal->destinations($modalId));
+            $this->languages->update('en',false,true);
+            self::assertSame([],$journal->attemptsForContent($id));
+            self::assertSame([],glob($root.'/public/image-projections/*'));
+            $this->languages->update('en',true,false);
+            $reopened=$journal->attemptsForContent($id);
+            self::assertCount(4,$reopened);
+            self::assertNotContains($modalId,array_column($reopened,'id'));
+            $this->settings->set('languages.multilingual','0');
+            $this->settings->flush();
+            self::assertSame([],$journal->attemptsForContent($id));
+            self::assertSame([],glob($root.'/public/image-projections/*'));
+            $this->settings->set('languages.multilingual','1');
+            $this->settings->flush();
+            self::assertCount(4,$journal->attemptsForContent($id));
             $this->repository->move($id,$section,null,$this->repository->structureGeneration());
             $structure = $this->repository->structureGeneration();
             $deleted=$controller->delete(self::request(['strategy'=>'trash','target'=>null,'generation'=>$structure]),$section);
@@ -1165,7 +1224,7 @@ final class BoContentsControllerTest extends TestCase
     }
 
     /** @return array{LanguageCatalog, SettingManager, Connection} */
-    private function services(): array
+    private function services(?Connection $shared=null,iterable $languageParticipants=[],iterable $settingParticipants=[]): array
     {
         if (!extension_loaded('pdo_sqlite')) self::markTestSkipped('pdo_sqlite required.');
         $config = ORMSetup::createAttributeMetadataConfiguration(
@@ -1173,7 +1232,7 @@ final class BoContentsControllerTest extends TestCase
             isDevMode: true,
         );
         $config->enableNativeLazyObjects(true);
-        $connection = DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
+        $connection = $shared ?? DriverManager::getConnection(['driver' => 'pdo_sqlite', 'memory' => true]);
         $em = new EntityManager($connection, $config);
         (new SchemaTool($em))->createSchema([$em->getClassMetadata(Setting::class)]);
 
@@ -1190,7 +1249,7 @@ final class BoContentsControllerTest extends TestCase
         foreach (['de' => 'Deutsch', 'en' => 'English', 'fr' => 'français'] as $code => $name) {
             $connection->insert('symsvel_languages', [
                 'iso_code' => $code, 'name' => $name, 'active' => false, 'pre_open' => false,
-            ]);
+            ],['active'=>\Doctrine\DBAL\ParameterType::BOOLEAN,'pre_open'=>\Doctrine\DBAL\ParameterType::BOOLEAN]);
         }
 
         $doctrineRegistry = $this->createMock(ManagerRegistry::class);
@@ -1201,8 +1260,8 @@ final class BoContentsControllerTest extends TestCase
         $em->persist(new Setting(ImagePolicyDefinitionProvider::KEY));
         $em->flush();
         $settings = new SettingManager($registry, new SettingRepository($doctrineRegistry), $em,
-            new SettingSecretCipher('test-secret'));
-        return [new LanguageCatalog($connection, $settings), $settings, $connection];
+            new SettingSecretCipher('test-secret'),$settingParticipants);
+        return [new LanguageCatalog($connection, $settings,$languageParticipants), $settings, $connection];
     }
 
 
