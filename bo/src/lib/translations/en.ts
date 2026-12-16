@@ -11,6 +11,7 @@ export default {
     "forbidden": "Access denied.",
     "not_found": "Content not found.",
     "conflict": "Content has changed or a value already exists.",
+    "committed_write_incomplete": "Change saved, but image publication or withdrawal is incomplete. Reload the saved version and have recovery checked before retrying.",
     "unavailable": "Service unavailable."
   },
   "intro": "Write content, prepare its languages and manage publication.",

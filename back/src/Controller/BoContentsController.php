@@ -19,6 +19,7 @@ use SymSvel\Module\Contents\Publication\EditorialImagePublication;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Languages\Service\LanguageCatalog;
 use SymSvel\Module\Settings\Service\SettingManager;
+use SymSvel\Module\Settings\Service\CommittedWriteIncomplete;
 
 #[Route('/apibo/contents', name: 'symsvel_contents_bo_')]
 final readonly class BoContentsController
@@ -532,6 +533,8 @@ final readonly class BoContentsController
             }
             $data = $operation();
             return $data === null ? self::fail(404) : self::reply(['data' => $data], $status);
+        } catch (CommittedWriteIncomplete) {
+            return self::reply(['error'=>['code'=>CommittedWriteIncomplete::CODE]],503);
         } catch (\InvalidArgumentException | \JsonException) {
             return self::fail(400);
         } catch (UniqueConstraintViolationException) {

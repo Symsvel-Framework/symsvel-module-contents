@@ -945,6 +945,30 @@ final class BoContentsControllerTest extends TestCase
             $this->settings->set('languages.multilingual','1');
             $this->settings->flush();
             self::assertCount(4,$journal->attemptsForContent($id));
+            // Real post-commit storage failure: the first public file is
+            // independently removed, but metadata still records it ready.
+            $first=$journal->attemptsForContent($id)[0]['id'];
+            $fileToWithdraw=$native->find($first)->document->storageKey;
+            self::assertTrue(unlink($root.'/public/'.$fileToWithdraw));
+            $failed=$controller->exposure(self::request(['generation'=>3,'visibility'=>'hidden']),$id,'front');
+            self::assertSame(503,$failed->getStatusCode());
+            self::assertSame(['error'=>['code'=>'committed_write_incomplete']],$body($failed));
+            self::assertTrue($failed->headers->hasCacheControlDirective('no-store'));
+            self::assertSame('hidden',$this->exposure->settings($id)['front']['visibility']);
+            self::assertSame(4,$this->exposure->settings($id)['front']['generation']);
+            self::assertSame('withdrawing',$journal->find($first)['state']);
+            self::assertNotNull($repository->findDeletion($first));
+            self::assertSame([],$journal->destinations($first));
+            $refuseMaintenance();
+            // Explicit verified-absence recovery, then reconcile the
+            // remaining retained obligations; never replay the old CAS.
+            $recovery->resumeWithdrawal($first,true);
+            $publication->synchronize($id,'en');
+            self::assertSame([],$journal->attemptsForContent($id));
+            self::assertSame([],glob($root.'/public/image-projections/*'));
+            self::assertSame(200,$controller->exposure(self::request(['generation'=>4,'visibility'=>'public']),$id,'front')->getStatusCode());
+            self::assertCount(4,$journal->attemptsForContent($id));
+            $journal->assertMaintenanceConsistent();
             $this->repository->move($id,$section,null,$this->repository->structureGeneration());
             $structure = $this->repository->structureGeneration();
             $deleted=$controller->delete(self::request(['strategy'=>'trash','target'=>null,'generation'=>$structure]),$section);

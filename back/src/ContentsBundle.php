@@ -17,8 +17,13 @@ use SymSvel\Module\Contents\Controller\PublicContentsController;
 use SymSvel\Module\Contents\Publication\ContentExposure;
 use SymSvel\Module\Contents\Publication\EditorialImageDestinations;
 use SymSvel\Module\Contents\Publication\EditorialImageProjectionJournal;
+use SymSvel\Module\Contents\Publication\EditorialImagePublication;
+use SymSvel\Module\Contents\Publication\EditorialPublicationLock;
+use SymSvel\Module\Contents\Publication\EditorialLanguageWriteParticipant;
+use SymSvel\Module\Contents\Publication\EditorialSettingWriteParticipant;
+use SymSvel\Module\Documents\Image\ImagePublicProjectionService;
+use SymSvel\Module\Settings\Service\SettingManager;
 use SymSvel\Module\Documents\Persistence\ImagePublicProjectionRepository;
-use Symfony\Component\DependencyInjection\Definition;
 use SymSvel\Module\Contents\Editorial\EditorialHtml;
 use SymSvel\Module\Contents\Editorial\EditorialDocuments;
 use SymSvel\Module\Contents\Permission\ContentsPermissionProvider;
@@ -56,11 +61,20 @@ final class ContentsBundle extends AbstractBundle
         $builder->register(ContentsImagesController::class)->setAutowired(true)->addTag('controller.service_arguments');
         $builder->register(ContentsDocumentsController::class)->setAutowired(true)->addTag('controller.service_arguments');
         $builder->register(ContentExposure::class)->setAutowired(true);
-        // Private metadata-only graph for Tooling's read-only maintenance gate.
-        // No publisher, recovery worker or mutation participant is activated.
+        // Private graph. Registration does not activate any writer: the
+        // controller still binds null and participants are not tagged.
+        $builder->register(ImagePublicProjectionRepository::class)->setAutowired(true);
         $builder->register(EditorialImageDestinations::class)->setAutowired(true);
-        $builder->register(EditorialImageProjectionJournal::class)->setAutowired(true)
-            ->setArgument('$native',(new Definition(ImagePublicProjectionRepository::class))->setAutowired(true));
+        $builder->register(EditorialImageProjectionJournal::class)->setAutowired(true);
+        $builder->register(EditorialPublicationLock::class)->setArgument('$storageRoot','%env(STORAGE_ROOT)%');
+        $builder->register(ImagePublicProjectionService::class)->setAutowired(true);
+        $builder->register(EditorialImagePublication::class)->setAutowired(true)
+            ->setArgument('$encoder',new ServiceClosureArgument(new Reference(ImageGenerationService::class)));
+        $builder->register(EditorialLanguageWriteParticipant::class)->setAutowired(true)
+            ->setArgument('$publication',new ServiceClosureArgument(new Reference(EditorialImagePublication::class)));
+        $builder->register(EditorialSettingWriteParticipant::class)->setAutowired(true)
+            ->setArgument('$publication',new ServiceClosureArgument(new Reference(EditorialImagePublication::class)))
+            ->setArgument('$settings',new ServiceClosureArgument(new Reference(SettingManager::class)));
         $builder->register(PublicContentsController::class)->setAutowired(true)->addTag('controller.service_arguments');
         $builder->register(ContentsPermissionProvider::class)->addTag('symsvel.acls.permission_provider');
         // Explicitly disabled until Languages/Settings and maintenance are

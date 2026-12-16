@@ -5,6 +5,9 @@ declare(strict_types=1);
 namespace SymSvel\Module\Contents\Publication;
 
 use Doctrine\DBAL\Connection;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+use SymSvel\Module\Settings\Service\CommittedWriteIncomplete;
 use SymSvel\Module\Contents\Editorial\EditorialDocuments;
 use SymSvel\Module\Documents\Image\ImageGenerationService;
 use SymSvel\Module\Documents\Image\ImagePublicProjectionService;
@@ -25,6 +28,7 @@ final readonly class EditorialImagePublication
         private ImageGenerationRepository $generations,
         private ImagePublicProjectionService $publisher,
         private \Closure $encoder,
+        private LoggerInterface $logger = new NullLogger(),
     ) {}
 
     /**
@@ -85,12 +89,21 @@ final readonly class EditorialImagePublication
                 }
                 return [$result,$ids];
             });
-            $this->assertIndependent();
-            // Prioritize withdrawals over new publications across the batch.
-            // A physical failure preserves all committed obligations.
-            foreach ($ids as $id) $this->withdraw($id);
-            foreach ($ids as $id) $this->assertCompletable($id);
-            foreach ($ids as $id) $this->create($id);
+            // The metadata transaction has returned successfully. Never
+            // report a subsequent failure as a CAS conflict or rollback.
+            try {
+                $this->assertIndependent();
+                // Prioritize withdrawals over new publications across the batch.
+                // A physical failure preserves all committed obligations.
+                foreach ($ids as $id) $this->withdraw($id);
+                foreach ($ids as $id) $this->assertCompletable($id);
+                foreach ($ids as $id) $this->create($id);
+            } catch (\Throwable $error) {
+                $this->logger->error('contents.documents.committed_write_incomplete',[
+                    'exception_class'=>$error::class,'content_ids'=>$ids,
+                ]);
+                throw new CommittedWriteIncomplete($error);
+            }
             return $result;
         });
     }

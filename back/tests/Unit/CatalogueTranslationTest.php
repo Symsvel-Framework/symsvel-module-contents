@@ -59,7 +59,7 @@ final class CatalogueTranslationTest extends TestCase
                 self::assertNotEmpty($catalogue['permissions'][$permission->action]);
                 self::assertSame('bo.contents.permissions.'.$permission->action, $permission->label);
             }
-            foreach (['invalid_request', 'unauthorized', 'forbidden', 'not_found', 'conflict', 'unavailable'] as $error) {
+            foreach (['invalid_request', 'unauthorized', 'forbidden', 'not_found', 'conflict', 'unavailable', 'committed_write_incomplete'] as $error) {
                 self::assertNotEmpty($catalogue['errors'][$error]);
             }
         }
