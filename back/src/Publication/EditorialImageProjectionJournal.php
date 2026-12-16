@@ -160,6 +160,64 @@ final readonly class EditorialImageProjectionJournal
         return count($expected);
     }
 
+    /**
+     * Read-only maintenance gate. The caller must quiesce all writers
+     * for the whole deployment/Composer transaction, not just this query.
+     * Never reconcile, reserve, publish, unlink or acknowledge here:
+     * restoring a SQL checkpoint cannot restore physical files.
+     *
+     * Checks both directions (missing as well as obsolete destinations),
+     * exact native identity, and unfinished attempts. This is metadata
+     * consistency, not a proof of physical integrity or volume identity.
+     */
+    public function assertMaintenanceConsistent(): void
+    {
+        $expected=[];
+        foreach ($this->connection->fetchAllAssociative(
+            'SELECT content_id,locale FROM symsvel_content_locales WHERE published_revision IS NOT NULL ORDER BY content_id,locale',
+        ) as $locale) {
+            foreach (['app','front'] as $scope) {
+                foreach ($this->planner->desired($scope,$locale['locale'],$locale['content_id']) as $destination) {
+                    foreach ($destination['slots'] as $slot=>$canonical) {
+                        $key=$destination['generationId'].'|'.$canonical;
+                        $expected[$key][]=implode('|',[$scope,$locale['content_id'],$locale['locale'],
+                            $destination['revision'],$destination['uploadId'],$destination['usage'],$slot]);
+                    }
+                }
+            }
+        }
+        foreach ($this->connection->fetchAllAssociative('SELECT * FROM '.self::PROJECTIONS.' ORDER BY id') as $attempt) {
+            $id=$attempt['id'];
+            $key=$attempt['generation_id'].'|'.$attempt['slot'];
+            if ($attempt['state']!=='ready' || $attempt['ready_id']!==$id
+                || $attempt['deletion_id']!==null || !isset($expected[$key])) {
+                throw self::conflict();
+            }
+            $native=$this->native->find($id);
+            if ($native===null || $native->generation->id!==$attempt['generation_id'] || $native->slot!==$attempt['slot']) {
+                throw self::conflict();
+            }
+            $recorded=array_map(static fn (array $destination): string => implode('|',[
+                $destination['scope'],$destination['content_id'],$destination['locale'],$destination['revision'],
+                $destination['upload_id'],$destination['image_usage'],$destination['slot'],
+            ]),$this->destinations($id));
+            sort($expected[$key],SORT_STRING);
+            sort($recorded,SORT_STRING);
+            if ($recorded!==$expected[$key]) throw self::conflict();
+            unset($expected[$key]);
+        }
+        if ($expected!==[]) throw self::conflict();
+        // Do not assume that every native projection is owned by Contents.
+        // But an original belonging to this module must have owner evidence.
+        if ($this->connection->fetchOne(
+            'SELECT n.document_id FROM symsvel_image_public_projections n
+             JOIN symsvel_image_generations g ON g.id = n.generation_id
+             JOIN symsvel_content_uploads u ON u.document_id = g.original_id
+             LEFT JOIN '.self::PROJECTIONS.' p ON p.id = n.document_id
+             WHERE p.id IS NULL',
+        )!==false) throw self::conflict();
+    }
+
     /** Maintenance-only correlation; native repository rechecks exact state. */
     public function stageInterruptedWithdrawalInTransaction(ImagePublicProjection $projection,string $nativeState): DeletionIntent
     {

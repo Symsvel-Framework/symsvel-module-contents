@@ -701,6 +701,16 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame([],$destinations->desired('front','fr',$id));
             $this->repository->publish($id,'fr',1,1);
             $gallery = $destinations->desired('front','fr',$id);
+            $refuseMaintenance=static function () use ($journal): void {
+                try {
+                    $journal->assertMaintenanceConsistent();
+                    self::fail('Inconsistent projection metadata must prevent maintenance completion.');
+                } catch (\DomainException $error) {
+                    self::assertSame('contents.documents.recovery_conflict',$error->getMessage());
+                }
+            };
+            // Missing all attempts is not equivalent to a consistent empty journal.
+            $refuseMaintenance();
             self::assertSame([[
                 'scope'=>'front','contentId'=>$id,'locale'=>'fr','revision'=>1,
                 'uploadId'=>$upload,'usage'=>'gallery','generationId'=>$intent,
@@ -723,6 +733,7 @@ final class BoContentsControllerTest extends TestCase
             $reconcile('app');
             self::assertCount(2,$journal->destinations($projectionId));
             self::assertSame('reserved',$journal->find($projectionId)['state']);
+            $refuseMaintenance();
             self::assertSame([],glob($root.'/public/*'));
             $this->connection->transactional(fn () => $journal->claimInTransaction($projectionId));
             try {
@@ -822,6 +833,7 @@ final class BoContentsControllerTest extends TestCase
 
             $publication->synchronize($id,'fr');
             self::assertSame([],$journal->attemptsForContent($id));
+            $journal->assertMaintenanceConsistent();
             $controller = new BoContentsController($this->gate,$this->repository,new ContentCatalogue([]),
                 new EditorialHtml(),$this->languages,$this->exposure,$publication);
             $payload=['generation'=>5,'title'=>'Gallery','body'=>'<p>Text</p>','seo_title'=>'','seo_description'=>'',
@@ -877,6 +889,33 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame(200,$controller->exposure(self::request(['generation'=>2,'visibility'=>'public']),$id,'front')->getStatusCode());
             self::assertSame($published,$journal->attemptsForContent($id));
             self::assertCount(4,$journal->destinations($modalId));
+            $journal->assertMaintenanceConsistent();
+            $beforeFiles=glob($root.'/public/image-projections/*');
+            $beforeDigests=array_map(static fn (string $file): string => hash_file('sha256',$file),$beforeFiles);
+            // Model a maintenance-only SQL eligibility change while the
+            // existing SQL checkpoint can still be rolled back. No I/O.
+            $this->connection->beginTransaction();
+            try {
+                $this->connection->executeStatement(
+                    'UPDATE symsvel_content_exposure SET visibility = ? WHERE content_id = ? AND scope = ?',
+                    ['hidden',$id,'front'],
+                );
+                $refuseMaintenance();
+                self::assertSame($published,$journal->attemptsForContent($id));
+                self::assertCount(4,$journal->destinations($modalId));
+            } finally { $this->connection->rollBack(); }
+            $journal->assertMaintenanceConsistent();
+            // The reverse direction matters: a missing exact destination
+            // is rejected even when the shared native file is still ready.
+            $this->connection->beginTransaction();
+            try {
+                $this->connection->delete('symsvel_content_public_destinations',
+                    ['projection_id'=>$modalId,'scope'=>'front','locale'=>'en']);
+                $refuseMaintenance();
+            } finally { $this->connection->rollBack(); }
+            $journal->assertMaintenanceConsistent();
+            self::assertSame($beforeFiles,glob($root.'/public/image-projections/*'));
+            self::assertSame($beforeDigests,array_map(static fn (string $file): string => hash_file('sha256',$file),$beforeFiles));
             self::assertSame(200,$controller->unpublish(self::request(['generation'=>2,'published_revision'=>1]),$id,'en')->getStatusCode());
             self::assertCount(2,$journal->destinations($modalId));
             self::assertSame($published,$journal->attemptsForContent($id));
@@ -919,6 +958,7 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame(200,$controller->restoreTrash(self::request(['generation'=>$nextStructure]),$section)->getStatusCode());
             self::assertNotNull($editorial->ownedDocument($id,'fr',$upload));
             self::assertSame([],$destinations->desired('front','fr',$id));
+            $journal->assertMaintenanceConsistent();
 
             $cancel = $body($api->upload($file(),$id,'fr','gallery'))['data'];
             $this->actorId = 2;

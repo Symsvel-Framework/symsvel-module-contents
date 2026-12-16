@@ -15,6 +15,10 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 use SymSvel\Module\Contents\Controller\ContentsDocumentsController;
 use SymSvel\Module\Contents\Controller\PublicContentsController;
 use SymSvel\Module\Contents\Publication\ContentExposure;
+use SymSvel\Module\Contents\Publication\EditorialImageDestinations;
+use SymSvel\Module\Contents\Publication\EditorialImageProjectionJournal;
+use SymSvel\Module\Documents\Persistence\ImagePublicProjectionRepository;
+use Symfony\Component\DependencyInjection\Definition;
 use SymSvel\Module\Contents\Editorial\EditorialHtml;
 use SymSvel\Module\Contents\Editorial\EditorialDocuments;
 use SymSvel\Module\Contents\Permission\ContentsPermissionProvider;
@@ -52,6 +56,11 @@ final class ContentsBundle extends AbstractBundle
         $builder->register(ContentsImagesController::class)->setAutowired(true)->addTag('controller.service_arguments');
         $builder->register(ContentsDocumentsController::class)->setAutowired(true)->addTag('controller.service_arguments');
         $builder->register(ContentExposure::class)->setAutowired(true);
+        // Private metadata-only graph for Tooling's read-only maintenance gate.
+        // No publisher, recovery worker or mutation participant is activated.
+        $builder->register(EditorialImageDestinations::class)->setAutowired(true);
+        $builder->register(EditorialImageProjectionJournal::class)->setAutowired(true)
+            ->setArgument('$native',(new Definition(ImagePublicProjectionRepository::class))->setAutowired(true));
         $builder->register(PublicContentsController::class)->setAutowired(true)->addTag('controller.service_arguments');
         $builder->register(ContentsPermissionProvider::class)->addTag('symsvel.acls.permission_provider');
         // Explicitly disabled until Languages/Settings and maintenance are
