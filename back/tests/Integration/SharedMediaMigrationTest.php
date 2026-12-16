@@ -53,13 +53,25 @@ final class SharedMediaMigrationTest extends TestCase
                 $from = $manager->introspectSchema();
                 $to = clone $from;
                 $migration->up($to);
+                // Doctrine executes explicit planned SQL before schema-diff SQL.
                 $diff = $manager->createComparator()->compareSchemas($from,$to);
-                foreach ($connection->getDatabasePlatform()->getAlterSchemaSQL($diff) as $sql) {
+                $alter = $connection->getDatabasePlatform()->getAlterSchemaSQL($diff);
+                if ($migration instanceof Version20261216100000) {
+                    self::assertSame([],$alter,'Index-only migration must never rebuild the parent table.');
+                    self::assertCount(1,$migration->getSql());
+                    self::assertStringStartsWith('CREATE UNIQUE INDEX',strtoupper($migration->getSql()[0]->getStatement()));
+                }
+                foreach ($migration->getSql() as $query) {
+                    $connection->executeStatement($query->getStatement(),$query->getParameters(),$query->getTypes());
+                }
+                foreach ($alter as $sql) {
                     $connection->executeStatement($sql);
                 }
                 $index = $manager->introspectSchema()->getTable('symsvel_content_uploads')->getIndex('uniq_content_upload_identity');
                 self::assertTrue($index->isUnique());
                 self::assertSame(['content_id','id'],$index->getColumns());
+                self::assertSame($upload,$contents->coverId($id,'fr',1));
+                self::assertEquals($before,$documents->ownedDocument($id,'fr',$upload));
             }
 
             self::assertSame($upload,$contents->coverId($id,'fr',1));
@@ -68,6 +80,10 @@ final class SharedMediaMigrationTest extends TestCase
             self::assertEquals($before,$documents->ownedDocument($id,'en',$upload));
             self::assertSame(1,(int)$connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_uploads'));
             self::assertFileExists($root.'/private/'.$before->storageKey);
+            if ($connection->getDatabasePlatform() instanceof \Doctrine\DBAL\Platforms\SQLitePlatform) {
+                self::assertSame(1,(int)$connection->fetchOne('PRAGMA foreign_keys'));
+                self::assertSame([],$connection->fetchAllAssociative('PRAGMA foreign_key_check'));
+            }
         } finally {
             DatabaseFixture::close($connection);
             foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST) as $entry) {

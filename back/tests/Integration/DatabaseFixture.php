@@ -108,7 +108,11 @@ final class DatabaseFixture
         (new Version20261214103000($connection, new NullLogger()))->up($schema);
         (new Version20261215160000($connection, new NullLogger()))->up($schema);
         if ($sharedMedia) {
-            (new Version20261216100000($connection, new NullLogger()))->up($schema);
+            // Fresh fixture builds the final schema in memory; the upgrade
+            // test separately executes the real migration's index DDL.
+            $schema->getTable(Version20261216100000::TABLE)->addUniqueIndex(
+                Version20261216100000::COLUMNS,Version20261216100000::INDEX,
+            );
             (new Version20261216110000($connection, new NullLogger()))->up($schema);
         }
         foreach ($schema->toSql($connection->getDatabasePlatform()) as $sql) {
