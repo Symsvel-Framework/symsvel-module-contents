@@ -21,7 +21,9 @@
         "symsvel_content_acceptances",
         "symsvel_content_image_confirmations",
         "symsvel_content_image_generations",
-        "symsvel_content_image_deletions"
+        "symsvel_content_image_deletions",
+        "symsvel_content_public_projections",
+        "symsvel_content_public_destinations"
     ],
     "components": {
         "back": "back",
@@ -50,6 +52,8 @@
         "symsvel_content_acceptances",
         "symsvel_content_image_confirmations",
         "symsvel_content_image_generations",
-        "symsvel_content_image_deletions"
+        "symsvel_content_image_deletions",
+        "symsvel_content_public_projections",
+        "symsvel_content_public_destinations"
     ]
 }

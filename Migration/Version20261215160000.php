@@ -60,6 +60,37 @@ final class Version20261215160000 extends AbstractMigration
         $deletion->addUniqueIndex(['document_id'],'uniq_content_image_deletion_doc');
         $deletion->addForeignKeyConstraint('symsvel_content_uploads',['upload_id'],['id'],['onDelete'=>'RESTRICT'],'fk_content_image_deletion_upload');
         $deletion->addForeignKeyConstraint('symsvel_document_deletions',['document_id'],['id'],['onDelete'=>'RESTRICT'],'fk_content_image_deletion_native');
+
+        // Allocate business identity before any native reservation or worker I/O.
+        $projection = $schema->createTable('symsvel_content_public_projections');
+        $projection->addColumn('id','string',['length'=>32]);
+        $projection->addColumn('generation_id','string',['length'=>32]);
+        $projection->addColumn('slot','string',['length'=>16]);
+        $projection->addColumn('state','string',['length'=>16]);
+        $projection->addColumn('ready_id','string',['length'=>32,'notnull'=>false]);
+        $projection->addColumn('deletion_id','string',['length'=>32,'notnull'=>false]);
+        $projection->setPrimaryKey(['id']);
+        $projection->addUniqueIndex(['generation_id','slot'],'uniq_content_public_slot');
+        $projection->addIndex(['state','id'],'idx_content_public_state');
+        $projection->addForeignKeyConstraint('symsvel_image_generations',['generation_id'],['id'],['onDelete'=>'RESTRICT'],'fk_content_public_generation');
+        $projection->addForeignKeyConstraint('symsvel_image_public_projections',['ready_id'],['document_id'],['onDelete'=>'RESTRICT'],'fk_content_public_ready');
+        $projection->addForeignKeyConstraint('symsvel_document_deletions',['deletion_id'],['id'],['onDelete'=>'RESTRICT'],'fk_content_public_deletion');
+
+        $destination = $schema->createTable('symsvel_content_public_destinations');
+        $destination->addColumn('projection_id','string',['length'=>32]);
+        $destination->addColumn('scope','string',['length'=>8]);
+        $destination->addColumn('content_id','string',['length'=>32]);
+        $destination->addColumn('locale','string',['length'=>20]);
+        $destination->addColumn('revision','integer');
+        $destination->addColumn('upload_id','string',['length'=>32]);
+        $destination->addColumn('image_usage','string',['length'=>16]);
+        $destination->addColumn('slot','string',['length'=>16]);
+        $destination->setPrimaryKey(['scope','content_id','locale','upload_id','image_usage','slot']);
+        $destination->addIndex(['projection_id'],'idx_content_public_destination_projection');
+        $destination->addForeignKeyConstraint('symsvel_content_public_projections',['projection_id'],['id'],['onDelete'=>'RESTRICT'],'fk_content_public_destination');
+        $destination->addForeignKeyConstraint('symsvel_content_uploads',['content_id','locale','upload_id'],['content_id','locale','id'],['onDelete'=>'RESTRICT'],'fk_content_public_destination_owner');
+        // Revision number is evidence, deliberately not a FK: ordinary
+        // editorial pruning must not erase a retained withdrawal obligation.
     }
 
     public function down(Schema $schema): void
@@ -69,9 +100,13 @@ final class Version20261215160000 extends AbstractMigration
             || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_revision_covers WHERE generation_id IS NOT NULL') > 0
             || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_confirmations') > 0
             || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_generations') > 0
-            || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_deletions') > 0) {
+            || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_deletions') > 0
+            || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_public_destinations') > 0
+            || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_public_projections') > 0) {
             $this->throwIrreversibleMigrationException('Unresolved image confirmation intents must be retained.');
         }
+        $schema->dropTable('symsvel_content_public_destinations');
+        $schema->dropTable('symsvel_content_public_projections');
         $schema->dropTable('symsvel_content_image_deletions');
         $schema->dropTable('symsvel_content_image_generations');
         $schema->dropTable('symsvel_content_image_confirmations');

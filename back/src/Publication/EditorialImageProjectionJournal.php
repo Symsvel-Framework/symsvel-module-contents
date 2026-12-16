@@ -1,0 +1,170 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SymSvel\Module\Contents\Publication;
+
+use Doctrine\DBAL\Connection;
+use SymSvel\Module\Documents\Image\ImageGeneration;
+use SymSvel\Module\Documents\Persistence\DocumentRepository;
+use SymSvel\Module\Documents\Persistence\ImageGenerationRepository;
+use SymSvel\Module\Documents\Persistence\ImagePublicProjectionRepository;
+use SymSvel\Module\Documents\Recovery\DeletionIntent;
+
+/**
+ * @internal Metadata only; not wired to HTTP or DI.
+ * All mutations require caller-owned transactions and exclusive editorial
+ * ownership across state changes and subsequent physical operations.
+ * Propagate failures to roll back the entire enclosing transaction.
+ * A committed claim is mandatory BEFORE invoking native publication.
+ */
+final readonly class EditorialImageProjectionJournal
+{
+    private const PROJECTIONS = 'symsvel_content_public_projections';
+    private const DESTINATIONS = 'symsvel_content_public_destinations';
+
+    public function __construct(
+        private Connection $connection,
+        private EditorialImageDestinations $planner,
+        private ImageGenerationRepository $generations,
+        private ImagePublicProjectionRepository $native,
+        private DocumentRepository $documents,
+    ) {}
+
+    /** Synchronize one exact destination under the caller's exclusive ownership. */
+    public function reconcileInTransaction(string $scope,string $locale,string $contentId): void
+    {
+        $this->assertTransaction();
+        if (!in_array($scope,['app','front'],true) || !preg_match('/\A[a-f0-9]{32}\z/D',$contentId)
+            || !preg_match('/\A[a-z]{2,4}(?:-[a-z0-9]{2,8})*\z/D',$locale) || strlen($locale)>20) {
+            throw new \InvalidArgumentException('contents.documents.invalid');
+        }
+        $desired = $this->planner->desired($scope,$locale,$contentId);
+        $owner = ['scope'=>$scope,'content_id'=>$contentId,'locale'=>$locale];
+        $this->connection->delete(self::DESTINATIONS,$owner);
+        foreach ($desired as $destination) {
+            $generation = $this->generations->find($destination['generationId']) ?? throw self::conflict();
+            foreach ($destination['slots'] as $slot=>$canonical) {
+                $id = $this->retain($generation,$canonical);
+                $this->connection->insert(self::DESTINATIONS,$owner+[
+                    'projection_id'=>$id,'revision'=>$destination['revision'],
+                    'upload_id'=>$destination['uploadId'],'image_usage'=>$destination['usage'],'slot'=>$slot,
+                ]);
+            }
+        }
+        // Never discard an attempt just because its last destination vanished.
+    }
+
+    private function retain(ImageGeneration $generation,string $slot): string
+    {
+        $row = $this->connection->fetchAssociative(
+            'SELECT * FROM '.self::PROJECTIONS.' WHERE generation_id = ? AND slot = ?',[$generation->id,$slot],
+        );
+        $nativeId = $this->native->projectionIdForSlot($generation,$slot);
+        if ($row !== false) {
+            if (!in_array($row['state'],['reserved','publishing','ready'],true)
+                || ($nativeId !== null && $nativeId !== $row['id'])
+                || ($row['state'] === 'reserved' && $nativeId !== null)
+                || ($row['state'] === 'ready' && ($row['ready_id'] !== $row['id'] || $this->native->find($row['id']) === null))) {
+                throw self::conflict();
+            }
+            return $row['id'];
+        }
+        // Never adopt an uncorrelated native attempt.
+        if ($nativeId !== null) throw self::conflict();
+        $id = bin2hex(random_bytes(16));
+        $this->connection->insert(self::PROJECTIONS,[
+            'id'=>$id,'generation_id'=>$generation->id,'slot'=>$slot,'state'=>'reserved',
+        ]);
+        return $id;
+    }
+
+    public function find(string $id): ?array
+    {
+        if (!preg_match('/\A[a-f0-9]{32}\z/D',$id)) throw new \InvalidArgumentException('contents.documents.invalid');
+        $row = $this->connection->fetchAssociative('SELECT * FROM '.self::PROJECTIONS.' WHERE id = ?',[$id]);
+        return $row === false ? null : $row;
+    }
+
+    /** @return list<array> Internal evidence, never a public access grant. */
+    public function destinations(string $id): array
+    {
+        $this->find($id);
+        return $this->connection->fetchAllAssociative(
+            'SELECT * FROM '.self::DESTINATIONS.' WHERE projection_id = ? ORDER BY scope,content_id,locale,upload_id,image_usage,slot',[$id],
+        );
+    }
+
+    /** Single irreversible claim; commit before any native I/O. */
+    public function claimInTransaction(string $id): void
+    {
+        $this->assertTransaction();
+        $row = $this->find($id) ?? throw self::conflict();
+        $generation = $this->generations->find($row['generation_id']) ?? throw self::conflict();
+        if ($row['state'] !== 'reserved' || $this->destinations($id) === []
+            || $this->native->projectionIdForSlot($generation,$row['slot']) !== null
+            || $this->connection->update(self::PROJECTIONS,['state'=>'publishing'],['id'=>$id,'state'=>'reserved']) !== 1) {
+            throw self::conflict();
+        }
+    }
+
+    /** Called after native promotion (or independently verified recovery). */
+    public function markReadyInTransaction(string $id): void
+    {
+        $this->assertTransaction();
+        $row = $this->find($id) ?? throw self::conflict();
+        $native = $this->native->find($id) ?? throw self::conflict();
+        if ($row['state'] !== 'publishing' || $row['generation_id'] !== $native->generation->id
+            || $row['slot'] !== $native->slot || $this->destinations($id) === []
+            || $this->connection->update(self::PROJECTIONS,['state'=>'ready','ready_id'=>$id],['id'=>$id,'state'=>'publishing']) !== 1) {
+            throw self::conflict();
+        }
+    }
+
+    /** Stage last-destination withdrawal atomically with the native journal. */
+    public function stageWithdrawalInTransaction(string $id): DeletionIntent
+    {
+        $this->assertTransaction();
+        $row = $this->find($id) ?? throw self::conflict();
+        $native = $this->native->find($id) ?? throw self::conflict();
+        if ($row['state'] !== 'ready' || $row['ready_id'] !== $id || $row['generation_id'] !== $native->generation->id
+            || $row['slot'] !== $native->slot || $this->destinations($id) !== []
+            || $this->connection->update(self::PROJECTIONS,['state'=>'withdrawing','ready_id'=>null],['id'=>$id,'state'=>'ready']) !== 1) {
+            throw self::conflict();
+        }
+        $intent = $this->native->requestWithdrawalInTransaction($native);
+        if ($this->connection->update(self::PROJECTIONS,['deletion_id'=>$intent->id],['id'=>$id,'state'=>'withdrawing']) !== 1) {
+            throw self::conflict();
+        }
+        return $intent;
+    }
+
+    /**
+     * Caller MUST have observed successful native unlink or independently
+     * verified absence under the maintenance contract. No online inference.
+     */
+    public function acknowledgeVerifiedWithdrawalInTransaction(DeletionIntent $intent): void
+    {
+        $this->assertTransaction();
+        $id = $intent->id;
+        $row = $this->find($id) ?? throw self::conflict();
+        if ($row['state'] !== 'withdrawing' || $row['deletion_id'] !== $id || $this->destinations($id) !== []
+            || $this->documents->findDeletion($id) != $intent
+            || $this->connection->delete(self::PROJECTIONS,['id'=>$id,'state'=>'withdrawing','deletion_id'=>$id]) !== 1) {
+            throw self::conflict();
+        }
+        $this->documents->completePublicProjectionDeletionInTransaction($intent);
+    }
+
+    private function assertTransaction(): void
+    {
+        if (!$this->connection->isAutoCommit() || !$this->connection->isTransactionActive()) {
+            throw new \LogicException('contents.documents.active_transaction');
+        }
+    }
+
+    private static function conflict(): \DomainException
+    {
+        return new \DomainException('contents.documents.recovery_conflict');
+    }
+}

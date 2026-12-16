@@ -46,6 +46,9 @@ use SymSvel\Module\Contents\Declaration\ContentCatalogue;
 use SymSvel\Module\Contents\Editorial\EditorialHtml;
 use SymSvel\Module\Contents\Publication\ContentExposure;
 use SymSvel\Module\Contents\Publication\EditorialImageDestinations;
+use SymSvel\Module\Contents\Publication\EditorialImageProjectionJournal;
+use SymSvel\Module\Documents\Persistence\ImagePublicProjectionRepository;
+use SymSvel\Module\Documents\Image\ImagePublicProjectionService;
 use SymSvel\Module\Contents\Controller\PublicContentsController;
 use SymSvel\Module\Contents\Declaration\ContentDefinition;
 use SymSvel\Module\Contents\Declaration\ContentDefinitionProvider;
@@ -676,8 +679,41 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame([],$destinations->desired('front','fr',$other));
             $this->exposure->change($id,'app','public',0);
             self::assertSame([array_replace($gallery[0],['scope'=>'app'])],$destinations->desired('app','fr',$id));
+
+            $native = new ImagePublicProjectionRepository($this->connection);
+            $journal = new EditorialImageProjectionJournal($this->connection,$destinations,$generations,$native,$repository);
+            $publisher = new ImagePublicProjectionService($repository,$generations,$native,$storage);
+            $reconcile = fn (string $scope) => $this->connection->transactional(fn () => $journal->reconcileInTransaction($scope,'fr',$id));
+            $reconcile('front');
+            $reconcile('app');
+            $attempts = $this->connection->fetchAllAssociative('SELECT * FROM symsvel_content_public_projections ORDER BY slot');
+            self::assertCount(4,$attempts);
+            $projectionId = array_column($attempts,'id','slot')['thumbnail'];
+            self::assertCount(2,$journal->destinations($projectionId));
+            $reconcile('app');
+            self::assertCount(2,$journal->destinations($projectionId));
+            self::assertSame('reserved',$journal->find($projectionId)['state']);
+            self::assertSame([],glob($root.'/public/*'));
+            $this->connection->transactional(fn () => $journal->claimInTransaction($projectionId));
+            try {
+                $this->connection->transactional(fn () => $journal->claimInTransaction($projectionId));
+                self::fail('A committed claim must not be replayed.');
+            } catch (\DomainException) {}
+            $publisher->prepare($intent,'thumbnail',$projectionId);
+            $public = $publisher->publishAuthorized($projectionId);
+            $this->connection->transactional(fn () => $journal->markReadyInTransaction($projectionId));
+            self::assertSame('ready',$journal->find($projectionId)['state']);
+
             $this->exposure->change($id,'front','hidden',1);
             self::assertSame([],$destinations->desired('front','fr',$id));
+            $reconcile('front');
+            self::assertCount(1,$journal->destinations($projectionId));
+            try {
+                $this->connection->transactional(fn () => $journal->stageWithdrawalInTransaction($projectionId));
+                self::fail('App still owns a destination.');
+            } catch (\DomainException) {}
+            self::assertSame('ready',$journal->find($projectionId)['state']);
+            self::assertNotNull($native->find($projectionId));
 
             $this->repository->saveDraft($id,'fr',2,'Cover','<p>Text</p>',attachments:[],cover:$upload);
             self::assertSame([array_replace($gallery[0],['scope'=>'app'])],$destinations->desired('app','fr',$id));
@@ -688,9 +724,27 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame('cover',$cover[0]['usage']);
             self::assertSame(['cover'=>'cover'],$cover[0]['slots']);
             self::assertNotSame($intent,$cover[0]['generationId']);
+            $reconcile('app');
+            self::assertSame([],$journal->destinations($projectionId));
+            $deletion = $this->connection->transactional(fn () => $journal->stageWithdrawalInTransaction($projectionId));
+            self::assertSame('withdrawing',$journal->find($projectionId)['state']);
+            self::assertSame($projectionId,$deletion->id);
+            self::assertNull($native->find($projectionId));
+            self::assertNotNull($repository->findDeletion($projectionId));
+            $publisher->deleteWithdrawnBytes($deletion);
+            $this->connection->transactional(fn () => $journal->acknowledgeVerifiedWithdrawalInTransaction($deletion));
+            self::assertNull($journal->find($projectionId));
+            self::assertNull($repository->findDeletion($projectionId));
+            self::assertNotNull($generations->find($intent));
+            self::assertNotNull($editorial->ownedDocument($id,'fr',$upload));
+
             $this->repository->unpublish($id,'fr',4,3);
             self::assertSame([],$destinations->desired('app','fr',$id));
-            self::assertSame([],glob($root.'/public/*'));
+            $reconcile('app');
+            self::assertSame(0,(int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_public_destinations'));
+            // Unused attempts remain durable, never silently forgotten.
+            self::assertSame(4,(int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_public_projections'));
+            self::assertSame([],glob($root.'/public/image-projections/*'));
 
             $cancel = $body($api->upload($file(),$id,'fr','gallery'))['data'];
             $this->actorId = 2;
@@ -702,7 +756,7 @@ final class BoContentsControllerTest extends TestCase
             $direct = $api->upload($file(),$id,'fr','cover');
             self::assertSame(201,$direct->getStatusCode());
             self::assertSame('ready',$body($direct)['data']['status']);
-            self::assertSame([],glob($root.'/public/*'));
+            self::assertSame([],glob($root.'/public/image-projections/*'));
         } finally {
             foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST) as $entry) {
                 $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
