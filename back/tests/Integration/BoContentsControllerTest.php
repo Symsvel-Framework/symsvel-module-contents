@@ -148,13 +148,15 @@ final class BoContentsControllerTest extends TestCase
             foreach (array_keys($builder->getDefinitions()) as $serviceId) {
                 if ($serviceId!=='service_container' && !in_array($serviceId,$keep,true)) $builder->removeDefinition($serviceId);
             }
-            foreach ([
+            $hostServices=[
                 Connection::class=>$this->connection,\Doctrine\ORM\EntityManagerInterface::class=>$em,
                 ManagerRegistry::class=>$doctrineRegistry,SettingRegistry::class=>$registry,
                 BoAccessGate::class=>$this->gate,\Psr\Log\LoggerInterface::class=>new NullLogger(),
-            ] as $serviceId=>$instance) {
+            ];
+            // ContainerBuilder::set() removes definitions. Keep synthetic
+            // definitions through compilation so autowiring can resolve them.
+            foreach (array_keys($hostServices) as $serviceId) {
                 $builder->register($serviceId)->setSynthetic(true)->setPublic(true);
-                $builder->set($serviceId,$instance);
             }
             $builder->setParameter('kernel.secret','fixture-secret');
             $builder->getDefinition(LocalStorageOperator::class)->setArgument('$root',$root);
@@ -168,6 +170,10 @@ final class BoContentsControllerTest extends TestCase
                 $builder->getDefinition($serviceId)->setPublic(true);
             }
             $builder->compile();
+            foreach ($hostServices as $serviceId=>$instance) {
+                $builder->set($serviceId,$instance);
+                self::assertSame($instance,$builder->get($serviceId));
+            }
             $languages=$builder->get(LanguageCatalog::class);
             $settings=$builder->get(SettingManager::class);
             $languages->initializePrimary('fr');
