@@ -278,6 +278,59 @@ final class EditorialImageConfirmationsTest extends TestCase
         self::assertSame($hidden,$this->contents->cover($this->content,'fr',1)['id']);
     }
 
+    public function testManagedImageRoleSwitchRequiresExactReadyGenerationAndKeepsHistory(): void
+    {
+        $legacy = $this->upload;
+        $hidden = $this->newPreparingUpload(ImageUsage::Cover);
+        $document = $this->documents->ownedOriginal($this->content,'fr',$hidden);
+        $native = new ImageGenerationRepository($this->connection);
+        $coverId = $this->confirmations->reserve(42,$this->content,'fr',$hidden,ImageUsage::Cover,self::NOW);
+        $cover = ImageGeneration::prepare($document,new ImagePolicy(),str_repeat('a',64),ImageUsage::Cover,1,1,false,[],generationId:$coverId);
+        $native->reserve($cover);
+        $native->promoteVerified($cover);
+        $this->confirmations->complete($coverId,42,$this->content,'fr',$hidden,ImageUsage::Cover,self::NOW+1);
+        $this->contents->setRevisionMode($this->content,true,0);
+        self::assertSame(2,$this->contents->saveAndPublish($this->content,'fr',0,'Cover','Body',attachments:[$legacy],cover:$hidden));
+        self::assertSame($coverId,$this->contents->revisionImageGenerationId($this->content,'fr',1,$hidden,ImageUsage::Cover));
+        self::assertNull($this->contents->revisionImageGenerationId($this->content,'fr',1,$legacy,ImageUsage::Gallery));
+
+        $switch = fn ()=>$this->contents->saveAndPublish($this->content,'fr',2,'Gallery','Body',attachments:[$hidden],cover:null);
+        $this->reject($switch);
+        self::assertSame(2,$this->contents->state($this->content,'fr')['generation']);
+
+        $this->upload = $hidden;
+        $receipt = $this->receipt();
+        $intent = $this->warning($receipt,self::NOW+2);
+        $this->reject($switch);
+        $this->confirmations->claim($intent['id'],42,$this->content,'fr',$hidden,ImageUsage::Gallery,true,self::NOW+3);
+        $gallery = ImageGeneration::prepare($document,new ImagePolicy(),str_repeat('a',64),ImageUsage::Gallery,1,1,true,[],generationId:$intent['id']);
+        $native->reserve($gallery);
+        $native->promoteVerified($gallery);
+        $this->reject($switch);
+        self::assertSame(2,$this->contents->state($this->content,'fr')['generation']);
+        self::assertSame($coverId,$this->contents->revisionImageGenerationId($this->content,'fr',1,$hidden,ImageUsage::Cover));
+        $this->confirmations->complete($intent['id'],42,$this->content,'fr',$hidden,ImageUsage::Gallery,self::NOW+4);
+        self::assertSame(4,$switch());
+        self::assertSame($intent['id'],$this->contents->revisionImageGenerationId($this->content,'fr',3,$hidden,ImageUsage::Gallery));
+        self::assertSame($coverId,$this->contents->revisionImageGenerationId($this->content,'fr',1,$hidden,ImageUsage::Cover));
+        self::assertNull($this->contents->revisionImageGenerationId($this->content,'fr',3,$hidden,ImageUsage::Cover));
+
+        // The historical generation is protected even if the current
+        // business binding is detached by a future maintenance operation.
+        try {
+            $this->connection->transactional(function () use ($native,$cover,$hidden): void {
+                $this->connection->delete('symsvel_content_image_generations',['upload_id'=>$hidden,'image_usage'=>'cover']);
+                // Direct FK check inside transaction (native retirement
+                // itself requires an independent transaction).
+                $this->connection->delete('symsvel_image_generations',['id'=>$cover->id]);
+            });
+            self::fail('Historical generation must be protected.');
+        } catch (ForeignKeyConstraintViolationException) {
+            self::assertSame($coverId,$this->confirmations->bindingId($hidden,ImageUsage::Cover));
+            self::assertEquals($cover,$native->find($coverId));
+        }
+    }
+
     public function testCancelledWarningDoesNotExposePreparingImage(): void
     {
         $this->upload = $this->newPreparingUpload(ImageUsage::Gallery);

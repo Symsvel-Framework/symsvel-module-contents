@@ -14,6 +14,18 @@ final class Version20261215160000 extends AbstractMigration
         // NULL preserves existing uploads. A non-null usage keeps a new
         // image unavailable until its exact initial generation is bound.
         $schema->getTable('symsvel_content_uploads')->addColumn('preparing_usage','string',['length'=>16,'notnull'=>false]);
+        $schema->getTable('symsvel_content_uploads')->addColumn('variants_required','boolean',['default'=>false]);
+
+        // Exact immutable generation selected by each revision, not a
+        // dynamic lookup of whatever binding becomes current later.
+        foreach ([
+            'symsvel_content_revision_documents'=>'fk_content_revision_gallery_generation',
+            'symsvel_content_revision_covers'=>'fk_content_revision_cover_generation',
+        ] as $name=>$foreignKey) {
+            $relation = $schema->getTable($name);
+            $relation->addColumn('generation_id','string',['length'=>32,'notnull'=>false]);
+            $relation->addForeignKeyConstraint('symsvel_image_generations',['generation_id'],['id'],['onDelete'=>'RESTRICT'],$foreignKey);
+        }
         $table = $schema->createTable('symsvel_content_image_confirmations');
         $table->addColumn('id','string',['length'=>32]);
         $table->addColumn('content_id','string',['length'=>32]);
@@ -52,7 +64,9 @@ final class Version20261215160000 extends AbstractMigration
 
     public function down(Schema $schema): void
     {
-        if ((int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_uploads WHERE preparing_usage IS NOT NULL') > 0
+        if ((int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_uploads WHERE preparing_usage IS NOT NULL OR variants_required = ?', [true], [\Doctrine\DBAL\ParameterType::BOOLEAN]) > 0
+            || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_revision_documents WHERE generation_id IS NOT NULL') > 0
+            || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_revision_covers WHERE generation_id IS NOT NULL') > 0
             || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_confirmations') > 0
             || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_generations') > 0
             || (int)$this->connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_image_deletions') > 0) {
@@ -61,6 +75,15 @@ final class Version20261215160000 extends AbstractMigration
         $schema->dropTable('symsvel_content_image_deletions');
         $schema->dropTable('symsvel_content_image_generations');
         $schema->dropTable('symsvel_content_image_confirmations');
+        foreach ([
+            'symsvel_content_revision_documents'=>'fk_content_revision_gallery_generation',
+            'symsvel_content_revision_covers'=>'fk_content_revision_cover_generation',
+        ] as $name=>$foreignKey) {
+            $relation = $schema->getTable($name);
+            $relation->removeForeignKey($foreignKey);
+            $relation->dropColumn('generation_id');
+        }
         $schema->getTable('symsvel_content_uploads')->dropColumn('preparing_usage');
+        $schema->getTable('symsvel_content_uploads')->dropColumn('variants_required');
     }
 }

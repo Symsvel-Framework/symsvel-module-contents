@@ -65,8 +65,9 @@ final readonly class EditorialDocuments
         $this->connection->insert('symsvel_content_uploads', [
             'id' => $id, 'content_id' => $contentId, 'locale' => $locale,
             'preparing_usage' => $usage?->value,
+            'variants_required' => $usage !== null,
             'created_at' => new \DateTimeImmutable('now', new \DateTimeZone('UTC')),
-        ], ['created_at' => Types::DATETIME_IMMUTABLE]);
+        ], ['created_at' => Types::DATETIME_IMMUTABLE,'variants_required'=>Types::BOOLEAN]);
 
         // No blind deletion on failure. The exclusive folder identifies the
         // attempt even if the worker dies before recording the document ID.

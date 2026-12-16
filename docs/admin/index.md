@@ -222,3 +222,6 @@ EN: a new preparing image import becomes available only after its initial genera
 
 FR : l'API dédiée permet les imports raster avec avertissement, confirmation et annulation via les droits éditoriaux existants. Un refus définitif nettoie l'original préparatoire ; une interruption ambiguë conserve les preuves. Le BO et les projections publiques restent à raccorder avant mise en production.
 EN: dedicated API supports raster imports with warning, confirmation and cancellation through existing editorial permissions. Definitive refusal cleans preparing original; ambiguous interruption preserves evidence. BO and public projections remain to wire before production.
+
+FR : les nouveaux imports gérés exigent la génération correspondant au rôle galerie/couverture. Les références des révisions officielles restent protégées ; les anciens médias restent utilisables. Le BO devra préparer le rôle avant sélection.
+EN: new managed imports require the generation matching their gallery/cover role. Official revision references remain protected; legacy media remain usable. BO must prepare the role before selection.
