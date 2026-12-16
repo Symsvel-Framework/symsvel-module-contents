@@ -2,6 +2,7 @@ export default {
   "loading": "Chargement du contenu…",
   "unavailable": "Ce contenu est indisponible.",
   "retry": "Réessayer",
+  "gallery": "Galerie",
   "attachments": "Pièces jointes",
   "parentSection": "Rubrique parente",
   "subsections": "Sous-rubriques",

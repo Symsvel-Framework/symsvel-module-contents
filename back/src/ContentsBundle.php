@@ -15,6 +15,7 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 use SymSvel\Module\Contents\Controller\ContentsDocumentsController;
 use SymSvel\Module\Contents\Controller\PublicContentsController;
 use SymSvel\Module\Contents\Publication\ContentExposure;
+use SymSvel\Module\Contents\Publication\EditorialPublicImages;
 use SymSvel\Module\Contents\Publication\EditorialImageDestinations;
 use SymSvel\Module\Contents\Publication\EditorialImageProjectionJournal;
 use SymSvel\Module\Contents\Publication\EditorialImagePublication;
@@ -75,6 +76,7 @@ final class ContentsBundle extends AbstractBundle
         $builder->register(EditorialSettingWriteParticipant::class)->setAutowired(true)
             ->setArgument('$publication',new ServiceClosureArgument(new Reference(EditorialImagePublication::class)))
             ->setArgument('$settings',new ServiceClosureArgument(new Reference(SettingManager::class)));
+        $builder->register(EditorialPublicImages::class)->setAutowired(true);
         $builder->register(PublicContentsController::class)->setAutowired(true)->addTag('controller.service_arguments');
         $builder->register(ContentsPermissionProvider::class)->addTag('symsvel.acls.permission_provider');
         // Explicitly disabled until Languages/Settings and maintenance are

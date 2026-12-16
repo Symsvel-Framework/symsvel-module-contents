@@ -45,6 +45,7 @@ use SymSvel\Module\Contents\Controller\BoContentsController;
 use SymSvel\Module\Contents\Declaration\ContentCatalogue;
 use SymSvel\Module\Contents\Editorial\EditorialHtml;
 use SymSvel\Module\Contents\Publication\ContentExposure;
+use SymSvel\Module\Contents\Publication\EditorialPublicImages;
 use SymSvel\Module\Contents\Publication\EditorialImageDestinations;
 use SymSvel\Module\Contents\Publication\EditorialImageProjectionJournal;
 use SymSvel\Module\Contents\Publication\EditorialImageProjectionRecovery;
@@ -106,6 +107,82 @@ final class BoContentsControllerTest extends TestCase
     {
         if (isset($this->languageDb)) $this->languageDb->close();
         if (isset($this->connection)) DatabaseFixture::close($this->connection);
+    }
+
+    public function testNativeBundlePublicationGraphCompilesAndSetupNeedsNoWorker(): void
+    {
+        $root=sys_get_temp_dir().'/symsvel-contents-di-'.bin2hex(random_bytes(12));
+        mkdir($root,0700);
+        foreach (['system','private','public'] as $directory) mkdir($root.'/'.$directory,0700);
+        try {
+            [, , ,$em,$doctrineRegistry,$registry]=$this->services($this->connection);
+            $builder=new \Symfony\Component\DependencyInjection\ContainerBuilder();
+            $configurator=(new \ReflectionClass(\Symfony\Component\DependencyInjection\Loader\Configurator\ContainerConfigurator::class))->newInstanceWithoutConstructor();
+            foreach ([new \SymSvel\Module\Settings\SettingsBundle(),new \SymSvel\Module\Languages\LanguagesBundle(),
+                new \SymSvel\Module\Documents\DocumentsBundle(),new \SymSvel\Module\Contents\ContentsBundle()] as $bundle) {
+                $bundle->loadExtension([],$configurator,$builder);
+            }
+            // Verify real default wiring before enabling only the isolated test.
+            self::assertNull($builder->getDefinition(BoContentsController::class)->getArgument('$publication'));
+            self::assertFalse($builder->getDefinition(EditorialLanguageWriteParticipant::class)->hasTag('symsvel.languages.write_participant'));
+            self::assertFalse($builder->getDefinition(EditorialSettingWriteParticipant::class)->hasTag('symsvel.settings.write_participant'));
+            $builder->getDefinition(BoContentsController::class)->setArgument('$publication',
+                new \Symfony\Component\DependencyInjection\Reference(EditorialImagePublication::class))->setPublic(true);
+            $builder->getDefinition(EditorialLanguageWriteParticipant::class)->addTag('symsvel.languages.write_participant');
+            $builder->getDefinition(EditorialSettingWriteParticipant::class)->addTag('symsvel.settings.write_participant');
+
+            // Real module graph with the host's fixture connection, ORM,
+            // ACL and already qualified setting-provider registry. Exclude
+            // unrelated controllers/commands; this is not a full Back kernel.
+            $keep=[
+                ContentRepository::class,EditorialHtml::class,EditorialDocuments::class,ContentCatalogue::class,ContentExposure::class,
+                EditorialImageDestinations::class,EditorialImageProjectionJournal::class,EditorialPublicationLock::class,
+                EditorialImagePublication::class,EditorialLanguageWriteParticipant::class,EditorialSettingWriteParticipant::class,
+                BoContentsController::class,PublicContentsController::class,EditorialPublicImages::class,
+                DocumentRepository::class,ImageGenerationRepository::class,ImagePublicProjectionRepository::class,
+                ImagePublicProjectionService::class,DocumentService::class,LocalStorageOperator::class,StorageUrlResolver::class,
+                DocumentRecovery::class,ImageGenerationService::class,ImageGenerationWriter::class,ImageWorkerClient::class,
+                \SymSvel\Module\Documents\Storage\StoragePathResolver::class,\SymSvel\Module\Documents\Upload\UploadPreparer::class,
+                SettingRepository::class,SettingManager::class,SettingSecretCipher::class,LanguageCatalog::class,
+            ];
+            foreach (array_keys($builder->getDefinitions()) as $serviceId) {
+                if ($serviceId!=='service_container' && !in_array($serviceId,$keep,true)) $builder->removeDefinition($serviceId);
+            }
+            foreach ([
+                Connection::class=>$this->connection,\Doctrine\ORM\EntityManagerInterface::class=>$em,
+                ManagerRegistry::class=>$doctrineRegistry,SettingRegistry::class=>$registry,
+                BoAccessGate::class=>$this->gate,\Psr\Log\LoggerInterface::class=>new NullLogger(),
+            ] as $serviceId=>$instance) {
+                $builder->register($serviceId)->setSynthetic(true)->setPublic(true);
+                $builder->set($serviceId,$instance);
+            }
+            $builder->setParameter('kernel.secret','fixture-secret');
+            $builder->getDefinition(LocalStorageOperator::class)->setArgument('$root',$root);
+            $builder->getDefinition(EditorialPublicationLock::class)->setArgument('$storageRoot',$root);
+            $builder->getDefinition(StorageUrlResolver::class)->setArgument('$publicBaseUrl','https://cdn.example.test/media')
+                ->setArgument('$backendOrigin','');
+            // Invalid limits would reject worker construction; setup and
+            // empty eligibility edits must not resolve this lazy service.
+            $builder->getDefinition(ImageWorkerClient::class)->setArguments([$root,[]]);
+            foreach ([SettingManager::class,LanguageCatalog::class,PublicContentsController::class,EditorialImageProjectionJournal::class] as $serviceId) {
+                $builder->getDefinition($serviceId)->setPublic(true);
+            }
+            $builder->compile();
+            $languages=$builder->get(LanguageCatalog::class);
+            $settings=$builder->get(SettingManager::class);
+            $languages->initializePrimary('fr');
+            self::assertSame(['fr'],array_column($languages->publicLanguages(),'iso_code'));
+            $languages->update('en',true,false);
+            $settings->set('languages.multilingual','1');
+            $settings->flush();
+            self::assertSame(['en','fr'],array_column($languages->publicLanguages(),'iso_code'));
+            $builder->get(EditorialImageProjectionJournal::class)->assertMaintenanceConsistent();
+            self::assertInstanceOf(BoContentsController::class,$builder->get(BoContentsController::class));
+            self::assertSame(404,$builder->get(PublicContentsController::class)->identity('front','fr',str_repeat('a',32))->getStatusCode());
+            self::assertSame([],glob($root.'/public/*'));
+        } finally {
+            (new \Symfony\Component\Filesystem\Filesystem())->remove($root);
+        }
     }
 
     public function testAuthorizationLanguageAndSanitizedPublication(): void
@@ -735,6 +812,10 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame('reserved',$journal->find($projectionId)['state']);
             $refuseMaintenance();
             self::assertSame([],glob($root.'/public/*'));
+            $publicApi=new PublicContentsController($this->exposure,
+                new EditorialPublicImages($this->connection,new StorageUrlResolver('https://cdn.example.test/media')));
+            $pendingPage=$body($publicApi->identity('front','fr',$id))['data'];
+            self::assertSame([], $pendingPage['attachments'][0]['variants']);
             $this->connection->transactional(fn () => $journal->claimInTransaction($projectionId));
             try {
                 $this->connection->transactional(fn () => $journal->claimInTransaction($projectionId));
@@ -780,6 +861,9 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame(3,$cover[0]['revision']);
             self::assertSame('cover',$cover[0]['usage']);
             self::assertSame(['cover'=>'cover'],$cover[0]['slots']);
+            $coverDownloads=new ContentsDocumentsController($this->gate,$editorial,$this->exposure,
+                new DocumentResponseFactory($service),$this->languages,new NullLogger());
+            self::assertSame(404,$coverDownloads->publishedCover('app','fr',$id,3,$upload)->getStatusCode());
             self::assertNotSame($intent,$cover[0]['generationId']);
             $reconcile('app');
             self::assertSame([],$journal->destinations($projectionId));
@@ -851,6 +935,14 @@ final class BoContentsControllerTest extends TestCase
             self::assertCount(4,$published);
             self::assertSame(['ready'],array_values(array_unique(array_column($published,'state'))));
             $modalId = array_column($published,'id','slot')['modal'];
+            $publicPage=$body($publicApi->identity('app','fr',$id))['data'];
+            $publicVariants=$publicPage['attachments'][0]['variants'];
+            self::assertCount(4,$publicVariants);
+            self::assertSame('https://cdn.example.test/media/'.$native->find($modalId)->document->storageKey,$publicVariants['modal']);
+            self::assertSame(404,$publicApi->identity('app','en',$id)->getStatusCode());
+            $downloads=new ContentsDocumentsController($this->gate,$editorial,$this->exposure,
+                new DocumentResponseFactory($service),$this->languages,new NullLogger());
+            self::assertSame(404,$downloads->published('app','fr',$id,6,$upload)->getStatusCode());
             self::assertTrue($native->find($modalId)->reencodedOriginal);
             self::assertNotSame($editorial->ownedDocument($id,'fr',$upload)->id,$modalId);
             self::assertCount(4,glob($root.'/public/image-projections/*'));
@@ -866,7 +958,9 @@ final class BoContentsControllerTest extends TestCase
             // No manual reconciliation after either native write.
             self::assertSame($published,$journal->attemptsForContent($id));
             self::assertCount(2,$journal->destinations($modalId));
+            self::assertSame($publicVariants,$body($publicApi->identity('app','en',$id))['data']['attachments'][0]['variants']);
             $this->languages->update('en',false,true);
+            self::assertSame(404,$publicApi->identity('app','en',$id)->getStatusCode());
             self::assertCount(1,$journal->destinations($modalId));
             self::assertSame($published,$journal->attemptsForContent($id));
             self::assertCount(4,glob($root.'/public/image-projections/*'));
@@ -1325,7 +1419,7 @@ final class BoContentsControllerTest extends TestCase
         $em->flush();
         $settings = new SettingManager($registry, new SettingRepository($doctrineRegistry), $em,
             new SettingSecretCipher('test-secret'),$settingParticipants);
-        return [new LanguageCatalog($connection, $settings,$languageParticipants), $settings, $connection];
+        return [new LanguageCatalog($connection, $settings,$languageParticipants), $settings, $connection,$em,$doctrineRegistry,$registry];
     }
 
 

@@ -15,6 +15,7 @@ use SymSvel\Module\Contents\Editorial\EditorialDocuments;
 use SymSvel\Module\Contents\Publication\ContentExposure;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Documents\DocumentCreationException;
+use SymSvel\Module\Documents\Image\ImageUsage;
 use SymSvel\Module\Documents\Http\DocumentResponseFactory;
 use SymSvel\Module\Languages\Service\LanguageCatalog;
 
@@ -93,7 +94,8 @@ final readonly class ContentsDocumentsController
         // does not retain access after a new publication or visibility change.
         $page = $this->exposure->byId($scope,$locale,$id);
         if ($page === null || $page['revision'] !== $revision
-            || !in_array($upload,array_column($page['attachments'],'id'),true)) {
+            || !in_array($upload,array_column($page['attachments'],'id'),true)
+            || $this->exposure->usesImageGeneration($page,$upload,ImageUsage::Gallery)) {
             return self::fail(404);
         }
         $document = $this->documents->ownedDocument($id,$locale,$upload);
@@ -113,7 +115,8 @@ final readonly class ContentsDocumentsController
     public function publishedCover(string $scope,string $locale,string $id,int $revision,string $upload): Response
     {
         $page = $this->exposure->byId($scope,$locale,$id);
-        if ($page === null || $page['revision'] !== $revision || ($page['cover']['id'] ?? null) !== $upload) {
+        if ($page === null || $page['revision'] !== $revision || ($page['cover']['id'] ?? null) !== $upload
+            || $this->exposure->usesImageGeneration($page,$upload,ImageUsage::Cover)) {
             return self::fail(404);
         }
         $document = $this->documents->ownedDocument($id,$locale,$upload);

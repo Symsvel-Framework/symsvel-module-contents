@@ -2,6 +2,7 @@ export default {
   "loading": "Loading content…",
   "unavailable": "This content is unavailable.",
   "retry": "Try again",
+  "gallery": "Gallery",
   "attachments": "Attachments",
   "parentSection": "Parent section",
   "subsections": "Subsections",
