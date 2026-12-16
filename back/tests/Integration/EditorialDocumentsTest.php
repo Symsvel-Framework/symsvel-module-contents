@@ -251,7 +251,7 @@ final class EditorialDocumentsTest extends TestCase
         self::assertFalse($inventory[$cover]);
         self::assertFalse($inventory[$gallery]);
         self::assertFalse($this->editorial->purgeImage($other,'fr',$unused));
-        self::assertFalse($this->editorial->purgeImage($id,'en',$unused));
+        self::assertEquals($original,$this->editorial->ownedDocument($id,'en',$unused));
         foreach ([$cover,$gallery] as $protected) {
             try {
                 $this->editorial->purgeImage($id,'fr',$protected);
@@ -261,7 +261,7 @@ final class EditorialDocumentsTest extends TestCase
                 self::assertNotNull($this->editorial->ownedDocument($id,'fr',$protected));
             }
         }
-        self::assertTrue($this->editorial->purgeImage($id,'fr',$unused));
+        self::assertTrue($this->editorial->purgeImage($id,'en',$unused));
         self::assertNull($this->editorial->inspect($unused));
         self::assertNull($this->documents->find($original->id));
         self::assertFileDoesNotExist($this->root.'/private/'.$original->storageKey);
@@ -332,7 +332,7 @@ final class EditorialDocumentsTest extends TestCase
         $documentId = $record['reservation']['document_id'];
         self::assertSame(DocumentVisibility::PRIVATE, $this->documents->find($documentId)->visibility);
         self::assertSame([], $this->contents->attachmentIds($id, 'fr', 1));
-        foreach ([[$other,'fr'],[$id,'en']] as [$owner,$locale]) {
+        foreach ([[$other,'fr']] as [$owner,$locale]) {
             try {
                 $this->contents->saveDraft($owner,$locale,0,'Wrong','Body',attachments:[$upload]);
                 self::fail('Cross-owner attachment');
@@ -340,6 +340,8 @@ final class EditorialDocumentsTest extends TestCase
                 self::assertSame(0,$this->contents->state($owner,$locale)['generation']);
             }
         }
+        self::assertSame(1,$this->contents->saveDraft($id,'en',0,'English','Body',attachments:[$upload]));
+        self::assertSame([$upload],$this->contents->attachmentIds($id,'en',1));
         self::assertSame(1,$this->contents->saveDraft($id,'fr',0,'First','Body',attachments:[$upload]));
         $this->contents->publish($id,'fr',1,1);
         self::assertSame(3,$this->contents->saveDraft($id,'fr',2,'Second','Body'));
@@ -352,6 +354,46 @@ final class EditorialDocumentsTest extends TestCase
             self::fail('Referenced document must not be deleted');
         } catch (DocumentDeletionException) {
             self::assertNotNull($this->documents->find($documentId));
+        }
+    }
+
+    public function testTranslationSharesMediaAndKeepsIndependentSelectionsAndAlternatives(): void
+    {
+        $id = $this->page();
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/l8AAAAASUVORK5CYII=',true);
+        $make = function (string $locale,string $name) use ($id,$png): string {
+            $path = tempnam($this->root,'image-');
+            file_put_contents($path,$png);
+            return $this->editorial->upload($id,$locale,new UploadedFile($path,$name,'image/png',UPLOAD_ERR_OK,true));
+        };
+        $frCover=$make('fr','fr.png'); $first=$make('fr','one.png'); $second=$make('fr','two.png');
+        $this->contents->saveAndPublish($id,'fr',0,'FR','Body',attachments:[$first,$second],cover:$frCover,
+            imageMetadata:[['id'=>$first,'name'=>'One.png','alt'=>'Une photo']]);
+        try {
+            $this->contents->createTranslationDraft($id,'en','EN','Body','','',null,false,'fr',['locale'=>'fr','revision'=>9]);
+            self::fail('Stale source revision must be refused.');
+        } catch (\DomainException) {}
+        $this->contents->createTranslationDraft($id,'en','EN','Body','','',null,false,'fr',['locale'=>'fr','revision'=>1]);
+        self::assertSame($frCover,$this->contents->coverId($id,'en',1));
+        self::assertSame([$first,$second],$this->contents->attachmentIds($id,'en',1));
+        self::assertSame('',$this->contents->attachments($id,'en',1)[0]['alt']);
+        self::assertSame('Une photo',$this->contents->attachments($id,'fr',1)[0]['alt']);
+        self::assertEquals($this->editorial->ownedDocument($id,'fr',$first),$this->editorial->ownedDocument($id,'en',$first));
+        $enCover=$make('en','en.png'); $extra=$make('en','extra.png');
+        $this->contents->saveAndPublish($id,'en',1,'EN','Body',attachments:[$second,$first,$extra],cover:$enCover,
+            imageMetadata:[['id'=>$first,'name'=>'One.png','alt'=>'A photo']]);
+        self::assertSame([$first,$second],$this->contents->attachmentIds($id,'fr',1));
+        self::assertSame([$second,$first,$extra],$this->contents->attachmentIds($id,'en',2));
+        self::assertSame($frCover,$this->contents->coverId($id,'fr',1));
+        self::assertSame($enCover,$this->contents->coverId($id,'en',2));
+        self::assertSame('A photo',$this->contents->attachments($id,'en',2)[1]['alt']);
+        self::assertCount(5,$this->editorial->available($id,'fr'));
+        self::assertCount(5,$this->editorial->available($id,'en'));
+        try {
+            $this->editorial->purgeImage($id,'fr',$extra);
+            self::fail('A reference in EN protects the shared file.');
+        } catch (\DomainException $error) {
+            self::assertSame('contents.documents.referenced',$error->getMessage());
         }
     }
 

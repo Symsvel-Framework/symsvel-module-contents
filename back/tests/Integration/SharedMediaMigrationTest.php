@@ -1,0 +1,69 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SymSvel\Module\Contents\Tests\Integration;
+
+use DoctrineMigrations\Version20261216110000;
+use PHPUnit\Framework\TestCase;
+use Psr\Log\NullLogger;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
+use SymSvel\Module\Contents\Editorial\EditorialDocuments;
+use SymSvel\Module\Contents\Persistence\ContentRepository;
+use SymSvel\Module\Documents\DocumentService;
+use SymSvel\Module\Documents\Persistence\DocumentRepository;
+use SymSvel\Module\Documents\Recovery\DocumentRecovery;
+use SymSvel\Module\Documents\Storage\LocalStorageOperator;
+use SymSvel\Module\Documents\Storage\StorageUrlResolver;
+
+final class SharedMediaMigrationTest extends TestCase
+{
+    public function testUpgradeOfPopulatedSchemaRetainsFilesAndAllowsCrossLocaleReferences(): void
+    {
+        $connection = DatabaseFixture::connect();
+        $root = sys_get_temp_dir().'/symsvel-media-migration-'.bin2hex(random_bytes(12));
+        mkdir($root,0700);
+        try {
+            DatabaseFixture::migrate($connection,false);
+            $contents = new ContentRepository($connection);
+            $storage = new LocalStorageOperator($root);
+            $native = new DocumentRepository($connection);
+            $documents = new EditorialDocuments($connection,$contents,
+                new DocumentService($native,$storage,new StorageUrlResolver('https://cdn.example.test')),
+                new DocumentRecovery($native,$storage));
+            $id = $contents->create('page');
+            $contents->addLocale($id,'fr','source');
+            $path = $root.'/source.png';
+            file_put_contents($path,base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/l8AAAAASUVORK5CYII=',true));
+            $upload = $documents->upload($id,'fr',new UploadedFile($path,'source.png','image/png',UPLOAD_ERR_OK,true));
+            $contents->saveAndPublish($id,'fr',0,'Source','Body',cover:$upload);
+            $before = $documents->ownedDocument($id,'fr',$upload);
+            self::assertNotNull($before);
+
+            // Exercise the real DBAL schema diff on the existing populated
+            // database, not just creation from a final in-memory schema.
+            $manager = $connection->createSchemaManager();
+            $from = $manager->introspectSchema();
+            $to = clone $from;
+            $migration = new Version20261216110000($connection,new NullLogger());
+            $migration->up($to);
+            $diff = $manager->createComparator()->compareSchemas($from,$to);
+            foreach ($connection->getDatabasePlatform()->getAlterSchemaSQL($diff) as $sql) {
+                $connection->executeStatement($sql);
+            }
+
+            self::assertSame($upload,$contents->coverId($id,'fr',1));
+            $contents->createTranslationDraft($id,'en','Translation','Body','','',null,false,'fr');
+            self::assertSame($upload,$contents->coverId($id,'en',1));
+            self::assertEquals($before,$documents->ownedDocument($id,'en',$upload));
+            self::assertSame(1,(int)$connection->fetchOne('SELECT COUNT(*) FROM symsvel_content_uploads'));
+            self::assertFileExists($root.'/private/'.$before->storageKey);
+        } finally {
+            DatabaseFixture::close($connection);
+            foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root,\FilesystemIterator::SKIP_DOTS),\RecursiveIteratorIterator::CHILD_FIRST) as $entry) {
+                $entry->isDir() ? rmdir($entry->getPathname()) : unlink($entry->getPathname());
+            }
+            rmdir($root);
+        }
+    }
+}

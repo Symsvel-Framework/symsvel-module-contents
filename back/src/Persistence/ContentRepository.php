@@ -533,16 +533,47 @@ final class ContentRepository
     }
 
     /** The generated URL is reserved with the first revision, never changed on later edits. */
-    public function createTranslationDraft(string $id,string $locale,string $title,string $body,string $seoTitle,string $seoDescription,?array $faqItems,bool $directPublish = false): array
+    public function createTranslationDraft(string $id,string $locale,string $title,string $body,string $seoTitle,string $seoDescription,?array $faqItems,bool $directPublish = false,?string $preferredSourceLocale = null,?array $expectedMediaSource = null): array
     {
         self::identity($id,$locale);
         self::text($title,255,true);
-        return $this->connection->transactional(function () use ($id,$locale,$title,$body,$seoTitle,$seoDescription,$faqItems,$directPublish): array {
+        return $this->connection->transactional(function () use ($id,$locale,$title,$body,$seoTitle,$seoDescription,$faqItems,$directPublish,$preferredSourceLocale,$expectedMediaSource): array {
             $entry = $this->find($id);
             if ($entry === null) throw new \DomainException('contents.locale.not_found');
             if (($entry['kind'] === 'faq') !== ($faqItems !== null)) throw new \InvalidArgumentException('contents.faq.invalid');
+            // Prefer the initial (site primary) language, then the first
+            // existing editorial locale with a revision. No live inheritance.
+            $source = null;
+            foreach ($this->locales($id) as $candidate) {
+                if ($candidate['locale'] === $locale || ($candidate['draft_revision'] ?? $candidate['published_revision']) === null) continue;
+                $source ??= $candidate['locale'];
+                if ($candidate['locale'] === $preferredSourceLocale) {
+                    $source = $candidate['locale'];
+                    break;
+                }
+            }
+            $attachments = [];
+            $cover = null;
+            $metadata = [];
+            $sourceRevision = null;
+            if ($source !== null) {
+                $this->lockEditorialRows($id,$source);
+                $state = $this->state($id,$source)['state'];
+                $sourceRevision = $state->draftRevision ?? $state->publishedRevision;
+                if ($sourceRevision === null) throw new \DomainException('contents.revision.conflict');
+                $attachments = $this->attachmentIds($id,$source,$sourceRevision);
+                $cover = $this->coverId($id,$source,$sourceRevision);
+                // Keep editorial display names as starting values. Never
+                // publish an untranslated alternative in another language.
+                $metadata = array_map(static fn (array $item): array => array_replace($item,['alt'=>'']),
+                    $this->imageMetadata($id,$source,$sourceRevision));
+            }
+            if ($expectedMediaSource !== null && ($expectedMediaSource['locale'] !== $source
+                || $expectedMediaSource['revision'] !== $sourceRevision)) {
+                throw new \DomainException('contents.revision.conflict');
+            }
             $slug = $this->reserveGeneratedSlug($id,$locale,$title);
-            $generation = $this->saveDraft($id,$locale,0,$title,$body,$seoTitle,$seoDescription,$faqItems);
+            $generation = $this->saveDraft($id,$locale,0,$title,$body,$seoTitle,$seoDescription,$faqItems,$attachments,$cover,$metadata);
             if ($directPublish) {
                 $published = $this->publish($id,$locale,$generation,$generation);
                 return ['locale'=>$locale,'slug'=>$slug,'generation'=>$published,'draft_revision'=>null,'published_revision'=>$generation];
@@ -645,9 +676,9 @@ final class ContentRepository
                 $rows = $this->connection->fetchAllAssociative(
                     'SELECT u.id, d.original_name, d.mime_type FROM symsvel_content_uploads u
                      JOIN symsvel_documents d ON d.id = u.document_id
-                     WHERE u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ? AND u.preparing_usage IS NULL
+                     WHERE u.content_id = ? AND d.visibility = ? AND d.state = ? AND u.preparing_usage IS NULL
                      AND u.id IN ('.implode(',', array_fill(0, max(1, count($mediaIds)), '?')).')',
-                    [$id, $locale, 'private', 'ready', ...($mediaIds === [] ? [''] : $mediaIds)],
+                    [$id, 'private', 'ready', ...($mediaIds === [] ? [''] : $mediaIds)],
                 );
                 ImageMetadata::assertSelection($metadata, $rows, self::COVER_TYPES);
             }
@@ -710,7 +741,7 @@ final class ContentRepository
         $row = $this->connection->fetchAssociative(
             'SELECT u.id, d.original_name, d.mime_type, d.size
              FROM symsvel_content_revision_covers r
-             JOIN symsvel_content_uploads u ON u.id = r.upload_id AND u.content_id = r.content_id AND u.locale = r.locale
+             JOIN symsvel_content_uploads u ON u.id = r.upload_id AND u.content_id = r.content_id
              JOIN symsvel_documents d ON d.id = u.document_id
              WHERE r.content_id = ? AND r.locale = ? AND r.revision = ? AND d.visibility = ? AND d.state = ? AND u.preparing_usage IS NULL',
             [$id, $locale, $revision, 'private', 'ready'],
@@ -754,8 +785,8 @@ final class ContentRepository
              LEFT JOIN symsvel_content_image_generations b ON b.upload_id = u.id AND b.image_usage = ?
              LEFT JOIN symsvel_image_generations g ON g.id = b.generation_id AND g.original_id = d.id
                  AND g.original_sha256 = d.sha256 AND g.image_usage = b.image_usage AND g.state = ?
-             WHERE u.id = ? AND u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ? AND u.preparing_usage IS NULL',
-            [$usage,'ready',$upload,$id,$locale,'private','ready'],
+             WHERE u.id = ? AND u.content_id = ? AND d.visibility = ? AND d.state = ? AND u.preparing_usage IS NULL',
+            [$usage,'ready',$upload,$id,'private','ready'],
         );
         if ($row === false || ($row['bound_id'] !== null && $row['ready_id'] === null)) {
             throw new \InvalidArgumentException('contents.documents.invalid');
@@ -802,7 +833,7 @@ final class ContentRepository
         $rows = $this->connection->fetchAllAssociative(
             'SELECT u.id, d.original_name, d.mime_type, d.size
              FROM symsvel_content_revision_documents r
-             JOIN symsvel_content_uploads u ON u.id = r.upload_id AND u.content_id = r.content_id AND u.locale = r.locale
+             JOIN symsvel_content_uploads u ON u.id = r.upload_id AND u.content_id = r.content_id
              JOIN symsvel_documents d ON d.id = u.document_id
              WHERE r.content_id = ? AND r.locale = ? AND r.revision = ? AND d.visibility = ? AND d.state = ? AND u.preparing_usage IS NULL
              AND NOT EXISTS (SELECT 1 FROM symsvel_content_revision_covers cv WHERE cv.content_id=r.content_id AND cv.locale=r.locale AND cv.revision=r.revision AND cv.upload_id=r.upload_id)

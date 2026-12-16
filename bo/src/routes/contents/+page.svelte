@@ -38,6 +38,7 @@
   const newIdentity = $derived(detail!==null&&detail.id==='');
   const pendingLocale = $derived(current!==null&&current.slug==='');
   let saved = $state<Revision | null>(null);
+  let mediaSource = $state<{locale:string;revision:number}|null>(null);
   let historyOpen = $state(false);
   let historyRows = $state<OfficialVersion[]>([]);
   let disableRevisionOpen = $state(false);
@@ -134,7 +135,7 @@
   let error = $state('');
   let notice = $state(false);
   const t = $derived((key: string) => label($uiLanguage, key));
-  const dirty = $derived(context.canEdit && current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? [])) || JSON.stringify(imageMetadata)!==JSON.stringify(savedImageMetadata) || coverId !== (saved?revisionMedia(saved).coverId:null) || JSON.stringify(attached.map(item=>item.id)) !== JSON.stringify((saved?revisionMedia(saved).attachments:[]).map(item=>item.id))));
+  const dirty = $derived(context.canEdit && current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? [])) || (!pendingLocale && (JSON.stringify(imageMetadata)!==JSON.stringify(savedImageMetadata) || coverId !== (saved?revisionMedia(saved).coverId:null) || JSON.stringify(attached.map(item=>item.id)) !== JSON.stringify((saved?revisionMedia(saved).attachments:[]).map(item=>item.id))))));
   const canChangeRevision = $derived(!moving && context.canEdit && context.canPublish && (newIdentity || (!dirty && typeof detail?.revision_generation === 'number')));
 
   async function run(operation: () => Promise<void>): Promise<void> {
@@ -240,11 +241,28 @@
   }
   async function selectLocale(row: LocaleRow|null) {
     // Clear the previous locale before awaiting: a failed load must not expose stale editable state.
-    current = null; saved = null; historyOpen=false; historyRows = []; disableRevisionOpen=false; inspected = null; restorePending = false; unpublishPending = false; faqItems = []; attached=[]; coverId=null; cover=null; available=[]; documentCursor=null; previewDocument=null; purgeItem=null; closeImageMetadata();
+    current = null; saved = null; mediaSource=null; historyOpen=false; historyRows = []; disableRevisionOpen=false; inspected = null; restorePending = false; unpublishPending = false; faqItems = []; attached=[]; coverId=null; cover=null; available=[]; documentCursor=null; previewDocument=null; purgeItem=null; closeImageMetadata();
     form = { title:'', body:'', seo_title:'', seo_description:'' };
     followSeoTitle=true;
     if(!row){
-      if(detail&&editLocale&&context.canEdit)current={locale:editLocale,slug:'',generation:0,draft_revision:null,published_revision:null};
+
+      if(detail&&editLocale&&context.canEdit){
+        if(detail.id){
+          const primary=context.languages.find(language=>language.primary)?.iso_code;
+          const candidates=detail.locales.filter(item=>item.locale!==editLocale&&(item.draft_revision??item.published_revision)!==null);
+          const source=candidates.find(item=>item.locale===primary)??candidates[0];
+          const revision=source?.draft_revision??source?.published_revision;
+          if(source&&revision!=null){
+            const inherited=(await boApi<{data:Revision}>(`/apibo/contents/${detail.id}/${source.locale}/revisions/${revision}`)).data;
+            const media=revisionMedia(inherited);
+            mediaSource={locale:source.locale,revision};
+            coverId=media.coverId;
+            cover=media.cover?{...media.cover,...(media.cover.alt!==undefined?{alt:''}:{})}:null;
+            attached=media.attachments.map(item=>({...item,...(item.alt!==undefined?{alt:''}:{})}));
+          }
+        }
+        current={locale:editLocale,slug:'',generation:0,draft_revision:null,published_revision:null};
+      }
       return;
     }
     const revision = row.draft_revision ?? row.published_revision;
@@ -338,12 +356,12 @@
   }
   async function loadPreview(item:DocumentItem,signal:AbortSignal) {
     if(!detail||!current)throw new Error('Unavailable');
-    return boApiBlob(documentPath(detail.id,current.locale)+'/'+item.id+'/preview',{maxBytes:maxDocumentBytes,mimeType:item.mimeType},{signal,skipLocales:true});
+    return boApiBlob(documentPath(detail.id,mediaSource?.locale??current.locale)+'/'+item.id+'/preview',{maxBytes:maxDocumentBytes,mimeType:item.mimeType},{signal,skipLocales:true});
   }
   async function downloadDocument(item:DocumentItem) {
     if(!detail||!current)throw new Error('Unavailable');
     const owner=detail.id,locale=current.locale;
-    const blob=await boApiBlob(documentPath(owner,locale)+'/'+item.id+'/download',{maxBytes:maxDocumentBytes,mimeType:'application/octet-stream'},{skipLocales:true});
+    const blob=await boApiBlob(documentPath(owner,mediaSource?.locale??locale)+'/'+item.id+'/download',{maxBytes:maxDocumentBytes,mimeType:'application/octet-stream'},{skipLocales:true});
     if(detail?.id!==owner||current?.locale!==locale||blob.size!==item.size)throw new Error('Unavailable');
     const url=URL.createObjectURL(blob);
     const link=document.createElement('a');
@@ -431,7 +449,7 @@
         editLocale=result.locale;setTranslationLanguage(editLocale);
         await open(result.id);
       }else{
-        await boApi('/apibo/contents/'+detail.id+'/'+current.locale+'/'+endpoint,{method:'POST',body:JSON.stringify(initial)});
+        await boApi('/apibo/contents/'+detail.id+'/'+current.locale+'/'+endpoint,{method:'POST',body:JSON.stringify({...initial,...(mediaSource?{media_source:mediaSource}:{})})});
         await open(detail.id);
       }
       notice=true;return;

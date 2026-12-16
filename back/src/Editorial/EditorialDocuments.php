@@ -76,7 +76,7 @@ final readonly class EditorialDocuments
         return $id;
     }
 
-    /** Scoped ready upload inventory; no storage key or underlying document identity. */
+    /** Article-wide ready inventory; the requested editorial locale must exist. */
     public function available(string $contentId, string $locale, ?string $after = null): array
     {
         $this->contents->state($contentId, $locale);
@@ -88,11 +88,12 @@ final readonly class EditorialDocuments
                 'CASE WHEN EXISTS (SELECT 1 FROM symsvel_content_revision_documents rd WHERE rd.upload_id = u.id)
                     OR EXISTS (SELECT 1 FROM symsvel_content_revision_covers rc WHERE rc.upload_id = u.id)
                     OR EXISTS (SELECT 1 FROM symsvel_content_image_confirmations ic WHERE ic.upload_id = u.id)
+                    OR EXISTS (SELECT 1 FROM symsvel_content_image_generations b JOIN symsvel_content_public_projections p ON p.generation_id = b.generation_id WHERE b.upload_id = u.id)
                     THEN 0 ELSE 1 END AS can_purge')
             ->from('symsvel_content_uploads', 'u')
             ->innerJoin('u', 'symsvel_documents', 'd', 'd.id = u.document_id')
-            ->where('u.content_id = :content AND u.locale = :locale AND d.visibility = :visibility AND d.state = :state AND u.preparing_usage IS NULL')
-            ->setParameters(['content'=>$contentId,'locale'=>$locale,'visibility'=>'private','state'=>'ready'])
+            ->where('u.content_id = :content AND d.visibility = :visibility AND d.state = :state AND u.preparing_usage IS NULL')
+            ->setParameters(['content'=>$contentId,'visibility'=>'private','state'=>'ready'])
             ->orderBy('u.id', 'ASC')->setMaxResults(100);
         if ($after !== null) {
             $query->andWhere('u.id > :after')->setParameter('after', $after);
@@ -120,10 +121,12 @@ final readonly class EditorialDocuments
         self::folder($upload);
         if ($this->contents->isTrashed($contentId)) return null;
         $row = $this->connection->fetchAssociative(
-            'SELECT document_id,preparing_usage FROM symsvel_content_uploads WHERE id = ? AND content_id = ? AND locale = ?',
+            'SELECT u.document_id,u.preparing_usage,u.locale FROM symsvel_content_uploads u
+             WHERE u.id = ? AND u.content_id = ?
+             AND EXISTS (SELECT 1 FROM symsvel_content_locales l WHERE l.content_id = u.content_id AND l.locale = ?)',
             [$upload, $contentId, $locale],
         );
-        if ($row === false || $row['document_id'] === null || (!$includePreparing && $row['preparing_usage'] !== null)) {
+        if ($row === false || $row['document_id'] === null || ($row['preparing_usage'] !== null && (!$includePreparing || $row['locale'] !== $locale))) {
             return null;
         }
         $document = $this->documents->find($row['document_id']);
@@ -181,7 +184,7 @@ final readonly class EditorialDocuments
                 );
                 $this->contents->state($contentId,$locale);
                 $row = $this->reservation($upload);
-                if ($row === null || $row['content_id'] !== $contentId || $row['locale'] !== $locale) return null;
+                if ($row === null || $row['content_id'] !== $contentId) return null;
                 if ($row['deleting_document_id'] !== null) throw new \DomainException('contents.documents.recovery_conflict');
                 $document = $this->ownedOriginal($contentId,$locale,$upload);
                 if ($document === null) return null;
@@ -213,8 +216,8 @@ final readonly class EditorialDocuments
                 }
                 if ($this->connection->executeStatement(
                     'UPDATE symsvel_content_uploads SET deleting_document_id = document_id, document_id = NULL
-                     WHERE id = ? AND content_id = ? AND locale = ? AND document_id = ? AND deleting_document_id IS NULL',
-                    [$upload,$contentId,$locale,$document->id],
+                     WHERE id = ? AND content_id = ? AND document_id = ? AND deleting_document_id IS NULL',
+                    [$upload,$contentId,$document->id],
                 ) !== 1) throw new \DomainException('contents.documents.recovery_conflict');
                 $ids = $generations->requestOriginalDeletionInTransaction($document,$generationIds);
                 foreach ($ids as $position=>$id) {

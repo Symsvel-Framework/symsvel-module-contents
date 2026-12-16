@@ -11,7 +11,7 @@ use SymSvel\Module\Documents\Image\ImagePublicProjectionService;
 use SymSvel\Module\Documents\Persistence\ImageGenerationRepository;
 
 /**
- * @internal Trusted single-locale orchestration. NOT activated in DI/HTTP.
+ * @internal Trusted single-article orchestration. NOT activated in DI/HTTP.
  * Every visibility-affecting mutation (including Languages/Settings and
  * subtree trash) must cooperate with the volume lock before activation.
  */
@@ -28,7 +28,8 @@ final readonly class EditorialImagePublication
     ) {}
 
     /**
-     * Caller supplies only a synchronous metadata mutation of this locale.
+     * Caller supplies only a synchronous metadata mutation of this article.
+     * All its locales are reconciled, including those sharing a generation.
      * Mutation and desired destinations commit together; physical I/O follows
      * outside SQL transactions but inside the same exclusive lock.
      * An I/O exception AFTER commit does not undo the editorial mutation.
@@ -40,13 +41,19 @@ final readonly class EditorialImagePublication
             $this->assertIndependent();
             $result = $this->connection->transactional(function () use ($contentId,$locale,$mutation): mixed {
                 $result = $mutation();
-                foreach (['app','front'] as $scope) {
-                    $this->journal->reconcileInTransaction($scope,$locale,$contentId);
+                $locales = $this->connection->fetchFirstColumn(
+                    'SELECT locale FROM symsvel_content_locales WHERE content_id = ? ORDER BY locale',[$contentId],
+                );
+                if (!in_array($locale,$locales,true)) throw new \DomainException('contents.locale.not_found');
+                foreach ($locales as $destinationLocale) {
+                    foreach (['app','front'] as $scope) {
+                        $this->journal->reconcileInTransaction($scope,$destinationLocale,$contentId);
+                    }
                 }
                 return $result;
             });
             $this->assertIndependent();
-            $this->complete($contentId,$locale);
+            $this->complete($contentId);
             return $result;
         });
     }
@@ -56,9 +63,9 @@ final readonly class EditorialImagePublication
         $this->mutateAndSynchronize($contentId,$locale,static fn () => null);
     }
 
-    private function complete(string $contentId,string $locale): void
+    private function complete(string $contentId): void
     {
-        $attempts = $this->journal->attemptsForLocale($contentId,$locale);
+        $attempts = $this->journal->attemptsForContent($contentId);
         // Withdraw obsolete ready files before creating new public files.
         // Never replay an interrupted native operation in the normal path.
         foreach ($attempts as $attempt) {
@@ -73,7 +80,7 @@ final readonly class EditorialImagePublication
             }
         }
 
-        $attempts = $this->journal->attemptsForLocale($contentId,$locale);
+        $attempts = $this->journal->attemptsForContent($contentId);
         foreach ($attempts as $attempt) {
             if (!in_array($attempt['state'],['reserved','ready'],true)
                 || $this->journal->destinations($attempt['id']) === []) {

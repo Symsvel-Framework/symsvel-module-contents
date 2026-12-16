@@ -766,24 +766,36 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame('released',(new EditorialPublicationLock($root))->run(static fn () => 'released'));
 
             $publication->synchronize($id,'fr');
-            self::assertSame([],$journal->attemptsForLocale($id,'fr'));
+            self::assertSame([],$journal->attemptsForContent($id));
             $next = $publication->mutateAndSynchronize($id,'fr',fn () =>
                 $this->repository->saveAndPublish($id,'fr',5,'Gallery','<p>Text</p>',attachments:[$upload],cover:null));
             self::assertSame(7,$next);
-            $published = $journal->attemptsForLocale($id,'fr');
+            $published = $journal->attemptsForContent($id);
             self::assertCount(4,$published);
             self::assertSame(['ready'],array_values(array_unique(array_column($published,'state'))));
             $modalId = array_column($published,'id','slot')['modal'];
             self::assertTrue($native->find($modalId)->reencodedOriginal);
             self::assertNotSame($editorial->ownedDocument($id,'fr',$upload)->id,$modalId);
             self::assertCount(4,glob($root.'/public/image-projections/*'));
-            $publication->mutateAndSynchronize($id,'fr',fn () => $this->exposure->change($id,'front','public',2));
-            self::assertSame($published,$journal->attemptsForLocale($id,'fr'));
-            self::assertCount(2,$journal->destinations($modalId));
-            $publication->mutateAndSynchronize($id,'fr',fn () => $this->exposure->change($id,'app','hidden',1));
+            $this->repository->saveAndPublish($id,'en',0,'English','Body',attachments:[$upload]);
+            // EN is not public until the language catalogue allows it.
+            $publication->synchronize($id,'fr');
+            self::assertSame($published,$journal->attemptsForContent($id));
             self::assertCount(1,$journal->destinations($modalId));
+            $this->languages->update('en',true,false);
+            $this->settings->set('languages.multilingual','1');
+            $this->settings->flush();
+            $publication->synchronize($id,'en');
+            self::assertSame($published,$journal->attemptsForContent($id));
+            self::assertCount(2,$journal->destinations($modalId));
+            $publication->mutateAndSynchronize($id,'fr',fn () => $this->exposure->change($id,'front','public',2));
+            self::assertSame($published,$journal->attemptsForContent($id));
+            self::assertCount(4,$journal->destinations($modalId));
+            $publication->mutateAndSynchronize($id,'fr',fn () => $this->exposure->change($id,'app','hidden',1));
+            self::assertCount(2,$journal->destinations($modalId));
+            self::assertCount(4,glob($root.'/public/image-projections/*'));
             $publication->mutateAndSynchronize($id,'fr',fn () => $this->exposure->change($id,'front','hidden',3));
-            self::assertSame([],$journal->attemptsForLocale($id,'fr'));
+            self::assertSame([],$journal->attemptsForContent($id));
             self::assertSame([],glob($root.'/public/image-projections/*'));
             self::assertNotNull($editorial->ownedDocument($id,'fr',$upload));
 
@@ -912,7 +924,9 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame(400,$this->controller->draft(self::request($draft+['image_metadata'=>[['id'=>$text,'name'=>'bad.png','alt'=>'']]]),$id,'fr')->getStatusCode());
             self::assertSame(400,$this->controller->draft(self::request(array_replace($draft,['cover_id'=>$text])),$id,'fr')->getStatusCode());
             self::assertSame(400,$this->controller->draft(self::request($draft),$other,'fr')->getStatusCode());
-            self::assertSame(400,$this->controller->draft(self::request($draft),$id,'en')->getStatusCode());
+            self::assertSame(200,$this->controller->draft(self::request($draft),$id,'en')->getStatusCode());
+            self::assertSame($cover,$this->repository->coverId($id,'en',1));
+            self::assertSame(200,$api->read(Request::create('/'),$id,'en',$cover,'preview')->getStatusCode());
             self::assertSame(0,$this->repository->state($id,'fr')['generation']);
             self::assertSame(400,$this->controller->draft(self::request($draft+['attachments'=>[$cover,$cover]]),$id,'fr')->getStatusCode());
             self::assertSame(0,$this->repository->state($id,'fr')['generation']);

@@ -95,15 +95,15 @@ final readonly class EditorialImageProjectionJournal
         );
     }
 
-    /** All retained attempts owned by this locale, even without destinations. */
-    public function attemptsForLocale(string $contentId,string $locale): array
+    /** All retained attempts owned by this article, even without destinations. */
+    public function attemptsForContent(string $contentId): array
     {
         return $this->connection->fetchAllAssociative(
             'SELECT p.* FROM '.self::PROJECTIONS.' p
              JOIN symsvel_image_generations g ON g.id = p.generation_id
              JOIN symsvel_content_uploads u ON u.document_id = g.original_id
-             WHERE u.content_id = ? AND u.locale = ? ORDER BY p.id',
-            [$contentId,$locale],
+             WHERE u.content_id = ? ORDER BY p.id',
+            [$contentId],
         );
     }
 

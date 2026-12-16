@@ -148,9 +148,18 @@ final readonly class BoContentsController
             $content=$this->repository->find($id);
             if ($content === null) return null;
             $this->assertEditorialLanguage($locale);
-            $body=self::body($request,['title','body','seo_title','seo_description'],['items']);
+            $body=self::body($request,['title','body','seo_title','seo_description'],['items','media_source']);
             [$html,$items]=$this->firstDraftBody($body,$content['kind']);
-            return $this->repository->createTranslationDraft($id,$locale,$body['title'],$html,$body['seo_title'],$body['seo_description'],$items,$directPublish);
+            $source = $body['media_source'] ?? null;
+            if (array_key_exists('media_source',$body) && (!is_array($source) || count($source)!==2
+                || !is_string($source['locale']??null) || !is_int($source['revision']??null) || $source['revision']<1)) {
+                throw new \InvalidArgumentException('contents.documents.invalid');
+            }
+            $primary = null;
+            foreach ($this->languages->availableForAdministration() as $language) {
+                if ($language['primary']) {$primary=$language['iso_code'];break;}
+            }
+            return $this->repository->createTranslationDraft($id,$locale,$body['title'],$html,$body['seo_title'],$body['seo_description'],$items,$directPublish,$primary,$source);
         },201,$directPublish ? 'publish' : null);
     }
 
