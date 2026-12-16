@@ -19,7 +19,12 @@ final class Version20261216110000 extends AbstractMigration
 
     public function up(Schema $schema): void
     {
-        $schema->getTable('symsvel_content_uploads')->addUniqueIndex(['content_id','id'],'uniq_content_upload_identity');
+        // DBAL may order child FK alterations before parent indexes within
+        // a single schema diff. The preceding migration installs the key.
+        $this->abortIf(
+            !$schema->getTable('symsvel_content_uploads')->hasIndex('uniq_content_upload_identity'),
+            'Apply Version20261216100000 before changing media ownership constraints.',
+        );
         foreach (self::RELATIONS as $name=>$key) {
             $table = $schema->getTable($name);
             $table->removeForeignKey($key);
@@ -50,6 +55,5 @@ final class Version20261216110000 extends AbstractMigration
             $table->removeForeignKey($key);
             $table->addForeignKeyConstraint('symsvel_content_uploads',['content_id','locale','upload_id'],['content_id','locale','id'],['onDelete'=>'RESTRICT'],$key);
         }
-        $schema->getTable('symsvel_content_uploads')->dropIndex('uniq_content_upload_identity');
     }
 }

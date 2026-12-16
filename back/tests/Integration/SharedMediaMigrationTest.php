@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SymSvel\Module\Contents\Tests\Integration;
 
+use DoctrineMigrations\Version20261216100000;
 use DoctrineMigrations\Version20261216110000;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\NullLogger;
@@ -43,13 +44,22 @@ final class SharedMediaMigrationTest extends TestCase
             // Exercise the real DBAL schema diff on the existing populated
             // database, not just creation from a final in-memory schema.
             $manager = $connection->createSchemaManager();
-            $from = $manager->introspectSchema();
-            $to = clone $from;
-            $migration = new Version20261216110000($connection,new NullLogger());
-            $migration->up($to);
-            $diff = $manager->createComparator()->compareSchemas($from,$to);
-            foreach ($connection->getDatabasePlatform()->getAlterSchemaSQL($diff) as $sql) {
-                $connection->executeStatement($sql);
+            foreach ([
+                new Version20261216100000($connection,new NullLogger()),
+                new Version20261216110000($connection,new NullLogger()),
+            ] as $migration) {
+                // Introspect the actually applied schema before each version.
+                // Keep the native DBAL order, as in production migrations.
+                $from = $manager->introspectSchema();
+                $to = clone $from;
+                $migration->up($to);
+                $diff = $manager->createComparator()->compareSchemas($from,$to);
+                foreach ($connection->getDatabasePlatform()->getAlterSchemaSQL($diff) as $sql) {
+                    $connection->executeStatement($sql);
+                }
+                $index = $manager->introspectSchema()->getTable('symsvel_content_uploads')->getIndex('uniq_content_upload_identity');
+                self::assertTrue($index->isUnique());
+                self::assertSame(['content_id','id'],$index->getColumns());
             }
 
             self::assertSame($upload,$contents->coverId($id,'fr',1));
