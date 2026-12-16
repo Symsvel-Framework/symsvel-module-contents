@@ -801,9 +801,19 @@ final class BoContentsControllerTest extends TestCase
 
             $publication->synchronize($id,'fr');
             self::assertSame([],$journal->attemptsForContent($id));
-            $next = $publication->mutateAndSynchronize($id,'fr',fn () =>
-                $this->repository->saveAndPublish($id,'fr',5,'Gallery','<p>Text</p>',attachments:[$upload],cover:null));
-            self::assertSame(7,$next);
+            $controller = new BoContentsController($this->gate,$this->repository,new ContentCatalogue([]),
+                new EditorialHtml(),$this->languages,$this->exposure,$publication);
+            $payload=['generation'=>5,'title'=>'Gallery','body'=>'<p>Text</p>','seo_title'=>'','seo_description'=>'',
+                'attachments'=>[$upload],'cover_id'=>null];
+            // Existing ACLs and CAS are still enforced before any projection.
+            self::assertSame(403,$controller->draft(self::request($payload),$id,'fr',true)->getStatusCode());
+            self::assertSame([],$journal->attemptsForContent($id));
+            $this->grants=['edit','list','publish'];
+            self::assertSame(409,$controller->draft(self::request(array_replace($payload,['generation'=>4])),$id,'fr',true)->getStatusCode());
+            self::assertSame([],$journal->attemptsForContent($id));
+            $response=$controller->draft(self::request($payload),$id,'fr',true);
+            self::assertSame(200,$response->getStatusCode());
+            self::assertSame(7,$body($response)['data']['generation']);
             $published = $journal->attemptsForContent($id);
             self::assertCount(4,$published);
             self::assertSame(['ready'],array_values(array_unique(array_column($published,'state'))));
@@ -811,7 +821,8 @@ final class BoContentsControllerTest extends TestCase
             self::assertTrue($native->find($modalId)->reencodedOriginal);
             self::assertNotSame($editorial->ownedDocument($id,'fr',$upload)->id,$modalId);
             self::assertCount(4,glob($root.'/public/image-projections/*'));
-            $this->repository->saveAndPublish($id,'en',0,'English','Body',attachments:[$upload]);
+            self::assertSame(200,$controller->draft(self::request(array_replace($payload,
+                ['generation'=>0,'title'=>'English'])),$id,'en',true)->getStatusCode());
             // EN is not public until the language catalogue allows it.
             $publication->synchronize($id,'fr');
             self::assertSame($published,$journal->attemptsForContent($id));
@@ -822,27 +833,31 @@ final class BoContentsControllerTest extends TestCase
             $publication->mutateAndSynchronizeAll(static fn () => null);
             self::assertSame($published,$journal->attemptsForContent($id));
             self::assertCount(2,$journal->destinations($modalId));
-            $publication->mutateAndSynchronize($id,'fr',fn () => $this->exposure->change($id,'front','public',2));
+            self::assertSame(200,$controller->exposure(self::request(['generation'=>2,'visibility'=>'public']),$id,'front')->getStatusCode());
             self::assertSame($published,$journal->attemptsForContent($id));
             self::assertCount(4,$journal->destinations($modalId));
-            $publication->mutateAndSynchronize($id,'fr',fn () => $this->exposure->change($id,'app','hidden',1));
+            self::assertSame(200,$controller->unpublish(self::request(['generation'=>2,'published_revision'=>1]),$id,'en')->getStatusCode());
+            self::assertCount(2,$journal->destinations($modalId));
+            self::assertSame($published,$journal->attemptsForContent($id));
+            self::assertCount(4,glob($root.'/public/image-projections/*'));
+            self::assertSame(200,$controller->publish(self::request(['generation'=>3,'draft_revision'=>1]),$id,'en')->getStatusCode());
+            self::assertCount(4,$journal->destinations($modalId));
+            self::assertSame($published,$journal->attemptsForContent($id));
+            self::assertSame(200,$controller->exposure(self::request(['generation'=>1,'visibility'=>'hidden']),$id,'app')->getStatusCode());
             self::assertCount(2,$journal->destinations($modalId));
             self::assertCount(4,glob($root.'/public/image-projections/*'));
             $section = $this->repository->create('section');
             $this->repository->move($id,$section,null,$this->repository->structureGeneration());
             $structure = $this->repository->structureGeneration();
-            $nextStructure = $publication->mutateAndSynchronizeBatch(
-                fn () => $this->repository->delete($section,'trash',null,$structure),
-                fn () => $this->connection->fetchFirstColumn(
-                    'SELECT content_id FROM symsvel_content_trash WHERE batch_id = ? ORDER BY content_id',[$section],
-                ),
-            );
+            $deleted=$controller->delete(self::request(['strategy'=>'trash','target'=>null,'generation'=>$structure]),$section);
+            self::assertSame(200,$deleted->getStatusCode());
+            $nextStructure=$body($deleted)['data']['generation'];
             self::assertSame($structure+1,$nextStructure);
             self::assertTrue($this->repository->isTrashed($id));
             self::assertSame([],$journal->attemptsForContent($id));
             self::assertSame([],glob($root.'/public/image-projections/*'));
             self::assertNull($editorial->ownedDocument($id,'fr',$upload));
-            $this->repository->restoreTrash($section,$nextStructure);
+            self::assertSame(200,$controller->restoreTrash(self::request(['generation'=>$nextStructure]),$section)->getStatusCode());
             self::assertNotNull($editorial->ownedDocument($id,'fr',$upload));
             self::assertSame([],$destinations->desired('front','fr',$id));
 

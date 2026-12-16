@@ -100,6 +100,34 @@ final readonly class EditorialImagePublication
         $this->mutateAndSynchronize($contentId,$locale,static fn () => null);
     }
 
+    /** Exposure is shared across locales, including identities without translations. */
+    public function mutateContent(string $contentId,callable $mutation): mixed
+    {
+        return $this->mutateAndSynchronizeBatch($mutation,static fn () => [$contentId]);
+    }
+
+    /**
+     * Resolve the exact batch from the existing trash inventory, under the
+     * same lock and transaction as delete/restore. On restore the evidence
+     * must be captured before the repository removes the trash rows.
+     */
+    public function mutateTrashBatch(string $contentId,callable $mutation,bool $restoring=false): mixed
+    {
+        $affected=[];
+        $batch=fn (): array => $this->connection->fetchFirstColumn(
+            'SELECT content_id FROM symsvel_content_trash WHERE batch_id = ? ORDER BY content_id',[$contentId],
+        );
+        return $this->mutateAndSynchronizeBatch(
+            function () use ($mutation,$restoring,$batch,&$affected): mixed {
+                if ($restoring) $affected=$batch();
+                $result=$mutation();
+                if (!$restoring) $affected=$batch();
+                return $result;
+            },
+            static function () use (&$affected): array {return $affected;},
+        );
+    }
+
     /** Explicit full reconciliation for a global eligibility change. */
     public function mutateAndSynchronizeAll(callable $mutation): mixed
     {

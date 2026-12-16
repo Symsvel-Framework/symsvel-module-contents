@@ -54,7 +54,10 @@ final class ContentsBundle extends AbstractBundle
         $builder->register(ContentExposure::class)->setAutowired(true);
         $builder->register(PublicContentsController::class)->setAutowired(true)->addTag('controller.service_arguments');
         $builder->register(ContentsPermissionProvider::class)->addTag('symsvel.acls.permission_provider');
-        $builder->register(BoContentsController::class)->setAutowired(true)->addTag('controller.service_arguments');
+        // Explicitly disabled until Languages/Settings and maintenance are
+        // coordinated. Qualification exercises the real controller with it.
+        $builder->register(BoContentsController::class)->setAutowired(true)
+            ->setArgument('$publication',null)->addTag('controller.service_arguments');
         $builder->register(ContentCatalogue::class)
             ->setArgument(0, new TaggedIteratorArgument('symsvel.contents.definition_provider'));
         $builder->register(DeclaredContentSynchronizer::class)->setAutowired(true);
