@@ -88,6 +88,7 @@ final readonly class BoContentsController
                 'languages' => $this->languages->availableForAdministration(),
                 'multilingual' => $settings->get('languages.multilingual') === '1',
                 'canEdit' => $edit->allowed(),
+                'managedImages' => $edit->allowed() && $this->publication !== null,
                 'canPublish' => $this->gate->check($request, 'contents', 'publish')->allowed(),
                 'canEditSource' => $edit->allowed() && $edit->roleCode === 'ROLE_DEV',
             ];

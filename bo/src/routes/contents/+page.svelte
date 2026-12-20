@@ -309,10 +309,74 @@
     const candidate=available.find(doc=>doc.id===item.id);
     if(context.canEdit && candidate && candidate.id!==coverId && attached.length<50 && !attached.some(doc=>doc.id===candidate.id))attached=[...attached,candidate];
   }
+  type ImageRole='gallery'|'cover';
+  type Warning={status:'confirmation_required';usage:ImageRole;uploadId:string;confirmationId:string;width:number;height:number;insufficient:string[]};
+  type Ready={status:'ready';usage:ImageRole;document:Attachment};
+  let warning=$state.raw<{data:Warning;name:string;resolve:(accept:boolean)=>void}|null>(null);
+  function answerImage(accept:boolean) {
+    const pending=warning;
+    warning=null;
+    pending?.resolve(accept);
+  }
+  async function prepareImage(source:File|Attachment,role:ImageRole):Promise<Attachment|null> {
+    if(!detail||!current||pendingLocale||!context.canEdit||!context.managedImages)return null;
+    const owner=detail.id,locale=current.locale;
+    const base=`/apibo/contents/${owner}/${locale}/images`;
+    const form=new FormData();
+    if(source instanceof File)form.append('file',source);
+    let response=(await boApi<{data:Warning|Ready}>(source instanceof File?`${base}/${role}`:`${base}/${source.id}/${role}`,{
+      method:'POST',...(source instanceof File?{body:form}:{}),skipLocales:true
+    })).data;
+    let expected=source instanceof File?null:source.id;
+    if(response.status==='confirmation_required'){
+      const data=response;
+      if(data.usage!==role||(expected&&data.uploadId!==expected)||![data.uploadId,data.confirmationId].every(id=>/^[a-f0-9]{32}$/.test(id)))throw new Error();
+      expected=data.uploadId;
+      const path=`${base}/${data.uploadId}/${role}/${data.confirmationId}`;
+      const accepted=await new Promise<boolean>(resolve=>{
+        warning={data,name:source instanceof File?source.name:mediaName(source),resolve};
+      });
+      if(!accepted){
+        await boApi(path,{method:'DELETE',skipLocales:true});
+        return null;
+      }
+      response=(await boApi<{data:Ready}>(path+'/confirm',{method:'POST',body:JSON.stringify({confirmed:true}),skipLocales:true})).data;
+    }
+    if(response.status!=='ready'||response.usage!==role||(expected&&response.document.id!==expected)||!isCoverImage(response.document))throw new Error();
+    if(detail?.id!==owner||current?.locale!==locale)return null;
+    return response.document;
+  }
+  function importImage(input:HTMLInputElement) {
+    const file=input.files?.[0];
+    input.value='';
+    if(!file||attached.length>=50)return;
+    void run(async()=>{
+      const result=await prepareImage(file,'gallery');
+      if(!result)return;
+      available=[result,...available.filter(row=>row.id!==result.id)];
+      attach(result);
+      await loadDocuments();
+    });
+  }
+  function addImage(item:DocumentItem) {
+    if(!context.managedImages){attach(item);return;}
+    const source=availableImages.find(row=>row.id===item.id);
+    if(source&&attached.length<50)void run(async()=>{
+      if(await prepareImage(source,'gallery'))attach(source);
+    });
+  }
   function chooseCover(item:Attachment) {
     const candidate=attached.find(doc=>doc.id===item.id)??available.find(doc=>doc.id===item.id);
     if(busy||pendingLocale||!context.canEdit||!supportsCover||!candidate||candidate.id===coverId||!isCoverImage(candidate))return;
     const former=cover;
+    if(!context.managedImages){applyCover(candidate,former);return;}
+    void run(async()=>{
+      if(!await prepareImage(candidate,'cover'))return;
+      if(former&&attached.some(row=>row.id===candidate.id)&&!await prepareImage(former,'gallery'))return;
+      applyCover(candidate,former);
+    });
+  }
+  function applyCover(candidate:Attachment,former:Attachment|null) {
     if(former&&!available.some(doc=>doc.id===former.id))available=[former,...available];
     if(previewDocument?.id===coverId)previewDocument=null;
     // Gallery selection swaps the former cover into the selected position; inventory selection releases it to inventory.
@@ -329,6 +393,10 @@
     cover=null;coverId=null;
   }
   async function uploadDocument(file:File) {
+    if(context.managedImages&&!documentAccept.split(',').includes(file.type)){
+      error='documentTypeHint';
+      throw new Error(t(error));
+    }
     if(busy||!context.canEdit||!detail||!current||pendingLocale||attached.length>=50)throw new Error(errorKey(null));
     busy=true;error='';notice=false;
     try {
@@ -736,7 +804,13 @@
             <summary>{t('images')}</summary>
             <section class="media-content" aria-label={t('images')}>
               {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
-              <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
+              {#if context.managedImages}
+                <label>{t('imageImport')}
+                  <input type="file" accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onchange={event=>importImage(event.currentTarget)}/>
+                </label>
+              {:else}
+                <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
+              {/if}
               {#if gallery.length}
                 <EditorialMediaList items={gallery} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
                   heading={t('attachedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} onRemove={detach} onMove={reorderMedia} onChooseCover={supportsCover?chooseCover:undefined} onEditImage={editImage}/>
@@ -746,7 +820,7 @@
                   <summary>{t('unusedImages')} ({availableImages.length})</summary>
                   <p>{t('unusedImagesHint')}</p>
                   <EditorialMediaList items={availableImages} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale} canAttach={attached.length<50}
-                    heading={t('unusedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} inactive onAttach={attach} onPurge={requestPurge}/>
+                    heading={t('unusedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} inactive onAttach={addImage} onPurge={requestPurge}/>
                 </details>
               {/if}
             </section>
@@ -798,6 +872,17 @@
         {/if}
         </div>
       </Modal>
+      {/if}
+      {#if warning}
+        <Modal open={true} title={t('imageWarning')} onClose={()=>answerImage(false)}>
+          <p>{warning.name} · {warning.data.width} × {warning.data.height} px</p>
+          <p>{t('imageWarningHint')}</p>
+          <ul>{#each warning.data.insufficient as slot}<li>{t('slot_'+slot)}</li>{/each}</ul>
+          <div class="actions">
+            <Button variant="secondary" onclick={()=>answerImage(false)}>{t('cancel')}</Button>
+            <Button onclick={()=>answerImage(true)}>{t('imageContinue')}</Button>
+          </div>
+        </Modal>
       {/if}
       <Modal open={purgeItem!==null} title={t('imagePurge')} onClose={closePurge}>
         {#if purgeItem}

@@ -41,7 +41,7 @@ export type Revision = { cover?:Attachment|null; cover_id?:string|null; attachme
 export type HistoryRow = { revision: number; title: string; created_at: string };
 export type OfficialVersion = { version_number: number; revision: number; published_at: string };
 export type Language = { iso_code: string; name: string; primary:boolean; active:boolean; pre_open:boolean };
-export type EditorialContext = { languages:Language[]; multilingual:boolean; canEdit:boolean; canPublish:boolean; canEditSource?:boolean };
+export type EditorialContext = { languages:Language[]; multilingual:boolean; canEdit:boolean; canPublish:boolean; managedImages?:boolean; canEditSource?:boolean };
 export function editingLanguage(context:EditorialContext, candidate:string|null, ui:string|null):string {
   const primary=context.languages.find(row=>row.primary)?.iso_code??'';
   if(!context.multilingual)return primary;
@@ -78,6 +78,7 @@ export function publicationStatus(language: string | null, row: LocaleRow, versi
 
 export function errorKey(error: unknown): string {
   if (error instanceof ApiError) {
+    if (error.code === 'image_processing_busy') return 'imageBusy';
     if (error.code === 'committed_write_incomplete') return 'errors.committed_write_incomplete';
     const keys: Record<number, string> = {400:'invalid_request',401:'unauthorized',403:'forbidden',404:'not_found',409:'conflict'};
     return 'errors.' + (keys[error.status] ?? 'unavailable');

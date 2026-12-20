@@ -932,6 +932,7 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame(403,$controller->draft(self::request($payload),$id,'fr',true)->getStatusCode());
             self::assertSame([],$journal->attemptsForContent($id));
             $this->grants=['edit','list','publish'];
+            self::assertTrue($body($controller->context(Request::create('/'),$this->settings))['data']['managedImages']);
             self::assertSame(409,$controller->draft(self::request(array_replace($payload,['generation'=>4])),$id,'fr',true)->getStatusCode());
             self::assertSame([],$journal->attemptsForContent($id));
             $response=$controller->draft(self::request($payload),$id,'fr',true);
@@ -1334,6 +1335,7 @@ final class BoContentsControllerTest extends TestCase
         $context = json_decode($this->controller->context($request,$this->settings)->getContent(),true)['data'];
         self::assertFalse($context['multilingual']);
         self::assertTrue($context['canEdit']);
+        self::assertFalse($context['managedImages']);
         self::assertTrue($context['canEditSource']);
         self::assertFalse($context['canPublish']);
         self::assertSame(['fr'],array_column(array_values(array_filter($context['languages'],static fn(array $row):bool=>$row['primary'])),'iso_code'));

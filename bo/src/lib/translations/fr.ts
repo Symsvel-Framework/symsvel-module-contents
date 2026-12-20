@@ -1,4 +1,14 @@
 export default {
+  "imageImport": "Importer une image",
+  "imageWarning": "Image trop petite",
+  "imageWarningHint": "La résolution est insuffisante pour ces formats. Continuer avec cette image ?",
+  "imageContinue": "Continuer",
+  "slot_thumbnail": "Miniature",
+  "slot_list": "Liste",
+  "slot_cover": "Couverture",
+  "slot_modal": "Agrandissement",
+  "imageBusy": "Le traitement des images est occupé. Réessayez dans un instant.",
+  "documentTypeHint": "Choisissez un fichier PDF ou texte. Pour une image, utilisez la galerie.",
   "title": "Contenus",
   "permissions": {
     "list": "Consulter les contenus et leurs révisions",

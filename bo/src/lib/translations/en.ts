@@ -1,4 +1,14 @@
 export default {
+  "imageImport": "Import image",
+  "imageWarning": "Image too small",
+  "imageWarningHint": "The resolution is too low for these sizes. Continue with this image?",
+  "imageContinue": "Continue",
+  "slot_thumbnail": "Thumbnail",
+  "slot_list": "List",
+  "slot_cover": "Cover",
+  "slot_modal": "Enlarged view",
+  "imageBusy": "Image processing is busy. Try again shortly.",
+  "documentTypeHint": "Choose a PDF or text file. Use the gallery for images.",
   "title": "Contents",
   "permissions": {
     "list": "Read contents and their revisions",
