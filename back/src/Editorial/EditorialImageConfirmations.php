@@ -273,13 +273,7 @@ final readonly class EditorialImageConfirmations
     /** Match the existing editorial lock order used by purge and revision writes. */
     private function lockOwner(string $contentId,string $locale,string $upload): Document
     {
-        $this->connection->executeStatement(
-            'UPDATE symsvel_content_locales SET generation = generation WHERE content_id = ? AND locale = ?',
-            [$contentId,$locale],
-        );
-        $this->connection->executeStatement(
-            'UPDATE symsvel_contents SET revision_generation = revision_generation WHERE id = ?',[$contentId],
-        );
+        $this->contents->lockEditorialRows($contentId,$locale);
         $this->contents->state($contentId,$locale);
         $document = $this->documents->ownedOriginal($contentId,$locale,$upload);
         if ($document === null || !in_array($document->mimeType,ContentRepository::COVER_TYPES,true)) {

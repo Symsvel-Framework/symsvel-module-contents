@@ -183,13 +183,7 @@ final readonly class EditorialDocuments
         }
         try {
             return $this->connection->transactional(function () use ($contentId,$locale,$upload): ?array {
-                $this->connection->executeStatement(
-                    'UPDATE symsvel_content_locales SET generation = generation WHERE content_id = ? AND locale = ?',
-                    [$contentId,$locale],
-                );
-                $this->connection->executeStatement(
-                    'UPDATE symsvel_contents SET revision_generation = revision_generation WHERE id = ?', [$contentId],
-                );
+                $this->contents->lockEditorialRows($contentId,$locale);
                 $this->contents->state($contentId,$locale);
                 $row = $this->reservation($upload);
                 if ($row === null || $row['content_id'] !== $contentId) return null;

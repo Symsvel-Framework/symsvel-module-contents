@@ -41,7 +41,7 @@ final class SharedMediaMigrationTest extends TestCase
             $contents->addLocale($id,'fr','source');
             $path = $root.'/source.png';
             file_put_contents($path,base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/l8AAAAASUVORK5CYII=',true));
-            $upload = $documents->upload($id,'fr',new UploadedFile($path,'source.png','image/png',UPLOAD_ERR_OK,true));
+            $upload = DatabaseFixture::legacyImage($connection,$documents,$id,'fr',new UploadedFile($path,'source.png','image/png',UPLOAD_ERR_OK,true));
             $contents->saveAndPublish($id,'fr',0,'Source','Body',cover:$upload);
             $before = $documents->ownedDocument($id,'fr',$upload);
             self::assertNotNull($before);

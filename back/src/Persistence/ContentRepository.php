@@ -980,8 +980,11 @@ final class ContentRepository
      * No-op writes work on all supported engines; affected-row counts vary.
      * CAS remains mandatory, including when a caller owns an older snapshot.
      */
-    private function lockEditorialRows(string $id, string $locale): void
+    public function lockEditorialRows(string $id, string $locale): void
     {
+        if (!$this->connection->isTransactionActive()) {
+            throw new \LogicException('contents.documents.active_transaction');
+        }
         $this->connection->executeStatement(
             'UPDATE symsvel_content_locales SET generation = generation WHERE content_id = ? AND locale = ?',
             [$id, $locale],
