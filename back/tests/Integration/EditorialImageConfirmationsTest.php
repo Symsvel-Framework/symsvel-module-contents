@@ -56,7 +56,7 @@ final class EditorialImageConfirmationsTest extends TestCase
         $this->contents->addLocale($this->content,'en','page-en-'.$this->content);
         $path = $this->root.'/fixture.png';
         file_put_contents($path,base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a0uQAAAAASUVORK5CYII=',true));
-        $this->upload = $this->documents->upload($this->content,'fr',new UploadedFile($path,'fixture.png','image/png',UPLOAD_ERR_OK,true));
+        $this->upload = DatabaseFixture::legacyImage($this->connection,$this->documents,$this->content,'fr',new UploadedFile($path,'fixture.png','image/png',UPLOAD_ERR_OK,true));
     }
 
     protected function tearDown(): void

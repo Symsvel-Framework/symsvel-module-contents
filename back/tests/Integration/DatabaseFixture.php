@@ -30,6 +30,18 @@ use Psr\Log\NullLogger;
 /** Only test-owned SQLite or explicitly dedicated, local CI databases. */
 final class DatabaseFixture
 {
+    /** Reproduce pre-variants rows only in the isolated integration database. */
+    public static function legacyImage(
+        Connection $db,
+        \SymSvel\Module\Contents\Editorial\EditorialDocuments $documents,
+        string $content,string $locale,\Symfony\Component\HttpFoundation\File\UploadedFile $file,
+    ): string {
+        $id = $documents->uploadForImage($content,$locale,$file,\SymSvel\Module\Documents\Image\ImageUsage::Gallery);
+        $db->update('symsvel_content_uploads',['preparing_usage'=>null,'variants_required'=>false],['id'=>$id],
+            ['variants_required'=>\Doctrine\DBAL\Types\Types::BOOLEAN]);
+        return $id;
+    }
+
     /** A file-backed SQLite database is needed only for process-crash tests. */
     public static function connect(?string $sqlitePath = null): Connection
     {

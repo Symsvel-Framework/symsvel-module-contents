@@ -5,6 +5,7 @@
     "license": "MIT",
     "require": {
         "php": ">=8.4",
+        "ext-fileinfo": "*",
         "symfony/framework-bundle": "^8.1",
         "doctrine/dbal": "^4.0",
         "symfony/html-sanitizer": "^8.1",

@@ -183,7 +183,7 @@ final class EditorialDocumentsTest extends TestCase
         $make = function (string $name) use ($png, $id): string {
             $path = tempnam($this->root, 'image-');
             file_put_contents($path, $png);
-            return $this->editorial->upload($id, 'fr', new UploadedFile($path, $name, 'image/png', UPLOAD_ERR_OK, true));
+            return DatabaseFixture::legacyImage($this->connection,$this->editorial,$id, 'fr', new UploadedFile($path, $name, 'image/png', UPLOAD_ERR_OK, true));
         };
         $first = $make('first.png');
         $second = $make('second.png');
@@ -239,7 +239,7 @@ final class EditorialDocumentsTest extends TestCase
         $make = function () use ($png,$id): string {
             $path = tempnam($this->root,'image-');
             file_put_contents($path,$png);
-            return $this->editorial->upload($id,'fr',new UploadedFile($path,'image.png','image/png',UPLOAD_ERR_OK,true));
+            return DatabaseFixture::legacyImage($this->connection,$this->editorial,$id,'fr',new UploadedFile($path,'image.png','image/png',UPLOAD_ERR_OK,true));
         };
         $unused=$make();$cover=$make();$gallery=$make();$interrupted=$make();
         $this->contents->setRevisionMode($id,true,0);
@@ -298,7 +298,7 @@ final class EditorialDocumentsTest extends TestCase
         $make = function () use ($id,$png): string {
             $path = tempnam($this->root,'image-');
             file_put_contents($path,$png);
-            return $this->editorial->upload($id,'fr',new UploadedFile($path,'image.png','image/png',UPLOAD_ERR_OK,true));
+            return DatabaseFixture::legacyImage($this->connection,$this->editorial,$id,'fr',new UploadedFile($path,'image.png','image/png',UPLOAD_ERR_OK,true));
         };
         $cover=$make();$trial=$make();$gallery=$make();
         $this->contents->saveAndPublish($id,'fr',0,'Live','Body',attachments:[$gallery],cover:$cover);
@@ -364,7 +364,7 @@ final class EditorialDocumentsTest extends TestCase
         $make = function (string $locale,string $name) use ($id,$png): string {
             $path = tempnam($this->root,'image-');
             file_put_contents($path,$png);
-            return $this->editorial->upload($id,$locale,new UploadedFile($path,$name,'image/png',UPLOAD_ERR_OK,true));
+            return DatabaseFixture::legacyImage($this->connection,$this->editorial,$id,$locale,new UploadedFile($path,$name,'image/png',UPLOAD_ERR_OK,true));
         };
         $frCover=$make('fr','fr.png'); $first=$make('fr','one.png'); $second=$make('fr','two.png');
         $this->contents->saveAndPublish($id,'fr',0,'FR','Body',attachments:[$first,$second],cover:$frCover,
@@ -439,10 +439,7 @@ final class EditorialDocumentsTest extends TestCase
             $this->editorial->upload($id, 'fr', new UploadedFile($path, 'unsafe.html', 'text/html', UPLOAD_ERR_OK, true));
             self::fail('Unexpected HTML upload');
         } catch (\InvalidArgumentException) {
-            $reservations = $this->editorial->reservations();
-            self::assertCount(1, $reservations);
-            self::assertNull($reservations[0]['document_id']);
-            self::assertNull($this->editorial->inspect($reservations[0]['id'])['evidence']);
+            self::assertSame([], $this->editorial->reservations());
         }
 
         $upload = str_repeat('b', 32);

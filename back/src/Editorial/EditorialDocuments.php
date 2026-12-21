@@ -54,7 +54,15 @@ final readonly class EditorialDocuments
             throw new \LogicException('contents.documents.active_transaction');
         }
         $policy = self::policy();
-        if ($usage !== null) {
+        if ($usage === null) {
+            // Validate detected bytes before reserving an ID. Native storage
+            // independently enforces this same allowlist on the prepared data.
+            $policy = new UploadPolicy($policy->maxBytes,['application/pdf'=>'pdf','text/plain'=>'txt']);
+            if (!$file->isValid() || $file->getSize() > $policy->maxBytes) {
+                throw new \InvalidArgumentException('documents.upload.too_large');
+            }
+            $policy->extensionFor((new \finfo(FILEINFO_MIME_TYPE))->file($file->getPathname()) ?: '');
+        } else {
             $policy = new UploadPolicy(min($policy->maxBytes,$maxBytes ?? $policy->maxBytes),array_intersect_key($policy->allowedTypes,array_flip(ContentRepository::COVER_TYPES)));
             if (!$file->isValid() || $file->getSize() > $policy->maxBytes) {
                 throw new \InvalidArgumentException('documents.upload.too_large');

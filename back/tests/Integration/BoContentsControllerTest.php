@@ -122,14 +122,12 @@ final class BoContentsControllerTest extends TestCase
                 new \SymSvel\Module\Documents\DocumentsBundle(),new \SymSvel\Module\Contents\ContentsBundle()] as $bundle) {
                 $bundle->loadExtension([],$configurator,$builder);
             }
-            // Verify real default wiring before enabling only the isolated test.
-            self::assertNull($builder->getDefinition(BoContentsController::class)->getArgument('$publication'));
-            self::assertFalse($builder->getDefinition(EditorialLanguageWriteParticipant::class)->hasTag('symsvel.languages.write_participant'));
-            self::assertFalse($builder->getDefinition(EditorialSettingWriteParticipant::class)->hasTag('symsvel.settings.write_participant'));
-            $builder->getDefinition(BoContentsController::class)->setArgument('$publication',
-                new \Symfony\Component\DependencyInjection\Reference(EditorialImagePublication::class))->setPublic(true);
-            $builder->getDefinition(EditorialLanguageWriteParticipant::class)->addTag('symsvel.languages.write_participant');
-            $builder->getDefinition(EditorialSettingWriteParticipant::class)->addTag('symsvel.settings.write_participant');
+            // Exercise the shipped writer graph without test-only bindings.
+            $controllerDefinition=$builder->getDefinition(BoContentsController::class);
+            self::assertSame(EditorialImagePublication::class,(string)$controllerDefinition->getArgument('$publication'));
+            self::assertTrue($builder->getDefinition(EditorialLanguageWriteParticipant::class)->hasTag('symsvel.languages.write_participant'));
+            self::assertTrue($builder->getDefinition(EditorialSettingWriteParticipant::class)->hasTag('symsvel.settings.write_participant'));
+            $controllerDefinition->setPublic(true);
 
             // Real module graph with the host's fixture connection, ORM,
             // ACL and already qualified setting-provider registry. Exclude
@@ -1124,6 +1122,11 @@ final class BoContentsControllerTest extends TestCase
             $request = Request::create('/','POST',[],[],['file'=>new UploadedFile($path,'notice.txt','text/plain',UPLOAD_ERR_OK,true)]);
             self::assertSame(403,$api->upload($request,$id,'fr')->getStatusCode());
             $this->grants = ['edit','list','publish'];
+            $imagePath=$root.'/image.png';
+            file_put_contents($imagePath,base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/l8AAAAASUVORK5CYII=',true));
+            $imageRequest=Request::create('/','POST',[],[],['file'=>new UploadedFile($imagePath,'notice.txt','text/plain',UPLOAD_ERR_OK,true)]);
+            self::assertSame(400,$api->upload($imageRequest,$id,'fr')->getStatusCode());
+            self::assertSame([],$editorial->reservations());
             $response = $api->upload($request,$id,'fr');
             self::assertSame(201,$response->getStatusCode());
             $item = json_decode($response->getContent(),true)['data'];
@@ -1203,7 +1206,7 @@ final class BoContentsControllerTest extends TestCase
             $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/l8AAAAASUVORK5CYII=',true);
             file_put_contents($root.'/cover.png',$png);
             file_put_contents($root.'/text.txt','Not an image');
-            $cover = $editorial->upload($id,'fr',new UploadedFile($root.'/cover.png','cover.png','image/png',UPLOAD_ERR_OK,true));
+            $cover = DatabaseFixture::legacyImage($this->connection,$editorial,$id,'fr',new UploadedFile($root.'/cover.png','cover.png','image/png',UPLOAD_ERR_OK,true));
             $text = $editorial->upload($id,'fr',new UploadedFile($root.'/text.txt','text.txt','text/plain',UPLOAD_ERR_OK,true));
             $this->grants = ['list','edit','publish'];
             $draft = ['generation'=>0,'title'=>'Cover','body'=>'<p>Text</p>','seo_title'=>'','seo_description'=>'','cover_id'=>$cover];
@@ -1263,7 +1266,7 @@ final class BoContentsControllerTest extends TestCase
             $faq = $this->repository->create('faq');
             $this->repository->addLocale($faq,'fr','faq-cover');
             file_put_contents($root.'/faq.png',$png);
-            $faqCover = $editorial->upload($faq,'fr',new UploadedFile($root.'/faq.png','faq.png','image/png',UPLOAD_ERR_OK,true));
+            $faqCover = DatabaseFixture::legacyImage($this->connection,$editorial,$faq,'fr',new UploadedFile($root.'/faq.png','faq.png','image/png',UPLOAD_ERR_OK,true));
             $faqDraft = ['generation'=>0,'title'=>'FAQ','items'=>[['question'=>'Question?','answer'=>'Answer.']],'seo_title'=>'','seo_description'=>'','cover_id'=>$faqCover];
             self::assertSame(400,$this->controller->faqDraft(self::request(array_replace($faqDraft,['cover_id'=>$cover])),$faq,'fr')->getStatusCode());
             self::assertSame(200,$this->controller->faqDraft(self::request($faqDraft),$faq,'fr')->getStatusCode());
@@ -1279,7 +1282,7 @@ final class BoContentsControllerTest extends TestCase
             self::assertNull($this->repository->coverId($faq,'fr',4));
             self::assertSame(404,$api->publishedCover('front','fr',$faq,1,$faqCover)->getStatusCode());
             file_put_contents($root.'/unused.png',$png);
-            $unused = $editorial->upload($id,'fr',new UploadedFile($root.'/unused.png','unused.png','image/png',UPLOAD_ERR_OK,true));
+            $unused = DatabaseFixture::legacyImage($this->connection,$editorial,$id,'fr',new UploadedFile($root.'/unused.png','unused.png','image/png',UPLOAD_ERR_OK,true));
             $this->grants = ['list'];
             self::assertSame(403,$api->purge(Request::create('/','DELETE'),$id,'fr',$unused)->getStatusCode());
             $this->grants = ['list','edit','publish'];

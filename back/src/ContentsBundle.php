@@ -62,8 +62,7 @@ final class ContentsBundle extends AbstractBundle
         $builder->register(ContentsImagesController::class)->setAutowired(true)->addTag('controller.service_arguments');
         $builder->register(ContentsDocumentsController::class)->setAutowired(true)->addTag('controller.service_arguments');
         $builder->register(ContentExposure::class)->setAutowired(true);
-        // Private graph. Registration does not activate any writer: the
-        // controller still binds null and participants are not tagged.
+        // Resolve the encoder lazily so Setup and ordinary writes need no worker.
         $builder->register(ImagePublicProjectionRepository::class)->setAutowired(true);
         $builder->register(EditorialImageDestinations::class)->setAutowired(true);
         $builder->register(EditorialImageProjectionJournal::class)->setAutowired(true);
@@ -72,17 +71,17 @@ final class ContentsBundle extends AbstractBundle
         $builder->register(EditorialImagePublication::class)->setAutowired(true)
             ->setArgument('$encoder',new ServiceClosureArgument(new Reference(ImageGenerationService::class)));
         $builder->register(EditorialLanguageWriteParticipant::class)->setAutowired(true)
-            ->setArgument('$publication',new ServiceClosureArgument(new Reference(EditorialImagePublication::class)));
+            ->setArgument('$publication',new ServiceClosureArgument(new Reference(EditorialImagePublication::class)))
+            ->addTag('symsvel.languages.write_participant');
         $builder->register(EditorialSettingWriteParticipant::class)->setAutowired(true)
             ->setArgument('$publication',new ServiceClosureArgument(new Reference(EditorialImagePublication::class)))
-            ->setArgument('$settings',new ServiceClosureArgument(new Reference(SettingManager::class)));
+            ->setArgument('$settings',new ServiceClosureArgument(new Reference(SettingManager::class)))
+            ->addTag('symsvel.settings.write_participant');
         $builder->register(EditorialPublicImages::class)->setAutowired(true);
         $builder->register(PublicContentsController::class)->setAutowired(true)->addTag('controller.service_arguments');
         $builder->register(ContentsPermissionProvider::class)->addTag('symsvel.acls.permission_provider');
-        // Explicitly disabled until Languages/Settings and maintenance are
-        // coordinated. Qualification exercises the real controller with it.
         $builder->register(BoContentsController::class)->setAutowired(true)
-            ->setArgument('$publication',null)->addTag('controller.service_arguments');
+            ->setArgument('$publication',new Reference(EditorialImagePublication::class))->addTag('controller.service_arguments');
         $builder->register(ContentCatalogue::class)
             ->setArgument(0, new TaggedIteratorArgument('symsvel.contents.definition_provider'));
         $builder->register(DeclaredContentSynchronizer::class)->setAutowired(true);
