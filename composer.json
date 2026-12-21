@@ -12,9 +12,9 @@
         "symfony/lock": "^8.1",
         "symfony/string": "^8.1",
         "symsvel-framework/module-acls": "^1.0",
-        "symsvel-framework/module-languages": "dev-feat/visibility-write-coordination#eaf8c321e90bf022aa2a0a98af434388b793e039 as 1.0.x-dev",
-        "symsvel-framework/module-documents": "dev-feat/image-variants#22f8de0630d9f6886ca53826826a7d28ce6a6207 as 1.0.x-dev",
-        "symsvel-framework/module-settings": "dev-feat/module-managed-settings#982c4d41e69631435c72f54674bbed278652b6ec as 1.0.x-dev"
+        "symsvel-framework/module-languages": "dev-dev",
+        "symsvel-framework/module-documents": "dev-dev",
+        "symsvel-framework/module-settings": "dev-dev"
     },
     "autoload": {
         "psr-4": {

@@ -170,3 +170,6 @@ EN — This stage supersedes earlier notes about suspended wiring. The BO contro
 
 FR — Les confirmations, purges et révisions verrouillent la langue puis l’identité dans la transaction via ContentRepository::lockEditorialRows. Le contrôle de génération reste nécessaire. Les jeux de migration reproduisent les images historiques via DatabaseFixture::legacyImage, sans réouvrir la route générique.
 EN — Confirmations, purges and revisions lock locale then identity inside the transaction via ContentRepository::lockEditorialRows. Generation checks remain necessary. Migration tests recreate historical images via DatabaseFixture::legacyImage without reopening generic uploads.
+
+FR — Pour le CT --dev, les trois dépendances natives Settings, Languages et Documents suivent dev-dev sans référence à une PR. Le test du BO assemble Documents depuis le commit intégré. Les versions stables doivent remplacer ces contraintes avant publication.
+EN — For the --dev crash test, native Settings, Languages and Documents dependencies use dev-dev without PR references. BO tests assemble Documents from its integrated commit. Replace these constraints with stable versions before release.

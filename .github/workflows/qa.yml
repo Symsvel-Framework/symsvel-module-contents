@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Symsvel-Framework/symsvel-tooling
-          ref: 575dec1eec94680d7e6461f151768c8c15e9a0f1
+          ref: 955107e35c6dbc5623c7c10786c1d03b4e07c6fa
           path: tooling-native
       - run: composer qa
         env:
@@ -87,7 +87,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Symsvel-Framework/symsvel-tooling
-          ref: 575dec1eec94680d7e6461f151768c8c15e9a0f1
+          ref: 955107e35c6dbc5623c7c10786c1d03b4e07c6fa
           path: tooling-native
       - name: Execute real database integration suite
         env:
@@ -109,7 +109,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Symsvel-Framework/symsvel-module-documents
-          ref: 22f8de0630d9f6886ca53826826a7d28ce6a6207
+          ref: 214a55a28e891d26c397abfcdaf05d26d72d8ca9
           path: documents-native
       - uses: actions/checkout@v4
         with:
