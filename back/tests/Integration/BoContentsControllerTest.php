@@ -718,6 +718,16 @@ final class BoContentsControllerTest extends TestCase
             $native = new ImagePublicProjectionRepository($this->connection);
             $journal = new EditorialImageProjectionJournal($this->connection,$destinations,$generations,$native,$repository);
             $publisher = new ImagePublicProjectionService($repository,$generations,$native,$storage);
+            // No lock volume during controller construction or list requests.
+            $offline = new EditorialPublicationLock($root.'/missing-volume');
+            $entered = false;
+            try {
+                $offline->run(static function () use (&$entered): void { $entered = true; });
+                self::fail('Unavailable volume accepted a writer.');
+            } catch (\SymSvel\Module\Contents\Publication\PublicationLockUnavailable) {
+                self::assertFalse($entered);
+                self::assertDirectoryDoesNotExist($root.'/missing-volume');
+            }
             $lock = new EditorialPublicationLock($root);
             $recovery = new EditorialImageProjectionRecovery($this->connection,$lock,$journal,
                 new ImagePublicProjectionRecovery($repository,$native,new DocumentRecovery($repository,$storage)),$repository,$publisher);
@@ -930,7 +940,18 @@ final class BoContentsControllerTest extends TestCase
             self::assertSame(403,$controller->draft(self::request($payload),$id,'fr',true)->getStatusCode());
             self::assertSame([],$journal->attemptsForContent($id));
             $this->grants=['edit','list','publish'];
-            self::assertTrue($body($controller->context(Request::create('/'),$this->settings))['data']['managedImages']);
+            self::assertTrue(rename($root.'/system',$root.'/system-offline'));
+            try {
+                self::assertSame(200,$controller->index(Request::create('/'))->getStatusCode());
+                self::assertTrue($body($controller->context(Request::create('/'),$this->settings))['data']['managedImages']);
+                $refused=$controller->draft(self::request($payload),$id,'fr',true);
+                self::assertSame(503,$refused->getStatusCode());
+                self::assertSame('unavailable',$body($refused)['error']['code']);
+                self::assertSame([],$journal->attemptsForContent($id));
+                self::assertDirectoryDoesNotExist($root.'/system');
+            } finally {
+                rename($root.'/system-offline',$root.'/system');
+            }
             self::assertSame(409,$controller->draft(self::request(array_replace($payload,['generation'=>4])),$id,'fr',true)->getStatusCode());
             self::assertSame([],$journal->attemptsForContent($id));
             $response=$controller->draft(self::request($payload),$id,'fr',true);

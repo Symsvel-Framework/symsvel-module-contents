@@ -534,6 +534,8 @@ final readonly class BoContentsController
             }
             $data = $operation();
             return $data === null ? self::fail(404) : self::reply(['data' => $data], $status);
+        } catch (\SymSvel\Module\Contents\Publication\PublicationLockUnavailable) {
+            return self::fail(503);
         } catch (CommittedWriteIncomplete) {
             return self::reply(['error'=>['code'=>CommittedWriteIncomplete::CODE]],503);
         } catch (\InvalidArgumentException | \JsonException) {

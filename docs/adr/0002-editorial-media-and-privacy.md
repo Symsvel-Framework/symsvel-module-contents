@@ -173,3 +173,9 @@ EN — Confirmations, purges and revisions lock locale then identity inside the 
 
 FR — Pour le CT --dev, les trois dépendances natives Settings, Languages et Documents suivent dev-dev sans référence à une PR. Le test du BO assemble Documents depuis le commit intégré. Les versions stables doivent remplacer ces contraintes avant publication.
 EN — For the --dev crash test, native Settings, Languages and Documents dependencies use dev-dev without PR references. BO tests assemble Documents from its integrated commit. Replace these constraints with stable versions before release.
+
+## Disponibilité du verrou / Lock availability
+
+FR — La sonde GET /apibo/contents et le contexte BO ne doivent pas ouvrir le verrou de publication. Chaque écriture coordonnée vérifie le volume et ouvre le verrou avant la transaction. Un verrou indisponible renvoie 503 unavailable dans le contrôleur BO, une contention reste en 409. Vérifier l’identité effective de PHP HTTP et le propriétaire du volume, avec system en 0700 sous POSIX. Aucun élargissement de droits, remplacement du volume ou repli temporaire automatique.
+
+EN — The GET /apibo/contents probe and BO context must not open the publication lock. Each coordinated write checks the volume and opens the lock before the transaction. An unavailable lock returns 503 unavailable in the BO controller, while contention remains 409. Check the effective HTTP PHP identity and volume ownership, with system at 0700 on POSIX. No automatic permission broadening, volume replacement or temporary fallback.

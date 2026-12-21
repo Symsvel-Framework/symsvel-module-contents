@@ -15,15 +15,17 @@ use Symfony\Component\Lock\Store\FlockStore;
  */
 final readonly class EditorialPublicationLock
 {
-    private LockFactory $factory;
+    public function __construct(private string $storageRoot) {}
 
-    public function __construct(string $storageRoot)
+    private function factory(): LockFactory
     {
+        $storageRoot = $this->storageRoot;
         if ($storageRoot === '' || (!str_starts_with($storageRoot,'/')
             && preg_match('~\A[A-Za-z]:[\\\\/]~',$storageRoot) !== 1)) {
             throw self::unavailable();
         }
         $root = rtrim($storageRoot,'/\\');
+        clearstatcache(true);
         $canonical = realpath($root);
         if ($canonical === false || dirname($canonical) === $canonical || is_link($root) || !is_dir($canonical)) {
             throw self::unavailable();
@@ -32,17 +34,24 @@ final readonly class EditorialPublicationLock
         clearstatcache(true,$directory);
         $node = @lstat($directory);
         if ($node === false || ($node['mode'] & 0170000) !== 0040000
+            || !is_writable($directory)
             || (PHP_OS_FAMILY !== 'Windows' && ($node['mode'] & 0077) !== 0)) {
             throw self::unavailable();
         }
-        $this->factory = new LockFactory(new FlockStore($directory));
+        return new LockFactory(new FlockStore($directory));
     }
 
     /** @template T @param callable():T $work @return T */
     public function run(callable $work): mixed
     {
-        $lock = $this->factory->createLock('symsvel-contents-publication',null);
-        if (!$lock->acquire()) {
+        // Only acquisition errors are translated. Never catch the mutation here.
+        try {
+            $lock = $this->factory()->createLock('symsvel-contents-publication',null);
+            $acquired = $lock->acquire();
+        } catch (\InvalidArgumentException | \Symfony\Component\Lock\Exception\ExceptionInterface $error) {
+            throw self::unavailable($error);
+        }
+        if (!$acquired) {
             throw new \DomainException('contents.documents.recovery_conflict');
         }
         try {
@@ -52,8 +61,8 @@ final readonly class EditorialPublicationLock
         }
     }
 
-    private static function unavailable(): \RuntimeException
+    private static function unavailable(?\Throwable $previous = null): PublicationLockUnavailable
     {
-        return new \RuntimeException('contents.documents.recovery_conflict');
+        return new PublicationLockUnavailable('contents.documents.recovery_conflict',0,$previous);
     }
 }
