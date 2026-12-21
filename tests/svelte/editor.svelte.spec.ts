@@ -159,6 +159,14 @@ describe('stored cover normalization',()=>{
 });
 
 describe('actual BO cover form',()=>{
+  it('localizes managed imports and falls back to English',()=>{
+    for(const key of ['imageImport','imageWarning','imageWarningHint','imageContinue','slot_thumbnail','slot_list','slot_cover','slot_modal','imageBusy','documentTypeHint']){
+      expect(label('en',key)).not.toBe(key);
+      expect(label('fr',key)).not.toBe(key);
+      expect(label('fr',key)).not.toBe(label('en',key));
+      expect(label('xx',key)).toBe(label('en',key));
+    }
+  });
   it.each(['section','page','faq'] as const)('selects and removes a raster cover on %s independently of attachments and saves the reference',async(kind)=>{
     setUiLanguage('en');
     const png=Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII='),char=>char.charCodeAt(0));
@@ -171,6 +179,10 @@ describe('actual BO cover form',()=>{
     const identity={id,kind,content_key:null,parent_id:null,sort_order:0,titles:{en:'Section A'}};
     const second={...image,id:'d'.repeat(32),originalName:'second.png'};
     const trial={...image,id:'e'.repeat(32),originalName:'trial.png',canPurge:true};
+    const uploaded={...image,id:'f'.repeat(32),originalName:'small.png'};
+    const root='/apibo/contents/'+id+'/en/images';
+    const intent='1'.repeat(32);
+    const pending=root+'/'+uploaded.id+'/gallery/'+intent;
     let trialDeleted=false;
     let cover_id:string|null=null;
     let gallery=[image,second];
@@ -182,7 +194,25 @@ describe('actual BO cover form',()=>{
     const api=vi.mocked(boApi);
     api.mockReset();
     api.mockImplementation(async (path,init)=>{
-      if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'en',name:'English',primary:true,active:true,pre_open:false}],multilingual:false,canEdit:true,canPublish:true}};
+      if(path===root+'/gallery'){
+        expect(init?.method).toBe('POST');
+        expect((init?.body as FormData).get('file')).toBeInstanceOf(File);
+        return {data:{status:'confirmation_required',usage:'gallery',uploadId:uploaded.id,confirmationId:intent,width:320,height:200,insufficient:['modal']}};
+      }
+      if(path===pending&&init?.method==='DELETE')return {data:{status:'cancelled'}};
+      if(path===pending+'/confirm'){
+        expect(init?.method).toBe('POST');
+        expect(JSON.parse(String(init?.body))).toEqual({confirmed:true});
+        return {data:{status:'ready',usage:'gallery',document:uploaded}};
+      }
+      if(path.startsWith(root+'/')){
+        const document=[image,second].find(row=>path.startsWith(root+'/'+row.id+'/'));
+        expect(document).toBeDefined();
+        expect(init?.method).toBe('POST');
+        expect(init?.body).toBeUndefined();
+        return {data:{status:'ready',usage:path.split('/').pop(),document}};
+      }
+      if(path==='/apibo/contents/context')return {data:{managedImages:kind==='page',languages:[{iso_code:'en',name:'English',primary:true,active:true,pre_open:false}],multilingual:false,canEdit:true,canPublish:true}};
       if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:1,items:[identity],next:null}};
       if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,child_counts:{section:3,page:12},locales:[{locale:'en',slug:'section-a',generation,draft_revision:publishedRevision===null?generation:null,published_revision:publishedRevision}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
       if(path.includes('/revisions/'))return {data:{revision:publishedRevision??generation,title,body:'<p>Text</p>',seo_title:'',seo_description:'',faq_items:kind==='faq'?[{question:'Question?',answer:'Answer.'}]:null,attachments:gallery.map(present),cover_id,cover:cover_id===image.id?present(image):cover_id===second.id?present(second):null}};
@@ -326,6 +356,31 @@ describe('actual BO cover form',()=>{
     expect(JSON.parse(String(direct[0][1]?.body)).title).toBe('Updated section');
     expect(api.mock.calls.filter(([path,init])=>path.endsWith(kind==='faq'?'/faq-draft':'/draft')&&init?.method==='PUT')).toHaveLength(2);
     expect(api.mock.calls.some(([path])=>path.endsWith('/publish'))).toBe(false);
+    if(kind==='page'){
+      expect(api.mock.calls.some(([path])=>path===root+'/'+image.id+'/cover')).toBe(true);
+      expect(api.mock.calls.some(([path])=>path===root+'/'+image.id+'/gallery')).toBe(true);
+      const input=document.querySelector<HTMLInputElement>('input[type="file"][accept*="image/png"]')!;
+      const choose=()=>{
+        const transfer=new DataTransfer();
+        transfer.items.add(new File([blob],'small.png',{type:'image/png'}));
+        input.files=transfer.files;
+        input.dispatchEvent(new Event('change',{bubbles:true}));
+      };
+      const prompt=screen.getByRole('dialog',{name:'Image too small'});
+      choose();
+      await expect.element(prompt.getByText('Enlarged view')).toBeVisible();
+      await prompt.getByRole('button',{name:'Cancel',exact:true}).click();
+      await expect.poll(()=>api.mock.calls.some(([path,init])=>path===pending&&init?.method==='DELETE')).toBe(true);
+      await expect.poll(()=>input.disabled).toBe(false);
+      expect(images.getByRole('group',{name:'small.png'}).query()).toBeNull();
+      choose();
+      await prompt.getByRole('button',{name:'Continue',exact:true}).click();
+      await expect.element(images.getByRole('group',{name:'small.png',exact:true})).toBeVisible();
+      expect(api.mock.calls.filter(([path])=>path===pending+'/confirm')).toHaveLength(1);
+      expect(api.mock.calls.some(([path,init])=>path.endsWith('/documents')&&init?.method==='POST')).toBe(false);
+    }else{
+      expect(api.mock.calls.some(([path])=>path.startsWith(root+'/'))).toBe(false);
+    }
   });
 });
 
@@ -576,5 +631,51 @@ describe('actual BO section deletion',()=>{
     await dialog.getByRole('button',{name:'Move here and delete'}).click();
     await expect.element(screen.getByRole('button',{name:'Create section',exact:true})).toBeVisible();
     expect(deleted).toBe(true);
+  });
+});
+
+
+describe('shared media when creating a translation',()=>{
+  it('displays inherited cover and gallery before the first save and submits the observed source revision',async()=>{
+    setUiLanguage('en');setTranslationLanguage('fr');
+    const api=vi.mocked(boApi);api.mockReset();
+    const blob=new Blob([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII='),char=>char.charCodeAt(0))],{type:'image/png'});
+    vi.mocked(boApiBlob).mockReset();vi.mocked(boApiBlob).mockResolvedValue(blob);
+    const id='a'.repeat(32);
+    const cover={id:'b'.repeat(32),originalName:'cover.png',mimeType:'image/png',size:blob.size,visibility:'private'};
+    const gallery={...cover,id:'c'.repeat(32),originalName:'gallery.png',displayName:'Gallery.png',alt:'Description française'};
+    const identity={id,kind:'page',content_key:null,parent_id:null,sort_order:0,titles:{fr:'Article source'}};
+    const fr={locale:'fr',slug:'source',generation:2,draft_revision:null,published_revision:1};
+    const en={locale:'en',slug:'translation',generation:1,draft_revision:1,published_revision:null};
+    let created=false;
+    api.mockImplementation(async(path,init)=>{
+      if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'fr',name:'Français',primary:true,active:true,pre_open:false},{iso_code:'en',name:'English',primary:false,active:true,pre_open:false}],multilingual:true,canEdit:true,canPublish:true}};
+      if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:1,items:[identity],next:null}};
+      if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,locales:created?[en,fr]:[fr],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
+      if(path.includes('/revisions/'))return {data:{revision:1,title:path.includes('/en/')?'Translation':'Article source',body:'',seo_title:'',seo_description:'',faq_items:null,cover_id:cover.id,cover,attachments:[path.includes('/en/')?{...gallery,alt:''}:gallery]}};
+      if(path.endsWith('/documents'))return {data:[cover,gallery]};
+      if(path.startsWith('/apibo/contents/slug-preview?'))return {data:{slug:'translation'}};
+      if(path.endsWith('/en/initial-draft')&&init?.method==='POST'){
+        const data=JSON.parse(String(init.body));
+        expect(data.media_source).toEqual({locale:'fr',revision:1});
+        expect(data.title).toBe('Translation');
+        created=true;return {data:en};
+      }
+      throw new Error('Unexpected request: '+path);
+    });
+    const screen=render(ContentsPage);
+    await screen.getByRole('button',{name:'Standalone articles',exact:true}).click();
+    await screen.getByRole('button',{name:'Open',exact:true}).click();
+    await expect.element(screen.getByRole('textbox',{name:'Title',exact:true})).toHaveValue('Article source');
+    await screen.getByRole('button',{name:'Translation language'}).click();
+    await screen.getByRole('option',{name:/English/}).click();
+    await expect.element(screen.getByRole('textbox',{name:'Title',exact:true})).toHaveValue('');
+    await expect.element(screen.getByRole('region',{name:'Cover image'}).getByRole('button',{name:'View cover',exact:true})).toBeVisible();
+    await expect.element(screen.getByRole('region',{name:'Gallery',exact:true}).getByRole('group',{name:'Gallery.png',exact:true})).toBeVisible();
+    expect(screen.getByText('Description française',{exact:true}).query()).toBeNull();
+    await screen.getByRole('textbox',{name:'Title',exact:true}).fill('Translation');
+    await screen.getByRole('button',{name:'Save draft'}).click();
+    await expect.poll(()=>created).toBe(true);
+    await expect.element(screen.getByRole('textbox',{name:'Title',exact:true})).toHaveValue('Translation');
   });
 });

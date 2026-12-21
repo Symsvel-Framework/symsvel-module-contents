@@ -1,5 +1,6 @@
 import { publicApi, apiBaseUrl } from '../../api/client';
-export type PublicAttachment = {id:string;originalName:string;mimeType:string;size:number;visibility:'private';displayName?:string;alt?:string};
+export type ImageSlot = 'thumbnail'|'list'|'cover'|'modal';
+export type PublicAttachment = {id:string;originalName:string;mimeType:string;size:number;visibility:'private';displayName?:string;alt?:string;variants?:Partial<Record<ImageSlot,string>>};
 export type PublicLink = {id:string;kind:'section'|'page';title:string;slug:string};
 export type ChildPage = {items:PublicLink[];next:number|null};
 export type PublicNavigation = {parent:PublicLink|null;sections:ChildPage|null;articles:ChildPage|null};
@@ -12,9 +13,22 @@ export async function fetchPage(locale:string,slug:string,signal:AbortSignal):Pr
   return data;
 }
 
+/** Managed variants never fall back to a raw private original. */
+export function variantUrl(item:PublicAttachment,slot:ImageSlot):string|null {
+  const value=item.variants?.[slot];
+  if(typeof value!=='string')return null;
+  try{
+    const url=new URL(value);
+    if(!['http:','https:'].includes(url.protocol)||url.username||url.password||url.search||url.hash
+      ||! /\/image-projections\/[a-f0-9]{32}\.(jpeg|png|webp|avif)$/.test(url.pathname))return null;
+    return url.href;
+  }catch{return null;}
+}
+
 /** A navigation download, not a credentialed public binary fetch. */
 export function attachmentUrl(page:EditorialPage,item:PublicAttachment):string|null {
   if(!/^[a-f0-9]{32}$/.test(page.id)||!/^[a-f0-9]{32}$/.test(item.id)||!/^[a-z]{2,4}$/.test(page.locale)||!Number.isSafeInteger(page.revision)||page.revision<1)return null;
+  if(item.variants!==undefined)return variantUrl(item,'modal');
   return apiBaseUrl()+'/apiopen/contents/front/'+page.locale+'/id/'+page.id+'/revisions/'+page.revision+'/documents/'+item.id;
 }
 
@@ -23,6 +37,7 @@ export function coverUrl(page:EditorialPage):string|null {
   const item=page.cover;
   if(!item||!['image/jpeg','image/png','image/gif','image/webp','image/avif'].includes(item.mimeType))return null;
   if(!/^[a-f0-9]{32}$/.test(page.id)||!/^[a-f0-9]{32}$/.test(item.id)||!/^[a-z]{2,4}$/.test(page.locale)||!Number.isSafeInteger(page.revision)||page.revision<1)return null;
+  if(item.variants!==undefined)return variantUrl(item,'cover');
   return apiBaseUrl()+'/apiopen/contents/front/'+page.locale+'/id/'+page.id+'/revisions/'+page.revision+'/cover/'+item.id;
 }
 

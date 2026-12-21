@@ -1,6 +1,6 @@
 <script lang="ts">
   import { generatedTranslation } from '../../i18n/generated-translations';
-  import { fetchPage, attachmentUrl, coverUrl, editorialHref, fetchChildren, type ChildPage, type EditorialPage } from './public-page';
+  import { fetchPage, attachmentUrl, coverUrl, variantUrl, editorialHref, fetchChildren, type ChildPage, type EditorialPage } from './public-page';
   import fr from '../../translations/contents/fr';
   import en from '../../translations/contents/en';
   let {locale,slug}: {locale:string;slug:string}=$props();
@@ -13,6 +13,8 @@
   let childError=$state(false);
   let request:AbortController|null=null;
   const cover=$derived(content?coverUrl(content):null);
+  const gallery=$derived(content?.attachments?.filter(item=>item.variants!==undefined&&variantUrl(item,'list'))??[]);
+  const downloads=$derived(content?.attachments?.filter(item=>item.variants===undefined)??[]);
   const dictionaries:Record<string,Readonly<Record<keyof typeof en,string>>>={fr,en};
   const t=(key:keyof typeof en)=>generatedTranslation(locale,'app.contents.'+key)??dictionaries[locale.toLowerCase().split(/[-_]/)[0]]?.[key]??en[key];
   async function more(kind:'section'|'page'){
@@ -63,8 +65,23 @@
       {/each}
       {#if childError}<p role="alert">{t('childrenUnavailable')}</p>{/if}
     {/if}
-    {#if content.attachments?.length}
-      <section><h2>{t('attachments')}</h2><ul>{#each content.attachments as item (item.id)}{@const href=attachmentUrl(content,item)}{#if href}<li><a {href} rel="noreferrer" referrerpolicy="no-referrer">{item.displayName??item.originalName}</a></li>{/if}{/each}</ul></section>
+    {#if gallery.length}
+      <section><h2>{t('gallery')}</h2><div class="editorial-gallery">
+        {#each gallery as item (item.id)}
+          {@const src=variantUrl(item,'list')}
+          {@const href=variantUrl(item,'modal')}
+          {#if src}
+            <figure>
+              {#if href}<a {href} rel="noreferrer" referrerpolicy="no-referrer" aria-label={item.displayName??item.originalName}><img {src} alt={item.alt??''} loading="lazy" decoding="async" referrerpolicy="no-referrer"/></a>
+              {:else}<img {src} alt={item.alt??''} loading="lazy" decoding="async" referrerpolicy="no-referrer"/>{/if}
+              <figcaption>{item.displayName??item.originalName}</figcaption>
+            </figure>
+          {/if}
+        {/each}
+      </div></section>
+    {/if}
+    {#if downloads.length}
+      <section><h2>{t('attachments')}</h2><ul>{#each downloads as item (item.id)}{@const href=attachmentUrl(content,item)}{#if href}<li><a {href} rel="noreferrer" referrerpolicy="no-referrer">{item.displayName??item.originalName}</a></li>{/if}{/each}</ul></section>
     {/if}
   </article>
 {:else if status==='loading'}
@@ -77,6 +94,9 @@
   .editorial-cover{display:block;width:100%;height:auto;max-height:28rem;object-fit:contain;margin-block:1rem;}
   .editorial-children{margin-block:1.5rem;}
   .editorial-children li{margin-block:.5rem;}
+  .editorial-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,14rem),1fr));gap:1rem}
+  .editorial-gallery figure{margin:0;min-width:0}
+  .editorial-gallery img{display:block;width:100%;height:auto;object-fit:contain}
   .editorial-body{line-height:1.65}
   details{padding-block:0.75rem;border-bottom:1px solid currentColor}
   summary{cursor:pointer;font-weight:600}

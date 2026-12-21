@@ -1,4 +1,14 @@
 export default {
+  "imageImport": "Import image",
+  "imageWarning": "Image too small",
+  "imageWarningHint": "The resolution is too low for these sizes. Continue with this image?",
+  "imageContinue": "Continue",
+  "slot_thumbnail": "Thumbnail",
+  "slot_list": "List",
+  "slot_cover": "Cover",
+  "slot_modal": "Enlarged view",
+  "imageBusy": "Image processing is busy. Try again shortly.",
+  "documentTypeHint": "Choose a PDF or text file. Use the gallery for images.",
   "title": "Contents",
   "permissions": {
     "list": "Read contents and their revisions",
@@ -11,6 +21,7 @@ export default {
     "forbidden": "Access denied.",
     "not_found": "Content not found.",
     "conflict": "Content has changed or a value already exists.",
+    "committed_write_incomplete": "Change saved, but image publication or withdrawal is incomplete. Reload the saved version and have recovery checked before retrying.",
     "unavailable": "Service unavailable."
   },
   "intro": "Write content, prepare its languages and manage publication.",

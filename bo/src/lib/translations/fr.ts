@@ -1,4 +1,14 @@
 export default {
+  "imageImport": "Importer une image",
+  "imageWarning": "Image trop petite",
+  "imageWarningHint": "La résolution est insuffisante pour ces formats. Continuer avec cette image ?",
+  "imageContinue": "Continuer",
+  "slot_thumbnail": "Miniature",
+  "slot_list": "Liste",
+  "slot_cover": "Couverture",
+  "slot_modal": "Agrandissement",
+  "imageBusy": "Le traitement des images est occupé. Réessayez dans un instant.",
+  "documentTypeHint": "Choisissez un fichier PDF ou texte. Pour une image, utilisez la galerie.",
   "title": "Contenus",
   "permissions": {
     "list": "Consulter les contenus et leurs révisions",
@@ -11,6 +21,7 @@ export default {
     "forbidden": "Action interdite.",
     "not_found": "Contenu introuvable.",
     "conflict": "Le contenu a changé ou une donnée existe déjà.",
+    "committed_write_incomplete": "Modification enregistrée, mais la publication ou le retrait des images reste inachevé. Rechargez la version enregistrée et faites vérifier la récupération avant de recommencer.",
     "unavailable": "Service indisponible."
   },
   "intro": "Rédigez les contenus, préparez leurs langues et gérez leur publication.",

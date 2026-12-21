@@ -177,8 +177,8 @@ final readonly class ContentAcceptance
                 throw new \RuntimeException('contents.acceptance.integrity');
             }
             $documentId = $this->connection->fetchOne(
-                'SELECT document_id FROM symsvel_content_uploads WHERE id = ? AND content_id = ? AND locale = ?',
-                [$upload, $id, $locale],
+                'SELECT document_id FROM symsvel_content_uploads WHERE id = ? AND content_id = ? AND preparing_usage IS NULL',
+                [$upload, $id],
             );
             $document = is_string($documentId) ? $this->documents->find($documentId) : null;
             if ($document === null || $document->visibility !== DocumentVisibility::PRIVATE
@@ -218,8 +218,8 @@ final readonly class ContentAcceptance
         $row = $this->connection->fetchAssociative(
             'SELECT u.id, d.original_name, d.mime_type, d.size, d.sha256
              FROM symsvel_content_uploads u JOIN symsvel_documents d ON d.id = u.document_id
-             WHERE u.id = ? AND u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ?',
-            [$upload, $id, $locale, 'private', 'ready'],
+             WHERE u.id = ? AND u.content_id = ? AND u.preparing_usage IS NULL AND d.visibility = ? AND d.state = ?',
+            [$upload, $id, 'private', 'ready'],
         );
         if ($row === false || !preg_match('/\A[0-9a-f]{64}\z/D', $row['sha256'])
             || (int) $row['size'] < 0 || (int) $row['size'] > 10 * 1024 * 1024) {
