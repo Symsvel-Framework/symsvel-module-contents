@@ -89,7 +89,7 @@ final readonly class ContentsImagesController
             if ($error->getMessage() === 'contents.locale.not_found') return self::failure(404,'not_found');
             if ($error->getMessage() === 'contents.documents.recovery_conflict') return self::failure(409,'conflict');
             if ($error instanceof \InvalidArgumentException && $error->getMessage() === '') return self::failure(400,'invalid_request');
-            $this->logger->warning('contents.images.unavailable',['exception_class'=>$error::class]);
+            $this->logger->warning('contents.images.unavailable',ImageFailureContext::from($error));
             return self::failure(503,'unavailable');
         } catch (\JsonException) {
             return self::failure(400,'invalid_request');
@@ -97,7 +97,7 @@ final readonly class ContentsImagesController
             if ($error instanceof \RuntimeException && $error->getMessage() === 'documents.upload.image_processing_busy') {
                 return self::failure(409,'image_processing_busy',$this->errors->translate($error,self::uiLocale($request)));
             }
-            $this->logger->warning('contents.images.unavailable',['exception_class'=>$error::class]);
+            $this->logger->warning('contents.images.unavailable',ImageFailureContext::from($error));
             return self::failure(503,'unavailable');
         }
     }
