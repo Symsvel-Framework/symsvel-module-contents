@@ -1,0 +1,56 @@
+import { describe, it, expect, vi } from 'vitest';
+import { render } from 'vitest-browser-svelte';
+import { boApi } from '../../api/session';
+import { setUiLanguage, setTranslationLanguage } from '../../api/locales';
+import ContentsPage from './routes/contents/+page.svelte';
+vi.mock('../../api/session', () => ({ boApi: vi.fn(), boApiBlob: vi.fn() }));
+
+describe('actual project-owned configuration in assembled Contents', () => {
+  it('applies the local CSS and sends formatted HTML through the regular save action without source access', async () => {
+    setUiLanguage('en'); setTranslationLanguage('en');
+    const api = vi.mocked(boApi);
+    const id = 'a'.repeat(32);
+    const identity = {id,kind:'section',content_key:null,parent_id:null,sort_order:0,titles:{en:'Styled'}};
+    let body = '<p>Text</p>';
+    let generation = 1;
+    api.mockImplementation(async (path, init) => {
+      if(path==='/apibo/contents/context')return {data:{languages:[{iso_code:'en',name:'English',primary:true,active:true,pre_open:false}],multilingual:false,canEdit:true,canPublish:true,canEditSource:false}};
+      if(path.startsWith('/apibo/contents/structure?'))return {data:{generation:1,items:[identity],next:null}};
+      if(path==='/apibo/contents/'+id)return {data:{...identity,breadcrumbs:[],structure_generation:1,locales:[{locale:'en',slug:'styled',generation,draft_revision:generation,published_revision:null}],exposure:{app:{visibility:'hidden',generation:0,eligible:true},front:{visibility:'hidden',generation:0,eligible:true}}}};
+      if(path.includes('/revisions/'))return {data:{revision:generation,title:'Styled',body,seo_title:'',seo_description:'',faq_items:null,attachments:[],cover_id:null,cover:null}};
+      if(path.endsWith('/documents')||path.endsWith('/history'))return {data:[]};
+      if(path.endsWith('/draft')&&init?.method==='PUT'){
+        body=JSON.parse(String(init.body)).body;
+        return {data:{generation:++generation,draft_revision:generation}};
+      }
+      throw new Error('Unexpected request: '+path);
+    });
+    const screen=render(ContentsPage);
+    await screen.getByRole('button',{name:'Open',exact:true}).click();
+    const box=screen.getByRole('textbox',{name:'HTML content',exact:true});
+    await expect.element(box).toBeVisible();
+    expect(screen.getByRole('button',{name:'HTML source',exact:true}).query()).toBeNull();
+    await expect.element(screen.getByLabelText('Text color',{exact:true})).toBeVisible();
+    await expect.element(screen.getByLabelText('Background color',{exact:true})).toBeVisible();
+    expect(screen.getByRole('button',{name:'Heading 2',exact:true}).query()).toBeNull();
+    const root=box.element() as HTMLElement;
+    root.focus();
+    const selection=document.getSelection()!;
+    const range=document.createRange();
+    range.selectNodeContents(root.querySelector('p')!);
+    selection.removeAllRanges();selection.addRange(range);
+    document.dispatchEvent(new Event('selectionchange'));
+    await screen.getByRole('button',{name:'Apply text color',exact:true}).click();
+    await screen.getByRole('button',{name:'Apply background color',exact:true}).click();
+    await screen.getByRole('combobox',{name:'Text style',exact:true}).selectOptions('editorial-lead');
+    const styled=root.querySelector('.editorial-lead');
+    expect(styled).not.toBeNull();
+    expect(getComputedStyle(styled!).fontWeight).toBe('600');
+    await screen.getByRole('button',{name:'Save draft',exact:true}).click();
+    await expect.poll(()=>api.mock.calls.some(([path,init])=>path.endsWith('/draft')&&init?.method==='PUT')).toBe(true);
+    expect(body).toContain('style="color: #000000"');
+    expect(body).toContain('style="background-color: #ffff00"');
+    expect(body).toContain('class="editorial-lead"');
+    expect(root.textContent).toBe('Text');
+  });
+});

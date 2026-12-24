@@ -21,14 +21,27 @@ export type StructureEntry = ContentIdentity & { parent_id:string|null; sort_ord
 export type Structure = { generation:number; items:StructureEntry[]; next:string|null };
 export type Detail = ContentIdentity & { parent_id:string|null; breadcrumbs:StructureEntry[]; structure_generation:number; child_counts?:{section:number;page:number}; revision?:boolean; revision_generation?:number; locales: LocaleRow[]; exposure: Record<Scope, Exposure> };
 export type FaqItem = { question: string; answer: string };
-export type Attachment = { id:string; originalName:string; mimeType:string; size:number; visibility:'private' };
+export type Attachment = { id:string; originalName:string; mimeType:string; size:number; visibility:'private'; displayName?:string; alt?:string; canPurge?:boolean };
+export type ImageMetadata = {id:string;name:string;alt:string};
+export function mediaName(item:Attachment):string {return item.displayName??item.originalName;}
+export function selectedImageMetadata(items:readonly (Attachment|null)[]):ImageMetadata[] {
+  return items.filter((item):item is Attachment=>item!==null&&isCoverImage(item)&&(item.displayName!==undefined||item.alt!==undefined))
+    .map(item=>({id:item.id,name:mediaName(item),alt:item.alt??''})).sort((a,b)=>a.id.localeCompare(b.id));
+}
+export function imageMetadataError(item:Attachment,name:string,alt:string,items:readonly (Attachment|null)[]):string|null {
+  const clean=name.trim(),description=alt.trim();
+  if(!clean||clean==='.'||clean==='..'||new TextEncoder().encode(name).length>255||new TextEncoder().encode(alt).length>2048
+    ||Array.from(description).length>512||/[\p{Cc}]/u.test(name+alt)||/[\\/:*?"<>|]/.test(name))return 'imageMetadataInvalid';
+  if(items.some(other=>other!==null&&other.id!==item.id&&isCoverImage(other)&&mediaName(other).trim().toLowerCase()===clean.toLowerCase()))return 'imageMetadataDuplicate';
+  return null;
+}
 export const coverTypes = ['image/jpeg','image/png','image/gif','image/webp','image/avif'] as const;
 export function isCoverImage(item: {mimeType:string}):boolean {return coverTypes.some(type=>type===item.mimeType);}
 export type Revision = { cover?:Attachment|null; cover_id?:string|null; attachments: Attachment[]; faq_items: FaqItem[] | null; revision: number; title: string; body: string; seo_title: string; seo_description: string };
 export type HistoryRow = { revision: number; title: string; created_at: string };
 export type OfficialVersion = { version_number: number; revision: number; published_at: string };
 export type Language = { iso_code: string; name: string; primary:boolean; active:boolean; pre_open:boolean };
-export type EditorialContext = { languages:Language[]; multilingual:boolean; canEdit:boolean; canPublish:boolean };
+export type EditorialContext = { languages:Language[]; multilingual:boolean; canEdit:boolean; canPublish:boolean; managedImages?:boolean; canEditSource?:boolean };
 export function editingLanguage(context:EditorialContext, candidate:string|null, ui:string|null):string {
   const primary=context.languages.find(row=>row.primary)?.iso_code??'';
   if(!context.multilingual)return primary;
@@ -65,6 +78,8 @@ export function publicationStatus(language: string | null, row: LocaleRow, versi
 
 export function errorKey(error: unknown): string {
   if (error instanceof ApiError) {
+    if (error.code === 'image_processing_busy') return 'imageBusy';
+    if (error.code === 'committed_write_incomplete') return 'errors.committed_write_incomplete';
     const keys: Record<number, string> = {400:'invalid_request',401:'unauthorized',403:'forbidden',404:'not_found',409:'conflict'};
     return 'errors.' + (keys[error.status] ?? 'unavailable');
   }

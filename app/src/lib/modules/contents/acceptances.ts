@@ -4,7 +4,7 @@ import fr from '../../translations/contents/fr';
 import en from '../../translations/contents/en';
 
 export type AcceptanceSummary={content_id:string;locale:string;version_number:number;accepted_at:string;title:string};
-export type AcceptanceMedia={id:string;originalName:string;mimeType:string;size:number;sha256:string};
+export type AcceptanceMedia={id:string;originalName:string;mimeType:string;size:number;sha256:string;displayName?:string;alt?:string};
 export type AcceptanceProof=Omit<AcceptanceSummary,'title'>&{snapshot_sha256:string;snapshot:{revision:number;published_at:string;title:string;body:string;kind:string;faq_items:{question:string;answer:string}[]|null;cover:AcceptanceMedia|null;attachments:AcceptanceMedia[]}};
 export type AcceptancePage={items:AcceptanceSummary[];next:string|null};
 export function acceptanceCopy(language:string,key:keyof typeof en):string {

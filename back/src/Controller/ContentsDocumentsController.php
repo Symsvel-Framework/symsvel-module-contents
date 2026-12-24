@@ -15,6 +15,7 @@ use SymSvel\Module\Contents\Editorial\EditorialDocuments;
 use SymSvel\Module\Contents\Publication\ContentExposure;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Documents\DocumentCreationException;
+use SymSvel\Module\Documents\Image\ImageUsage;
 use SymSvel\Module\Documents\Http\DocumentResponseFactory;
 use SymSvel\Module\Languages\Service\LanguageCatalog;
 
@@ -62,6 +63,18 @@ final readonly class ContentsDocumentsController
         });
     }
 
+    #[Route('/apibo/contents/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/documents/{upload<[a-f0-9]{32}>}', name: 'symsvel_contents_documents_purge', methods: ['DELETE'])]
+    public function purge(Request $request,string $id,string $locale,string $upload): Response
+    {
+        return $this->bo($request,'edit',function () use ($request,$id,$locale,$upload): Response {
+            if ($request->getContent() !== '' || !in_array($locale,array_column($this->languages->availableForAdministration(),'iso_code'),true)) {
+                throw new \InvalidArgumentException();
+            }
+            if (!$this->documents->purgeImage($id,$locale,$upload)) return self::fail(404);
+            return self::json(['data'=>['deleted'=>true]]);
+        });
+    }
+
     #[Route('/apibo/contents/{id<[a-f0-9]{32}>}/{locale<[a-z]{2,4}(?:-[a-z0-9]{2,8})*>}/documents/{upload<[a-f0-9]{32}>}/{mode<preview|download>}', name: 'symsvel_contents_documents_read', methods: ['GET'])]
     public function read(Request $request,string $id,string $locale,string $upload,string $mode): Response
     {
@@ -81,7 +94,8 @@ final readonly class ContentsDocumentsController
         // does not retain access after a new publication or visibility change.
         $page = $this->exposure->byId($scope,$locale,$id);
         if ($page === null || $page['revision'] !== $revision
-            || !in_array($upload,array_column($page['attachments'],'id'),true)) {
+            || !in_array($upload,array_column($page['attachments'],'id'),true)
+            || $this->exposure->usesImageGeneration($page,$upload,ImageUsage::Gallery)) {
             return self::fail(404);
         }
         $document = $this->documents->ownedDocument($id,$locale,$upload);
@@ -101,7 +115,8 @@ final readonly class ContentsDocumentsController
     public function publishedCover(string $scope,string $locale,string $id,int $revision,string $upload): Response
     {
         $page = $this->exposure->byId($scope,$locale,$id);
-        if ($page === null || $page['revision'] !== $revision || ($page['cover']['id'] ?? null) !== $upload) {
+        if ($page === null || $page['revision'] !== $revision || ($page['cover']['id'] ?? null) !== $upload
+            || $this->exposure->usesImageGeneration($page,$upload,ImageUsage::Cover)) {
             return self::fail(404);
         }
         $document = $this->documents->ownedDocument($id,$locale,$upload);

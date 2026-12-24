@@ -8,6 +8,7 @@ use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Types\Types;
 use SymSvel\Module\Contents\Editorial\EditorialHtml;
 use SymSvel\Module\Contents\Editorial\FaqItems;
+use SymSvel\Module\Contents\Editorial\ImageMetadata;
 use SymSvel\Module\Contents\Persistence\ContentRepository;
 use SymSvel\Module\Documents\DocumentService;
 use SymSvel\Module\Documents\DocumentVisibility;
@@ -73,7 +74,7 @@ final readonly class ContentAcceptance
             $attachments = [];
             foreach ($this->contents->attachmentIds($id, $locale, $revision) as $upload) {
                 if ($upload !== $coverId) {
-                    $attachments[] = $this->media($id, $locale, $upload);
+                    $attachments[] = $this->media($id, $locale, $upload, $revision);
                 }
             }
             $snapshot = [
@@ -83,7 +84,7 @@ final readonly class ContentAcceptance
                 'title' => $row['title'],
                 'body' => $this->html->sanitize($row['body']),
                 'faq_items' => $row['kind'] === 'faq' ? FaqItems::decode($row['faq_items']) : null,
-                'cover' => $coverId === null ? null : $this->media($id, $locale, $coverId),
+                'cover' => $coverId === null ? null : $this->media($id, $locale, $coverId, $revision),
                 'attachments' => $attachments,
             ];
             $json = json_encode($snapshot, JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
@@ -166,17 +167,18 @@ final readonly class ContentAcceptance
             return null;
         }
         $snapshot = $proof['snapshot'];
+        $revision = (int) $snapshot['revision'];
         foreach (array_filter([$snapshot['cover'], ...$snapshot['attachments']]) as $media) {
             if ($media['id'] !== $upload) {
                 continue;
             }
-            $current = $this->media($id, $locale, $upload);
+            $current = $this->media($id, $locale, $upload, $revision);
             if ($current !== $media) {
                 throw new \RuntimeException('contents.acceptance.integrity');
             }
             $documentId = $this->connection->fetchOne(
-                'SELECT document_id FROM symsvel_content_uploads WHERE id = ? AND content_id = ? AND locale = ?',
-                [$upload, $id, $locale],
+                'SELECT document_id FROM symsvel_content_uploads WHERE id = ? AND content_id = ? AND preparing_usage IS NULL',
+                [$upload, $id],
             );
             $document = is_string($documentId) ? $this->documents->find($documentId) : null;
             if ($document === null || $document->visibility !== DocumentVisibility::PRIVATE
@@ -211,22 +213,22 @@ final readonly class ContentAcceptance
         return null;
     }
 
-    private function media(string $id, string $locale, string $upload): array
+    private function media(string $id, string $locale, string $upload, int $revision): array
     {
         $row = $this->connection->fetchAssociative(
             'SELECT u.id, d.original_name, d.mime_type, d.size, d.sha256
              FROM symsvel_content_uploads u JOIN symsvel_documents d ON d.id = u.document_id
-             WHERE u.id = ? AND u.content_id = ? AND u.locale = ? AND d.visibility = ? AND d.state = ?',
-            [$upload, $id, $locale, 'private', 'ready'],
+             WHERE u.id = ? AND u.content_id = ? AND u.preparing_usage IS NULL AND d.visibility = ? AND d.state = ?',
+            [$upload, $id, 'private', 'ready'],
         );
         if ($row === false || !preg_match('/\A[0-9a-f]{64}\z/D', $row['sha256'])
             || (int) $row['size'] < 0 || (int) $row['size'] > 10 * 1024 * 1024) {
             throw new \DomainException('contents.acceptance.integrity');
         }
-        return [
+        return ImageMetadata::present([
             'id'=>$row['id'], 'originalName'=>$row['original_name'], 'mimeType'=>$row['mime_type'],
             'size'=>(int) $row['size'], 'sha256'=>$row['sha256'],
-        ];
+        ], $this->contents->imageMetadata($id, $locale, $revision));
     }
 
     private static function validate(string $id, string $locale, int $version): void

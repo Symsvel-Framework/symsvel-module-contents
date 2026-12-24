@@ -14,7 +14,7 @@
   import Alert from '../../../../components/Alert.svelte';
   import Modal from '../../../../components/Modal.svelte';
   import RichTextEditor from '../../../../components/RichTextEditor.svelte';
-  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, reorderAttachments, revisionMedia, publicationStatus, type Kind, type Scope, type Structure, type StructureEntry, type Definition, type Detail, type LocaleRow, type Revision, type OfficialVersion, type FaqItem, type Attachment, type EditorialContext, type DeletionPlan, type TrashPage } from '../../presentation';
+  import { kinds, scopes, label, definitionLabel, contentTitle, errorKey, editingLanguage, coverTypes, isCoverImage, reorderAttachments, revisionMedia, publicationStatus, mediaName, selectedImageMetadata, imageMetadataError, type Kind, type Scope, type Structure, type StructureEntry, type Definition, type Detail, type LocaleRow, type Revision, type OfficialVersion, type FaqItem, type Attachment, type EditorialContext, type DeletionPlan, type TrashPage } from '../../presentation';
 
   const menuComponents=import.meta.glob<Component<{contentId:string|null;disabled?:boolean}>>('../../../menus/ContentMenuSelector.svelte',{eager:true,import:'default'});
   // A Vite glob can be empty even though its inferred index signature is non-optional.
@@ -38,6 +38,7 @@
   const newIdentity = $derived(detail!==null&&detail.id==='');
   const pendingLocale = $derived(current!==null&&current.slug==='');
   let saved = $state<Revision | null>(null);
+  let mediaSource = $state<{locale:string;revision:number}|null>(null);
   let historyOpen = $state(false);
   let historyRows = $state<OfficialVersion[]>([]);
   let disableRevisionOpen = $state(false);
@@ -51,11 +52,54 @@
   let attached = $state<Attachment[]>([]);
   let coverId = $state<string|null>(null);
   let cover = $state<Attachment|null>(null);
-  const supportsCover = $derived(detail?.kind==='section'||detail?.kind==='page');
+  const supportsCover = $derived(detail?.kind==='section'||detail?.kind==='page'||detail?.kind==='faq');
   const gallery = $derived(attached.filter(item=>isCoverImage(item)&&item.id!==coverId));
   let available = $state<Attachment[]>([]);
+  const coverChoices = $derived([...gallery,...available.filter(item=>isCoverImage(item)&&item.id!==coverId&&!attached.some(doc=>doc.id===item.id))]);
+  const attachedDocuments = $derived(attached.filter(item=>!isCoverImage(item)));
+  const availableDocuments = $derived(available.filter(item=>!isCoverImage(item)&&!attached.some(doc=>doc.id===item.id)));
+  const availableImages = $derived(available.filter(item=>isCoverImage(item)&&item.id!==coverId&&!attached.some(doc=>doc.id===item.id)));
   let documentCursor = $state<string|null>(null);
   let previewDocument = $state<Attachment|null>(null);
+  let metadataItem = $state<Attachment|null>(null);
+  let purgeItem = $state<Attachment|null>(null);
+  function closePurge(){if(!busy)purgeItem=null;}
+  function requestPurge(item:Attachment){
+    if(busy||!context.canEdit||pendingLocale||!availableImages.some(row=>row.id===item.id&&row.canPurge===true))return;
+    purgeItem=item;
+  }
+  async function purgeImage(){
+    if(!purgeItem||!detail||!current||!context.canEdit||pendingLocale)return;
+    const item=purgeItem;
+    if(!availableImages.some(row=>row.id===item.id&&row.canPurge===true))return;
+    // Do not reload the content form: preserve unsaved editorial changes.
+    await boApi(documentPath(detail.id,current.locale)+'/'+item.id,{method:'DELETE'});
+    available=available.filter(row=>row.id!==item.id);
+    if(previewDocument?.id===item.id)previewDocument=null;
+    purgeItem=null;
+  }
+  let metadataName = $state('');
+  let metadataAlt = $state('');
+  let metadataError = $state('');
+  const imageMetadata = $derived(selectedImageMetadata([cover,...attached]));
+  const savedImageMetadata = $derived(saved?selectedImageMetadata([revisionMedia(saved).cover,...revisionMedia(saved).attachments]):[]);
+  function editImage(item:Attachment) {
+    if(busy||pendingLocale||!context.canEdit||!isCoverImage(item))return;
+    if(item.id!==coverId&&!attached.some(row=>row.id===item.id))return;
+    metadataItem=item;metadataName=mediaName(item);metadataAlt=item.alt??'';metadataError='';
+  }
+  function closeImageMetadata(){metadataItem=null;metadataName='';metadataAlt='';metadataError='';}
+  function applyImageMetadata() {
+    if(!metadataItem||busy||pendingLocale||!context.canEdit)return;
+    const item=metadataItem;
+    if(item.id!==coverId&&!attached.some(row=>row.id===item.id)){closeImageMetadata();return;}
+    const issue=imageMetadataError(item,metadataName,metadataAlt,[cover,...attached]);
+    if(issue){metadataError=issue;return;}
+    const next={...item,displayName:metadataName.trim(),alt:metadataAlt.trim()};
+    if(cover?.id===item.id)cover=next;
+    attached=attached.map(row=>row.id===item.id?next:row);
+    closeImageMetadata();
+  }
   const maxDocumentBytes = 10*1024*1024;
   const coverAccept = coverTypes.join(',');
   const documentAccept = 'application/pdf,text/plain';
@@ -91,7 +135,7 @@
   let error = $state('');
   let notice = $state(false);
   const t = $derived((key: string) => label($uiLanguage, key));
-  const dirty = $derived(context.canEdit && current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? [])) || coverId !== (saved?revisionMedia(saved).coverId:null) || JSON.stringify(attached.map(item=>item.id)) !== JSON.stringify((saved?revisionMedia(saved).attachments:[]).map(item=>item.id))));
+  const dirty = $derived(context.canEdit && current !== null && (form.title !== (saved?.title ?? '') || form.body !== (saved?.body ?? '') || form.seo_title !== (saved?.seo_title ?? '') || form.seo_description !== (saved?.seo_description ?? '') || (detail?.kind === 'faq' && JSON.stringify(faqItems) !== JSON.stringify(saved?.faq_items ?? [])) || (!pendingLocale && (JSON.stringify(imageMetadata)!==JSON.stringify(savedImageMetadata) || coverId !== (saved?revisionMedia(saved).coverId:null) || JSON.stringify(attached.map(item=>item.id)) !== JSON.stringify((saved?revisionMedia(saved).attachments:[]).map(item=>item.id))))));
   const canChangeRevision = $derived(!moving && context.canEdit && context.canPublish && (newIdentity || (!dirty && typeof detail?.revision_generation === 'number')));
 
   async function run(operation: () => Promise<void>): Promise<void> {
@@ -197,11 +241,28 @@
   }
   async function selectLocale(row: LocaleRow|null) {
     // Clear the previous locale before awaiting: a failed load must not expose stale editable state.
-    current = null; saved = null; historyOpen=false; historyRows = []; disableRevisionOpen=false; inspected = null; restorePending = false; unpublishPending = false; faqItems = []; attached=[]; coverId=null; cover=null; available=[]; documentCursor=null; previewDocument=null;
+    current = null; saved = null; mediaSource=null; historyOpen=false; historyRows = []; disableRevisionOpen=false; inspected = null; restorePending = false; unpublishPending = false; faqItems = []; attached=[]; coverId=null; cover=null; available=[]; documentCursor=null; previewDocument=null; purgeItem=null; closeImageMetadata();
     form = { title:'', body:'', seo_title:'', seo_description:'' };
     followSeoTitle=true;
     if(!row){
-      if(detail&&editLocale&&context.canEdit)current={locale:editLocale,slug:'',generation:0,draft_revision:null,published_revision:null};
+
+      if(detail&&editLocale&&context.canEdit){
+        if(detail.id){
+          const primary=context.languages.find(language=>language.primary)?.iso_code;
+          const candidates=detail.locales.filter(item=>item.locale!==editLocale&&(item.draft_revision??item.published_revision)!==null);
+          const source=candidates.find(item=>item.locale===primary)??candidates[0];
+          const revision=source?.draft_revision??source?.published_revision;
+          if(source&&revision!=null){
+            const inherited=(await boApi<{data:Revision}>(`/apibo/contents/${detail.id}/${source.locale}/revisions/${revision}`)).data;
+            const media=revisionMedia(inherited);
+            mediaSource={locale:source.locale,revision};
+            coverId=media.coverId;
+            cover=media.cover?{...media.cover,...(media.cover.alt!==undefined?{alt:''}:{})}:null;
+            attached=media.attachments.map(item=>({...item,...(item.alt!==undefined?{alt:''}:{})}));
+          }
+        }
+        current={locale:editLocale,slug:'',generation:0,draft_revision:null,published_revision:null};
+      }
       return;
     }
     const revision = row.draft_revision ?? row.published_revision;
@@ -248,12 +309,77 @@
     const candidate=available.find(doc=>doc.id===item.id);
     if(context.canEdit && candidate && candidate.id!==coverId && attached.length<50 && !attached.some(doc=>doc.id===candidate.id))attached=[...attached,candidate];
   }
+  type ImageRole='gallery'|'cover';
+  type Warning={status:'confirmation_required';usage:ImageRole;uploadId:string;confirmationId:string;width:number;height:number;insufficient:string[]};
+  type Ready={status:'ready';usage:ImageRole;document:Attachment};
+  let warning=$state.raw<{data:Warning;name:string;resolve:(accept:boolean)=>void}|null>(null);
+  function answerImage(accept:boolean) {
+    const pending=warning;
+    warning=null;
+    pending?.resolve(accept);
+  }
+  async function prepareImage(source:File|Attachment,role:ImageRole):Promise<Attachment|null> {
+    if(!detail||!current||pendingLocale||!context.canEdit||!context.managedImages)return null;
+    const owner=detail.id,locale=current.locale;
+    const base=`/apibo/contents/${owner}/${locale}/images`;
+    const form=new FormData();
+    if(source instanceof File)form.append('file',source);
+    let response=(await boApi<{data:Warning|Ready}>(source instanceof File?`${base}/${role}`:`${base}/${source.id}/${role}`,{
+      method:'POST',...(source instanceof File?{body:form}:{}),skipLocales:true
+    })).data;
+    let expected=source instanceof File?null:source.id;
+    if(response.status==='confirmation_required'){
+      const data=response;
+      if(data.usage!==role||(expected&&data.uploadId!==expected)||![data.uploadId,data.confirmationId].every(id=>/^[a-f0-9]{32}$/.test(id)))throw new Error();
+      expected=data.uploadId;
+      const path=`${base}/${data.uploadId}/${role}/${data.confirmationId}`;
+      const accepted=await new Promise<boolean>(resolve=>{
+        warning={data,name:source instanceof File?source.name:mediaName(source),resolve};
+      });
+      if(!accepted){
+        await boApi(path,{method:'DELETE',skipLocales:true});
+        return null;
+      }
+      response=(await boApi<{data:Ready}>(path+'/confirm',{method:'POST',body:JSON.stringify({confirmed:true}),skipLocales:true})).data;
+    }
+    if(response.status!=='ready'||response.usage!==role||(expected&&response.document.id!==expected)||!isCoverImage(response.document))throw new Error();
+    if(detail?.id!==owner||current?.locale!==locale)return null;
+    return response.document;
+  }
+  function importImage(input:HTMLInputElement) {
+    const file=input.files?.[0];
+    input.value='';
+    if(!file||attached.length>=50)return;
+    void run(async()=>{
+      const result=await prepareImage(file,'gallery');
+      if(!result)return;
+      available=[result,...available.filter(row=>row.id!==result.id)];
+      attach(result);
+      await loadDocuments();
+    });
+  }
+  function addImage(item:DocumentItem) {
+    if(!context.managedImages){attach(item);return;}
+    const source=availableImages.find(row=>row.id===item.id);
+    if(source&&attached.length<50)void run(async()=>{
+      if(await prepareImage(source,'gallery'))attach(source);
+    });
+  }
   function chooseCover(item:Attachment) {
-    const candidate=attached.find(doc=>doc.id===item.id);
+    const candidate=attached.find(doc=>doc.id===item.id)??available.find(doc=>doc.id===item.id);
     if(busy||pendingLocale||!context.canEdit||!supportsCover||!candidate||candidate.id===coverId||!isCoverImage(candidate))return;
     const former=cover;
+    if(!context.managedImages){applyCover(candidate,former);return;}
+    void run(async()=>{
+      if(!await prepareImage(candidate,'cover'))return;
+      if(former&&attached.some(row=>row.id===candidate.id)&&!await prepareImage(former,'gallery'))return;
+      applyCover(candidate,former);
+    });
+  }
+  function applyCover(candidate:Attachment,former:Attachment|null) {
+    if(former&&!available.some(doc=>doc.id===former.id))available=[former,...available];
     if(previewDocument?.id===coverId)previewDocument=null;
-    // Swap the previous cover into the selected image's position, preserving gallery order and capacity.
+    // Gallery selection swaps the former cover into the selected position; inventory selection releases it to inventory.
     attached=attached.flatMap(doc=>doc.id===candidate.id
       ? (former&&!attached.some(other=>other.id===former.id)?[former]:[])
       : [doc]);
@@ -267,6 +393,10 @@
     cover=null;coverId=null;
   }
   async function uploadDocument(file:File) {
+    if(context.managedImages&&!documentAccept.split(',').includes(file.type)){
+      error='documentTypeHint';
+      throw new Error(t(error));
+    }
     if(busy||!context.canEdit||!detail||!current||pendingLocale||attached.length>=50)throw new Error(errorKey(null));
     busy=true;error='';notice=false;
     try {
@@ -288,15 +418,18 @@
     if(!context.canEdit||busy||pendingLocale)return;
     attached=reorderAttachments(attached,source,target,after);
   }
-  function preview(item:Attachment) {previewDocument=item;}
+  function preview(item:DocumentItem) {
+    const owned=[cover,...attached,...available,inspected?.cover,...(inspected?.attachments??[])].find(row=>row?.id===item.id);
+    if(owned)previewDocument=owned;
+  }
   async function loadPreview(item:DocumentItem,signal:AbortSignal) {
     if(!detail||!current)throw new Error('Unavailable');
-    return boApiBlob(documentPath(detail.id,current.locale)+'/'+item.id+'/preview',{maxBytes:maxDocumentBytes,mimeType:item.mimeType},{signal,skipLocales:true});
+    return boApiBlob(documentPath(detail.id,mediaSource?.locale??current.locale)+'/'+item.id+'/preview',{maxBytes:maxDocumentBytes,mimeType:item.mimeType},{signal,skipLocales:true});
   }
   async function downloadDocument(item:DocumentItem) {
     if(!detail||!current)throw new Error('Unavailable');
     const owner=detail.id,locale=current.locale;
-    const blob=await boApiBlob(documentPath(owner,locale)+'/'+item.id+'/download',{maxBytes:maxDocumentBytes,mimeType:'application/octet-stream'},{skipLocales:true});
+    const blob=await boApiBlob(documentPath(owner,mediaSource?.locale??locale)+'/'+item.id+'/download',{maxBytes:maxDocumentBytes,mimeType:'application/octet-stream'},{skipLocales:true});
     if(detail?.id!==owner||current?.locale!==locale||blob.size!==item.size)throw new Error('Unavailable');
     const url=URL.createObjectURL(blob);
     const link=document.createElement('a');
@@ -384,13 +517,13 @@
         editLocale=result.locale;setTranslationLanguage(editLocale);
         await open(result.id);
       }else{
-        await boApi('/apibo/contents/'+detail.id+'/'+current.locale+'/'+endpoint,{method:'POST',body:JSON.stringify(initial)});
+        await boApi('/apibo/contents/'+detail.id+'/'+current.locale+'/'+endpoint,{method:'POST',body:JSON.stringify({...initial,...(mediaSource?{media_source:mediaSource}:{})})});
         await open(detail.id);
       }
       notice=true;return;
     }
     const payload=faq?{generation:current.generation,title:form.title,items:faqItems,seo_title:form.seo_title,seo_description:form.seo_description}:{generation:current.generation,...form};
-    await boApi(`/apibo/contents/${detail.id}/${current.locale}/${directPublish?(faq?'publish-faq-draft':'publish-draft'):(faq?'faq-draft':'draft')}`, { method:'PUT', body:JSON.stringify({...payload,attachments:attached.map(item=>item.id),...(supportsCover?{cover_id:coverId}:{})}) });
+    await boApi(`/apibo/contents/${detail.id}/${current.locale}/${directPublish?(faq?'publish-faq-draft':'publish-draft'):(faq?'faq-draft':'draft')}`, { method:'PUT', body:JSON.stringify({...payload,attachments:attached.map(item=>item.id),...(supportsCover?{cover_id:coverId}:{}),...(imageMetadata.length||savedImageMetadata.length?{image_metadata:imageMetadata}:{})}) });
     await reload(); notice = true;
   }
   async function publish() {
@@ -418,7 +551,7 @@
 
 <svelte:head><title>{t('title')}</title></svelte:head>
 <div class="page">
-  <header><h1>{t('title')}</h1><p>{t('intro')}</p></header>
+  {#if !detail}<header class="page-heading"><h1>{t('title')}</h1><p>{t('intro')}</p></header>{/if}
   {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
   {#if notice}<Alert kind="success">{t('saved')}</Alert>{/if}
   {#if !contextReady}
@@ -468,7 +601,7 @@
           onMove={(id,before,generation)=>run(()=>move(id,rootTab as Kind,null,before,generation))}/>
       {/if}
     {:else}
-      <section class="panel">
+      <header class="detail-heading">
         <nav class="actions breadcrumbs" aria-label={t('breadcrumb')}>
           <Button variant="secondary" disabled={busy||dirty||moving} onclick={()=>run(()=>root(detail?.content_key?'declared':detail?.kind==='section'||detail?.parent_id?'section':detail?.kind??rootTab))}>{t('title')}</Button>
           {#each detail.breadcrumbs as ancestor (ancestor.id)}
@@ -482,7 +615,7 @@
           {:else}
             <Button variant="secondary" disabled={busy||dirty||moving} onclick={()=>run(back)}>{t('back')}</Button>
           {/if}
-          <h2>{t((newIdentity?'createKind.':'kinds.')+detail.kind)}{#if form.title} : {form.title}{/if}</h2>
+          <h1>{t((newIdentity?'createKind.':'kinds.')+detail.kind)}{#if form.title} : {form.title}{/if}</h1>
           {#if !newIdentity&&!detail.content_key&&context.canEdit&&context.canPublish}
             <Button variant="danger" disabled={busy||dirty||moving} onclick={()=>run(beginDelete)}>{t('deleteContent')}</Button>
           {/if}
@@ -501,7 +634,7 @@
             {/each}
           </nav>
         {/if}
-      </section>
+      </header>
       <Modal open={deleteOpen} title={t('deleteContent')} onClose={closeDelete}>
         <div class="history-panel">
           {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
@@ -533,6 +666,38 @@
         {/if}
     <div class="form-grid">
       <aside class="form-sidebar">
+        {#if supportsCover}
+          <section class="panel cover-field" aria-label={t('cover')}>
+            <h2>{t('cover')}</h2>
+            <p>{t('coverHint')}</p>
+            {#if !current||pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
+            {#if cover&&current}
+              <div class="cover-preview">
+                {#key detail.id+'/'+current.locale+'/'+cover.id}
+                  <DocumentViewer document={cover} language={$uiLanguage} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview}/>
+                {/key}
+              </div>
+              {#if cover.displayName!==undefined}<strong>{mediaName(cover)}</strong>{/if}
+              {#if cover.alt}<small>{cover.alt}</small>{/if}
+              <Button variant="secondary" disabled={busy} onclick={()=>preview(cover!)}>{t('viewCover')}</Button>
+              <Button variant="secondary" disabled={busy||!context.canEdit||pendingLocale} onclick={()=>editImage(cover!)}>{t('editImageMetadata')}</Button>
+            {:else if coverId}<Alert kind="error">{t('coverUnavailable')}</Alert>
+            {:else}<p>{t('noCover')}</p>{/if}
+            {#if coverId}<Button variant="secondary" disabled={busy||!context.canEdit||pendingLocale} onclick={removeCover}>{t('removeCover')}</Button>{/if}
+            {#if current&&!pendingLocale&&coverChoices.length}
+              <label>{t('chooseCover')}
+                <select value="" disabled={busy||!context.canEdit} onchange={event=>{
+                  const item=coverChoices.find(row=>row.id===event.currentTarget.value);
+                  if(item)chooseCover(item);
+                  event.currentTarget.value='';
+                }}>
+                  <option value="">{t('chooseCover')}</option>
+                  {#each coverChoices as item (item.id)}<option value={item.id}>{mediaName(item)}</option>{/each}
+                </select>
+              </label>
+            {:else if current&&!coverId&&!pendingLocale}<small>{t('chooseCoverFromGallery')}</small>{/if}
+          </section>
+        {/if}
           <section class="panel" aria-label={t('revisionMode')}>
             <label class="strategy"><input type="checkbox" checked={versioned} disabled={busy||!canChangeRevision} onchange={toggleRevision}/> {t('revisionMode')}</label>
             <small>{t('revisionModeHint')}</small>
@@ -561,30 +726,11 @@
             {/if}
           </Modal>
         {/if}
-      {#if current}        {#if supportsCover}
-          <section class="panel cover-field" aria-label={t('cover')}>
-            <h2>{t('cover')}</h2>
-            <p>{t('coverHint')}</p>
-            {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
-            {#if cover}
-              <div class="cover-preview">
-                {#key detail.id+'/'+current.locale+'/'+cover.id}
-                  <DocumentViewer document={cover} language={$uiLanguage} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview}/>
-                {/key}
-              </div>
-              <Button variant="secondary" disabled={busy} onclick={()=>preview(cover!)}>{t('viewCover')}</Button>
-            {:else if coverId}<Alert kind="error">{t('coverUnavailable')}</Alert>
-            {:else}<p>{t('noCover')}</p>{/if}
-            {#if coverId}<Button variant="secondary" disabled={busy||!context.canEdit||pendingLocale} onclick={removeCover}>{t('removeCover')}</Button>{/if}
-            {#if !coverId&&!pendingLocale}<small>{t('chooseCoverFromGallery')}</small>{/if}
-          </section>
-        {/if}
-{/if}
     <section class="panel">
       <h2>{t('exposure')}</h2>
       {#if newIdentity}<small>{t('saveBeforeMedia')}</small>{/if}
       {#each scopes as scope}
-        <div class="actions">
+        <div class="actions exposure-row">
           <label>{t('scopes.'+scope)} <select bind:value={exposureChoice[scope]} disabled={busy || newIdentity || !context.canPublish || dirty}><option value="hidden">{t('hidden')}</option><option value="public" disabled={!detail.exposure[scope].eligible}>{t('public')}</option></select></label>
           {#if !detail.exposure[scope].eligible}<small>{t('ineligible')}</small>{/if}
           <Button disabled={busy || newIdentity || !context.canPublish || dirty || exposureChoice[scope] === detail.exposure[scope].visibility} onclick={() => run(() => changeExposure(scope))}>{t('apply')}</Button>
@@ -628,36 +774,61 @@
           {/each}
           <Button variant="secondary" disabled={busy||!context.canEdit||faqItems.length>=100} onclick={()=>faqItems=[...faqItems,{question:'',answer:''}]}>{t('faqAdd')}</Button>
         {:else}
-        <RichTextEditor source={form.body} disabled={busy||!context.canEdit} label={t('body')} onChange={value=>form.body=value}/>
+        <RichTextEditor source={form.body} disabled={busy||!context.canEdit} allowSource={context.canEdit&&context.canEditSource===true} label={t('body')} onChange={value=>form.body=value}/>
         <small>{t('bodyHint')}</small>
         {/if}
+      </section>
+      <section class="panel seo-panel">
         <h2>{t('seo')}</h2>
         <label>{t('seoTitle')} <input value={form.seo_title} oninput={event=>changeSeoTitle(event.currentTarget.value)} maxlength="255" disabled={busy||!context.canEdit}/></label>
         <label>{t('seoDescription')} <textarea bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy||!context.canEdit}></textarea></label>
+      </section>
+      <section class="panel media-panel">
         <div class="media-groups">
-          <details open={detail.kind!=='section'||attached.some(item=>!isCoverImage(item))}>
+          <details open={attachedDocuments.length>0||(!versioned&&detail.kind==='page')}>
             <summary>{t('attachments')}</summary>
             <div class="media-content">
               <p>{t('attachHint')}</p>
               {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
               <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={documentAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
-              <DocumentSelector documents={available.filter(item=>!isCoverImage(item)&&!attached.some(doc=>doc.id===item.id))} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
-              <EditorialMediaList items={attached.filter(item=>!isCoverImage(item))} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
-                heading={t('attachedDocuments')} empty={t('noAttachments')} onPreview={preview} onRemove={detach} onMove={reorderMedia}/>
+              {#if availableDocuments.length}
+                <DocumentSelector documents={availableDocuments} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
+              {/if}
+              {#if attachedDocuments.length}
+                <EditorialMediaList items={attachedDocuments} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
+                  heading={t('attachedDocuments')} empty={t('noAttachments')} onPreview={preview} onRemove={detach} onMove={reorderMedia}/>
+              {/if}
             </div>
           </details>
-          <details open={detail.kind!=='section'||gallery.length>0}>
+          <details open={gallery.length>0||(!versioned&&(detail.kind==='page'||detail.kind==='faq'))}>
             <summary>{t('images')}</summary>
             <section class="media-content" aria-label={t('images')}>
               {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
-              <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
-              <DocumentSelector documents={available.filter(item=>isCoverImage(item)&&item.id!==coverId&&!attached.some(doc=>doc.id===item.id))} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} language={$uiLanguage} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onSelect={attach}/>
-              <EditorialMediaList items={gallery} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
-                heading={t('attachedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} onRemove={detach} onMove={reorderMedia} onChooseCover={supportsCover?chooseCover:undefined}/>
+              {#if context.managedImages}
+                <label>{t('imageImport')}
+                  <input type="file" accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onchange={event=>importImage(event.currentTarget)}/>
+                </label>
+              {:else}
+                <DocumentUploader language={$uiLanguage} maxBytes={maxDocumentBytes} accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onUpload={file=>uploadDocument(file)}/>
+              {/if}
+              {#if gallery.length}
+                <EditorialMediaList items={gallery} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale}
+                  heading={t('attachedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} onRemove={detach} onMove={reorderMedia} onChooseCover={supportsCover?chooseCover:undefined} onEditImage={editImage}/>
+              {/if}
+              {#if availableImages.length}
+                <details class="unused-images">
+                  <summary>{t('unusedImages')} ({availableImages.length})</summary>
+                  <p>{t('unusedImagesHint')}</p>
+                  <EditorialMediaList items={availableImages} language={$uiLanguage} {busy} canEdit={context.canEdit&&!pendingLocale} canAttach={attached.length<50}
+                    heading={t('unusedImages')} empty={t('noImages')} maxPreviewBytes={maxDocumentBytes} loadPrivatePreview={loadPreview} onPreview={preview} inactive onAttach={addImage} onPurge={requestPurge}/>
+                </details>
+              {/if}
             </section>
           </details>
           {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
         </div>
+      </section>
+      <section class="panel publication-actions">
         {#if dirty}<p>{t('unsaved')}</p>{/if}
         <div class="actions"><Button disabled={busy || !context.canEdit || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || !context.canPublish || ((dirty||pendingLocale) ? (!context.canEdit || !form.title.trim() || (detail.kind==='faq' && !faqValid)) : publishTarget === null)} onclick={() => run(publish)}>{t('publish')}</Button></div>
         {#if current.published_revision !== null}
@@ -689,8 +860,8 @@
         {#if historyRows.length===50}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadHistory(historyRows[49].version_number))}>{t('older')}</Button>{/if}
         {#if inspected}
           <article class="preview"><h3>{inspected.title}</h3>{@html inspected.body}
-            {#if inspected.cover}<p>{t('cover')}: {inspected.cover.originalName} <Button variant="secondary" disabled={busy} onclick={()=>preview(inspected!.cover!)}>{t('viewCover')}</Button></p>{/if}
-            {#if inspected.attachments.length}<h4>{t('attachments')}</h4><ul>{#each inspected.attachments as item (item.id)}<li>{item.originalName}</li>{/each}</ul>{/if}
+            {#if inspected.cover}<p>{t('cover')}: {mediaName(inspected.cover)} <Button variant="secondary" disabled={busy} onclick={()=>preview(inspected!.cover!)}>{t('viewCover')}</Button></p>{/if}
+            {#if inspected.attachments.length}<h4>{t('attachments')}</h4><ul>{#each inspected.attachments as item (item.id)}<li>{mediaName(item)}</li>{/each}</ul>{/if}
           </article>
           {#if restorePending}
             <p>{t('restoreHint')}</p>
@@ -702,6 +873,44 @@
         </div>
       </Modal>
       {/if}
+      {#if warning}
+        <Modal open={true} title={t('imageWarning')} onClose={()=>answerImage(false)}>
+          <p>{warning.name} · {warning.data.width} × {warning.data.height} px</p>
+          <p>{t('imageWarningHint')}</p>
+          <ul>{#each warning.data.insufficient as slot}<li>{t('slot_'+slot)}</li>{/each}</ul>
+          <div class="actions">
+            <Button variant="secondary" onclick={()=>answerImage(false)}>{t('cancel')}</Button>
+            <Button onclick={()=>answerImage(true)}>{t('imageContinue')}</Button>
+          </div>
+        </Modal>
+      {/if}
+      <Modal open={purgeItem!==null} title={t('imagePurge')} onClose={closePurge}>
+        {#if purgeItem}
+          <div class="metadata-form">
+            <strong>{mediaName(purgeItem)}</strong>
+            <p>{t('imagePurgeHint')}</p>
+            {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
+            <div class="actions">
+              <Button disabled={busy||!context.canEdit} onclick={()=>run(purgeImage)}>{t('confirmDelete')}</Button>
+              <Button variant="secondary" disabled={busy} onclick={closePurge}>{t('cancel')}</Button>
+            </div>
+          </div>
+        {/if}
+      </Modal>
+      <Modal open={metadataItem!==null} title={t('editImageMetadata')} onClose={closeImageMetadata}>
+        {#if metadataItem}
+          <div class="metadata-form">
+            <label>{t('imageDisplayName')} <input bind:value={metadataName} maxlength="255" disabled={busy||!context.canEdit} oninput={()=>metadataError=''}/></label>
+            <label>{t('imageAlt')} <textarea bind:value={metadataAlt} maxlength="512" rows="3" disabled={busy||!context.canEdit} oninput={()=>metadataError=''}></textarea></label>
+            <small>{t('imageMetadataHint')}</small>
+            {#if metadataError}<Alert kind="error">{t(metadataError)}</Alert>{/if}
+            <div class="actions">
+              <Button disabled={busy||!context.canEdit} onclick={applyImageMetadata}>{t('apply')}</Button>
+              <Button variant="secondary" onclick={closeImageMetadata}>{t('cancel')}</Button>
+            </div>
+          </div>
+        {/if}
+      </Modal>
       <Modal open={previewDocument!==null} title={t('viewDocument')} onClose={()=>previewDocument=null}>
         {#if previewDocument}
           {#key previewDocument.id}
@@ -717,30 +926,59 @@
 </div>
 
 <style>
-  .page { display:grid; gap:1rem; max-width:1440px; margin:auto; }
-  .form-grid { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:1rem; align-items:start; }
+  .page { display:grid; gap:1.2rem; min-width:0; }
+  .page-heading,.detail-heading { display:grid; gap:.75rem; min-width:0; }
+  .page-heading h1,.detail-heading h1 { font-size:clamp(1.75rem,4vw,3rem); line-height:1.15; letter-spacing:-.045em; margin:0; overflow-wrap:anywhere; }
+  .page-heading p { margin:0; color:var(--bo-muted); line-height:1.5; }
+  .detail-heading { padding-bottom:.25rem; }
+  .form-grid { display:grid; grid-template-columns:minmax(0,320px) minmax(0,1fr); gap:1.2rem; align-items:start; }
   .form-sidebar,.form-main,.history-panel { display:grid; gap:1rem; min-width:0; align-content:start; }
-  .panel { min-width:0; }
+  .panel { display:grid; gap:1rem; min-width:0; padding:1.5rem; border:1px solid var(--bo-border); border-radius:var(--bo-radius-surface,6px); background:var(--bo-surface); }
+  .panel h2,.panel p { margin-block:0; }
+  .panel h2 { font-size:1.2rem; letter-spacing:-.025em; line-height:1.3; }
+  .panel p,.panel small { line-height:1.5; }
+  .panel small { color:var(--bo-muted); }
+  .form-sidebar .panel { gap:.8rem; padding:1.2rem; }
+  .form-sidebar .panel h2 { font-size:1rem; letter-spacing:-.01em; }
+  .editor-panel,.seo-panel { gap:1.25rem; }
+  .form-heading h1 { flex:1 1 260px; order:-1; }
   .form-heading :global(.history-button) { margin-inline-start:auto; }
   .form-heading :global(.history-button svg) { display:block; }
-  .media-groups,.media-content {display:grid;gap:.75rem;min-width:0;}
-  .media-groups details {border:1px solid var(--bo-border);border-radius:8px;padding:.75rem;}
-  .media-groups summary {font-weight:600;cursor:pointer;}
-  .media-content {padding-top:.75rem;}
-  @media(max-width:850px) { .form-grid { grid-template-columns: minmax(0,1fr); } .form-main { grid-row:1; } }
-  .panel { display:grid; gap:.75rem; padding:1rem; border:1px solid var(--bo-border); border-radius:12px; background:var(--bo-surface); }
-  .panel h2,.panel p { margin-block:0; }
-  .tabs { gap:0.5rem; }
-  .breadcrumbs { font-size:0.9rem; }
-  .actions,.entry { display:flex; flex-wrap:wrap; align-items:center; gap:0.75rem; }
-  .entry { justify-content:space-between; border-top:1px solid var(--bo-border); padding-top:0.75rem; overflow-wrap:anywhere; }
-  label { display:grid; gap:0.3rem; }
-  input,select,textarea { padding:0.5rem; border:1px solid var(--bo-border); border-radius:6px; background:var(--bo-surface); color:var(--bo-text); min-width:0; }
-  textarea { width:100%; box-sizing:border-box; }
-  .cover-field { gap:0.75rem; }
+  .media-groups,.media-content {display:grid;gap:1rem;min-width:0;}
+  .media-groups details {border:1px solid var(--bo-border);border-radius:var(--bo-radius-control,4px);padding:1rem;}
+  .media-groups summary {font-weight:700;cursor:pointer;}
+  .media-content {padding-top:1rem;}
+  .tabs { gap:.5rem; border-bottom:1px solid var(--bo-border); }
+  .tabs :global(.bo-button) { border:0; border-bottom:3px solid transparent; border-radius:0; background:transparent; color:var(--bo-text); padding:.75rem 1rem; }
+  .tabs :global(.bo-button[aria-pressed='true']) { border-bottom-color:var(--bo-primary); font-weight:800; }
+  .tabs :global(.bo-button:disabled) { opacity:.5; }
+  .breadcrumbs { font-size:.85rem; color:var(--bo-muted); }
+  .breadcrumbs :global(.bo-button) { background:transparent; border-color:transparent; color:var(--bo-text); padding-inline:0; }
+  .actions,.entry { display:flex; flex-wrap:wrap; align-items:center; gap:.75rem; }
+  .entry { justify-content:space-between; border-top:1px solid var(--bo-border); padding-top:.75rem; overflow-wrap:anywhere; }
+  label { display:grid; gap:.55rem; font-size:.82rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; }
+  input:not([type='checkbox']):not([type='radio']),select,textarea { padding:.75rem 1rem; border:1px solid var(--bo-border); border-radius:var(--bo-radius-control,4px); background:var(--bo-input,var(--bo-surface)); color:var(--bo-text); min-width:0; font:inherit; font-weight:400; letter-spacing:normal; text-transform:none; font-size:1rem; min-height:var(--bo-control-height,44px); }
+  input:disabled,select:disabled,textarea:disabled { opacity:.65; }
+  textarea { width:100%; box-sizing:border-box; resize:vertical; }
+  .seo-panel textarea { min-height:115px; }
+  .exposure-row { align-items:end; }
+  .exposure-row label { flex:1; min-width:0; }
+  .exposure-row :global(.bo-button) { min-height:var(--bo-control-height,44px); }
+  .cover-field { gap:.75rem; }
+  .unused-images{border:1px dashed var(--bo-border);background:var(--bo-surface-muted);padding:.75rem;border-radius:var(--bo-radius-surface,6px);}
+  .unused-images summary{font-weight:600;}
+  .metadata-form {display:grid;gap:1rem;min-width:0;}
+  .metadata-form label {display:grid;gap:.4rem;}
+  .metadata-form input,.metadata-form textarea {width:100%;min-width:0;box-sizing:border-box;}
+  .metadata-form small {color:var(--bo-muted);}
   .child-count{display:inline-block;margin-inline-start:.35rem;border-radius:999px;padding:.1rem .5rem;background:color-mix(in srgb,currentColor 12%,transparent);font-variant-numeric:tabular-nums;}
   .cover-preview { min-width:0; overflow-wrap:anywhere; }
-  .cover-preview :global(img) { display:block; width:100%; max-height:16rem; object-fit:contain; border-radius:8px; background:var(--bo-surface-muted); }
-  .strategy {display:flex;align-items:center;gap:.5rem;}
+  .cover-preview :global(img) { display:block; width:100%; max-height:16rem; object-fit:contain; border-radius:var(--bo-radius-control,4px); background:var(--bo-surface-muted); }
+  .strategy {display:flex;align-items:center;gap:.55rem;font-size:.95rem;letter-spacing:normal;text-transform:none;font-weight:600;}
+  .strategy input { width:18px;height:18px;flex-shrink:0; }
   .preview { overflow-wrap:anywhere; border:1px solid var(--bo-border); padding:1rem; }
+  .publication-actions { justify-items:end; }
+  .publication-actions .actions { justify-content:flex-end; }
+  @media(max-width:1100px) { .form-grid { grid-template-columns:minmax(0,1fr); } .form-main { grid-row:1; } }
+  @media(max-width:600px) { .panel { padding:1rem; } .form-heading h1 { flex-basis:100%; } }
 </style>

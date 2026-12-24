@@ -176,6 +176,151 @@ final class EditorialDocumentsTest extends TestCase
         (new Version20261209180000($this->connection, new NullLogger()))->down($this->connection->createSchemaManager()->introspectSchema());
     }
 
+    public function testImageMetadataIsUniqueAndVersionScopedIncludingAcceptanceEvidence(): void
+    {
+        $id = $this->page();
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/l8AAAAASUVORK5CYII=', true);
+        $make = function (string $name) use ($png, $id): string {
+            $path = tempnam($this->root, 'image-');
+            file_put_contents($path, $png);
+            return DatabaseFixture::legacyImage($this->connection,$this->editorial,$id, 'fr', new UploadedFile($path, $name, 'image/png', UPLOAD_ERR_OK, true));
+        };
+        $first = $make('first.png');
+        $second = $make('second.png');
+        $text = $this->editorial->upload($id, 'fr', $this->file());
+        $original = $this->editorial->ownedDocument($id, 'fr', $first);
+        foreach ([
+            [['id'=>$first,'name'=>'SECOND.PNG','alt'=>'Collision']],
+            [['id'=>$text,'name'=>'text.png','alt'=>'Wrong MIME']],
+            [['id'=>str_repeat('f',32),'name'=>'other.png','alt'=>'Wrong owner']],
+            [['id'=>$first,'name'=>'../outside.png','alt'=>'Invalid']],
+        ] as $invalid) {
+            try {
+                $this->contents->saveDraft($id,'fr',0,'Title','Body',attachments:[$second,$text],cover:$first,imageMetadata:$invalid);
+                self::fail('Invalid image metadata must not be committed.');
+            } catch (\InvalidArgumentException | \DomainException) {
+                self::assertSame(0,$this->contents->state($id,'fr')['generation']);
+            }
+        }
+        $metadata = [['id'=>$first,'name'=>'Illustration.png','alt'=>'Une illustration'],['id'=>$second,'name'=>'Galerie.png','alt'=>'']];
+        $this->contents->setRevisionMode($id, true, $this->contents->revisionMode($id)['revision_generation']);
+        self::assertSame(2,$this->contents->saveAndPublish($id,'fr',0,'First','Body',attachments:[$second],cover:$first,imageMetadata:$metadata));
+        self::assertSame('first.png',$this->contents->cover($id,'fr',1)['originalName']);
+        self::assertSame('Illustration.png',$this->contents->cover($id,'fr',1)['displayName']);
+        self::assertSame('Une illustration',$this->contents->cover($id,'fr',1)['alt']);
+        self::assertSame('Galerie.png',$this->contents->attachments($id,'fr',1)[0]['displayName']);
+        $service = new ContentAcceptance($this->connection, $this->contents, new EditorialHtml(), $this->documents);
+        $holder = new AcceptanceSubject('app', 'image-holder');
+        $proof = $service->accept($holder,$id,'fr',1,true);
+        self::assertSame('Illustration.png',$proof['snapshot']['cover']['displayName']);
+        self::assertSame('Une illustration',$proof['snapshot']['cover']['alt']);
+        self::assertSame(3,$this->contents->saveDraft($id,'fr',2,'Second','Body'));
+        self::assertSame('Illustration.png',$this->contents->cover($id,'fr',3)['displayName']);
+        $changed = [['id'=>$first,'name'=>'Nouveau.png','alt'=>'Nouveau texte']];
+        self::assertSame(5,$this->contents->saveAndPublish($id,'fr',3,'Changed','Body',imageMetadata:$changed));
+        self::assertSame('Nouveau.png',$this->contents->cover($id,'fr',4)['displayName']);
+        self::assertSame('Illustration.png',$this->contents->cover($id,'fr',1)['displayName']);
+        self::assertSame($original->storageKey,$this->editorial->ownedDocument($id,'fr',$first)->storageKey);
+        self::assertSame($original->sha256,$this->editorial->ownedDocument($id,'fr',$first)->sha256);
+        self::assertSame($proof,$service->evidence($holder,$id,'fr',1));
+        $this->contents->unpublish($id,'fr',5,4);
+        $this->contents->delete($id,'trash',null,$this->contents->structureGeneration());
+        $stream = $service->openMedia($holder,$id,'fr',1,$first);
+        try { self::assertSame($png,stream_get_contents($stream)); }
+        finally { fclose($stream); }
+    }
+
+    public function testUnusedRasterPurgeAndRecoveryNeverRemoveReferencedImages(): void
+    {
+        $id = $this->page();
+        $other = $this->page();
+        $this->contents->addLocale($id,'en','other-language');
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/l8AAAAASUVORK5CYII=',true);
+        $make = function () use ($png,$id): string {
+            $path = tempnam($this->root,'image-');
+            file_put_contents($path,$png);
+            return DatabaseFixture::legacyImage($this->connection,$this->editorial,$id,'fr',new UploadedFile($path,'image.png','image/png',UPLOAD_ERR_OK,true));
+        };
+        $unused=$make();$cover=$make();$gallery=$make();$interrupted=$make();
+        $this->contents->setRevisionMode($id,true,0);
+        $original=$this->editorial->ownedDocument($id,'fr',$unused);
+        $this->contents->saveAndPublish($id,'fr',0,'Title','Body',attachments:[$gallery],cover:$cover);
+        $this->contents->saveAndPublish($id,'fr',2,'Removed','Body',attachments:[],cover:null);
+        $inventory=array_column($this->editorial->available($id,'fr'),'canPurge','id');
+        self::assertTrue($inventory[$unused]);
+        self::assertFalse($inventory[$cover]);
+        self::assertFalse($inventory[$gallery]);
+        self::assertFalse($this->editorial->purgeImage($other,'fr',$unused));
+        self::assertEquals($original,$this->editorial->ownedDocument($id,'en',$unused));
+        foreach ([$cover,$gallery] as $protected) {
+            try {
+                $this->editorial->purgeImage($id,'fr',$protected);
+                self::fail('Historical media is protected.');
+            } catch (\DomainException $error) {
+                self::assertSame('contents.documents.referenced',$error->getMessage());
+                self::assertNotNull($this->editorial->ownedDocument($id,'fr',$protected));
+            }
+        }
+        self::assertTrue($this->editorial->purgeImage($id,'en',$unused));
+        self::assertNull($this->editorial->inspect($unused));
+        self::assertNull($this->documents->find($original->id));
+        self::assertFileDoesNotExist($this->root.'/private/'.$original->storageKey);
+        self::assertFalse($this->editorial->purgeImage($id,'fr',$unused));
+        self::assertSame(4,$this->contents->state($id,'fr')['generation']);
+
+        $pending=$this->editorial->ownedDocument($id,'fr',$interrupted);
+        $this->connection->update('symsvel_content_uploads',['document_id'=>null,'deleting_document_id'=>$pending->id],['id'=>$interrupted]);
+        self::assertNull($this->editorial->ownedDocument($id,'fr',$interrupted));
+        try {
+            $this->editorial->recoverReady($interrupted);
+            self::fail('A deletion intent cannot be adopted as a new upload.');
+        } catch (\DomainException $error) {
+            self::assertSame('contents.documents.recovery_conflict',$error->getMessage());
+        }
+        try {
+            $this->contents->saveDraft($id,'fr',4,'Invalid','Body',attachments:[$interrupted]);
+            self::fail('An in-flight purge cannot be attached.');
+        } catch (\InvalidArgumentException) {
+            self::assertSame(4,$this->contents->state($id,'fr')['generation']);
+        }
+        self::assertSame([$interrupted],$this->editorial->purgeIds());
+        self::assertSame([],$this->editorial->purgeIds(1,$interrupted));
+        $this->editorial->resumeImagePurge($interrupted);
+        self::assertSame([],$this->editorial->purgeIds());
+        self::assertNull($this->editorial->inspect($interrupted));
+        self::assertFileDoesNotExist($this->root.'/private/'.$pending->storageKey);
+    }
+
+    public function testOrdinaryMediaBecomesPurgeableOnlyAfterItsLastRetainedReferenceDisappears(): void
+    {
+        $id = $this->page();
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/l8AAAAASUVORK5CYII=',true);
+        $make = function () use ($id,$png): string {
+            $path = tempnam($this->root,'image-');
+            file_put_contents($path,$png);
+            return DatabaseFixture::legacyImage($this->connection,$this->editorial,$id,'fr',new UploadedFile($path,'image.png','image/png',UPLOAD_ERR_OK,true));
+        };
+        $cover=$make();$trial=$make();$gallery=$make();
+        $this->contents->saveAndPublish($id,'fr',0,'Live','Body',attachments:[$gallery],cover:$cover);
+        $this->contents->saveDraft($id,'fr',2,'Trial','Body',attachments:[$trial],cover:null);
+        $this->contents->saveDraft($id,'fr',3,'Removed','Body',attachments:[],cover:null);
+        $inventory=array_column($this->editorial->available($id,'fr'),'canPurge','id');
+        self::assertFalse($inventory[$cover]);
+        self::assertFalse($inventory[$gallery]);
+        self::assertTrue($inventory[$trial]);
+        self::assertTrue($this->editorial->purgeImage($id,'fr',$trial));
+        self::assertNotNull($this->editorial->ownedDocument($id,'fr',$cover));
+        $this->contents->publish($id,'fr',4,4);
+        self::assertNull($this->contents->revision($id,'fr',1));
+        $inventory=array_column($this->editorial->available($id,'fr'),'canPurge','id');
+        self::assertTrue($inventory[$cover]);
+        self::assertTrue($inventory[$gallery]);
+        self::assertTrue($this->editorial->purgeImage($id,'fr',$cover));
+        self::assertTrue($this->editorial->purgeImage($id,'fr',$gallery));
+        self::assertSame([],$this->editorial->available($id,'fr'));
+        self::assertSame([4],array_column($this->contents->history($id,'fr'),'revision'));
+    }
+
     public function testRevisionOwnershipHistoryAndRestrictiveDeletion(): void
     {
         $id = $this->page();
@@ -187,7 +332,7 @@ final class EditorialDocumentsTest extends TestCase
         $documentId = $record['reservation']['document_id'];
         self::assertSame(DocumentVisibility::PRIVATE, $this->documents->find($documentId)->visibility);
         self::assertSame([], $this->contents->attachmentIds($id, 'fr', 1));
-        foreach ([[$other,'fr'],[$id,'en']] as [$owner,$locale]) {
+        foreach ([[$other,'fr']] as [$owner,$locale]) {
             try {
                 $this->contents->saveDraft($owner,$locale,0,'Wrong','Body',attachments:[$upload]);
                 self::fail('Cross-owner attachment');
@@ -195,6 +340,8 @@ final class EditorialDocumentsTest extends TestCase
                 self::assertSame(0,$this->contents->state($owner,$locale)['generation']);
             }
         }
+        self::assertSame(1,$this->contents->saveDraft($id,'en',0,'English','Body',attachments:[$upload]));
+        self::assertSame([$upload],$this->contents->attachmentIds($id,'en',1));
         self::assertSame(1,$this->contents->saveDraft($id,'fr',0,'First','Body',attachments:[$upload]));
         $this->contents->publish($id,'fr',1,1);
         self::assertSame(3,$this->contents->saveDraft($id,'fr',2,'Second','Body'));
@@ -207,6 +354,46 @@ final class EditorialDocumentsTest extends TestCase
             self::fail('Referenced document must not be deleted');
         } catch (DocumentDeletionException) {
             self::assertNotNull($this->documents->find($documentId));
+        }
+    }
+
+    public function testTranslationSharesMediaAndKeepsIndependentSelectionsAndAlternatives(): void
+    {
+        $id = $this->page();
+        $png = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a/l8AAAAASUVORK5CYII=',true);
+        $make = function (string $locale,string $name) use ($id,$png): string {
+            $path = tempnam($this->root,'image-');
+            file_put_contents($path,$png);
+            return DatabaseFixture::legacyImage($this->connection,$this->editorial,$id,$locale,new UploadedFile($path,$name,'image/png',UPLOAD_ERR_OK,true));
+        };
+        $frCover=$make('fr','fr.png'); $first=$make('fr','one.png'); $second=$make('fr','two.png');
+        $this->contents->saveAndPublish($id,'fr',0,'FR','Body',attachments:[$first,$second],cover:$frCover,
+            imageMetadata:[['id'=>$first,'name'=>'One.png','alt'=>'Une photo']]);
+        try {
+            $this->contents->createTranslationDraft($id,'en','EN','Body','','',null,false,'fr',['locale'=>'fr','revision'=>9]);
+            self::fail('Stale source revision must be refused.');
+        } catch (\DomainException) {}
+        $this->contents->createTranslationDraft($id,'en','EN','Body','','',null,false,'fr',['locale'=>'fr','revision'=>1]);
+        self::assertSame($frCover,$this->contents->coverId($id,'en',1));
+        self::assertSame([$first,$second],$this->contents->attachmentIds($id,'en',1));
+        self::assertSame('',$this->contents->attachments($id,'en',1)[0]['alt']);
+        self::assertSame('Une photo',$this->contents->attachments($id,'fr',1)[0]['alt']);
+        self::assertEquals($this->editorial->ownedDocument($id,'fr',$first),$this->editorial->ownedDocument($id,'en',$first));
+        $enCover=$make('en','en.png'); $extra=$make('en','extra.png');
+        $this->contents->saveAndPublish($id,'en',1,'EN','Body',attachments:[$second,$first,$extra],cover:$enCover,
+            imageMetadata:[['id'=>$first,'name'=>'One.png','alt'=>'A photo']]);
+        self::assertSame([$first,$second],$this->contents->attachmentIds($id,'fr',1));
+        self::assertSame([$second,$first,$extra],$this->contents->attachmentIds($id,'en',2));
+        self::assertSame($frCover,$this->contents->coverId($id,'fr',1));
+        self::assertSame($enCover,$this->contents->coverId($id,'en',2));
+        self::assertSame('A photo',$this->contents->attachments($id,'en',2)[1]['alt']);
+        self::assertCount(5,$this->editorial->available($id,'fr'));
+        self::assertCount(5,$this->editorial->available($id,'en'));
+        try {
+            $this->editorial->purgeImage($id,'fr',$extra);
+            self::fail('A reference in EN protects the shared file.');
+        } catch (\DomainException $error) {
+            self::assertSame('contents.documents.referenced',$error->getMessage());
         }
     }
 
@@ -239,7 +426,8 @@ final class EditorialDocumentsTest extends TestCase
         self::assertSame(1,(int)$this->contents->published($id,'fr')['revision']);
         $this->contents->saveDraft($id,'fr',3,'Restored','Body',attachments:$this->contents->attachmentIds($id,'fr',1));
         self::assertSame([$first,$second],$this->contents->attachmentIds($id,'fr',4));
-        self::assertSame([$second,$first],$this->contents->attachmentIds($id,'fr',3));
+        self::assertSame([],$this->contents->attachmentIds($id,'fr',3));
+        self::assertNull($this->contents->revision($id,'fr',3));
     }
 
     public function testInvalidUploadAndPendingEvidenceNeverBecomeRevisionAttachments(): void
@@ -251,10 +439,7 @@ final class EditorialDocumentsTest extends TestCase
             $this->editorial->upload($id, 'fr', new UploadedFile($path, 'unsafe.html', 'text/html', UPLOAD_ERR_OK, true));
             self::fail('Unexpected HTML upload');
         } catch (\InvalidArgumentException) {
-            $reservations = $this->editorial->reservations();
-            self::assertCount(1, $reservations);
-            self::assertNull($reservations[0]['document_id']);
-            self::assertNull($this->editorial->inspect($reservations[0]['id'])['evidence']);
+            self::assertSame([], $this->editorial->reservations());
         }
 
         $upload = str_repeat('b', 32);
