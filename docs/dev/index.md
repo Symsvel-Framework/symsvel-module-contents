@@ -429,3 +429,7 @@ EN — For a 503, check the internal `reason` with `platform` and `exception_cla
 FR : Les panneaux éditoriaux, galeries et groupes d'actions réutilisent les primitives natives ; la grille à deux colonnes, l'ordre responsive, les états média et les indicateurs de glisser-déposer restent spécifiques à Contents. Aucun changement de logique métier ni de libellés. Utiliser le BO natif mis à jour avant la synchronisation du module (`symsvel update bo`, puis `symsvel update`). CI d'assemblage et CT visuels clair/sombre et responsive requis.
 
 EN: Editorial panels, galleries and action groups reuse native primitives; the two-column grid, responsive order, media states and drag-and-drop indicators remain owned by Contents. No business logic or UI text changes. Update the native BO before synchronizing the module (`symsvel update bo`, then `symsvel update`). Assembly CI and light/dark responsive visual crash tests are required.
+
+FR : La qualification BO assemble le commit hôte `9f3c9503cd7bf4e2edd196997c192e6811de20c6` (Design System BO #38 intégré sur dev), afin de tester les classes CSS réelles plutôt qu'un hôte antérieur. Les autres dépendances restent épinglées.
+
+EN: BO qualification assembles host commit `9f3c9503cd7bf4e2edd196997c192e6811de20c6` (BO Design System #38 merged into dev) to test the actual CSS classes rather than an older host. Other dependencies remain pinned.
