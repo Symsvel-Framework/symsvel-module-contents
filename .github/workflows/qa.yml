@@ -104,7 +104,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Symsvel-Framework/symsvel-bo
-          ref: 9f3c9503cd7bf4e2edd196997c192e6811de20c6
+          ref: c247483339e76b49b81e254b7d2b3f2bca4f8c32
           path: assembled
       - uses: actions/checkout@v4
         with:

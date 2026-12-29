@@ -430,6 +430,12 @@ FR : Les panneaux éditoriaux, galeries et groupes d'actions réutilisent les pr
 
 EN: Editorial panels, galleries and action groups reuse native primitives; the two-column grid, responsive order, media states and drag-and-drop indicators remain owned by Contents. No business logic or UI text changes. Update the native BO before synchronizing the module (`symsvel update bo`, then `symsvel update`). Assembly CI and light/dark responsive visual crash tests are required.
 
-FR : La qualification BO assemble le commit hôte `9f3c9503cd7bf4e2edd196997c192e6811de20c6` (Design System BO #38 intégré sur dev), afin de tester les classes CSS réelles plutôt qu'un hôte antérieur. Les autres dépendances restent épinglées.
+FR : La qualification BO assemble le commit hôte `c247483339e76b49b81e254b7d2b3f2bca4f8c32` (Design System BO #39 intégré sur dev), afin de tester les classes CSS réelles plutôt qu'un hôte antérieur. Les autres dépendances restent épinglées.
 
-EN: BO qualification assembles host commit `9f3c9503cd7bf4e2edd196997c192e6811de20c6` (BO Design System #38 merged into dev) to test the actual CSS classes rather than an older host. Other dependencies remain pinned.
+EN: BO qualification assembles host commit `c247483339e76b49b81e254b7d2b3f2bca4f8c32` (BO Design System #39 merged into dev) to test the actual CSS classes rather than an older host. Other dependencies remain pinned.
+
+## Design System BO — formulaires / forms (29/12/2026)
+
+FR : Les champs de l’éditeur et des métadonnées utilisent `bo-label`, `bo-control` et `bo-form` ; fichier, stratégies radio, exposition et dimensions éditoriales restent spécialisés. La QA épingle le BO validé à `c247483339e76b49b81e254b7d2b3f2bca4f8c32` (PR #39). Les styles génériques sont fournis par le BO `dev`. API, validation métier et traductions FR/EN inchangées.
+
+EN: Editor and metadata fields use `bo-label`, `bo-control` and `bo-form`; file input, radio strategies, exposure and editorial dimensions remain specialized. QA pins the validated BO at `c247483339e76b49b81e254b7d2b3f2bca4f8c32` (PR #39). The generic styles are supplied by the BO `dev` host. APIs, business validation and FR/EN dictionaries are unchanged.
