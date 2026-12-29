@@ -44,8 +44,8 @@
   $effect(()=>{if(busy||!collection.items.some(row=>row.id===selected)){clear();}});
 </script>
 
-<section class="collection">
-  <header class="actions">
+<section class="collection bo-panel">
+  <header class="actions bo-cluster">
     <h2>{t(parent?'sectionTab.'+kind:'collections.'+kind)}</h2>
     <Button disabled={busy||!canEdit} onclick={()=>{clear();onCreate();}}>{t('createKind.'+kind)}</Button>
     <Button variant="secondary" disabled={busy} onclick={refresh}>{t('refresh')}</Button>
@@ -59,7 +59,7 @@
       class:before={preview?.id===row.id&&!preview.after}
       class:after={preview?.id===row.id&&preview.after}
       ondragover={event=>over(event,row.id)} ondrop={event=>nativeDrop(event,row.id)} ondragleave={leave}>
-      <div class="actions">
+      <div class="actions bo-cluster">
         {#if kind==='section'||kind==='page'}
           <button type="button" class="handle" disabled={!sortable} draggable={sortable} aria-label={t('drag')+' : '+title(row)} aria-pressed={selected===row.id}
             ondragstart={event=>start(event,row.id)} ondragend={clear} onclick={()=>choose(row.id)}><span aria-hidden="true">⠿</span></button>
@@ -68,7 +68,7 @@
         <Button variant="secondary" disabled={busy} onclick={()=>{clear();onOpen(row.id);}}>{t('open')}</Button>
       </div>
       {#if selected&&!pointer}
-        <div class="actions">
+        <div class="actions bo-cluster">
           {#if destination(row.id,false)!==undefined}<Button variant="secondary" onclick={()=>drop(row.id,false)}>{t('dropBefore')}</Button>{/if}
           {#if destination(row.id,true)!==undefined}<Button variant="secondary" onclick={()=>drop(row.id,true)}>{t('dropAfter')}</Button>{/if}
         </div>
@@ -78,17 +78,16 @@
   {#if collection.next}<Button variant="secondary" disabled={busy} onclick={()=>{clear();onMore();}}>{t('more')}</Button>{/if}
 </section>
 <style>
-  .collection {display:grid;gap:0;padding:1.5rem;border:1px solid var(--bo-border);border-radius:var(--bo-radius-surface,6px);background:var(--bo-surface);min-width:0;}
-  .collection header {padding-bottom:1rem;}
+  .collection {display:grid;gap:0;min-width:0;}
+  .collection header {padding-bottom:var(--bo-space-4);}
   .collection header h2 {font-size:1.2rem;letter-spacing:-.025em;margin:0;}
-  .collection > small {color:var(--bo-muted);padding-bottom:1rem;}
-  .collection > :global(button) {justify-self:start;margin-block:.5rem;}
-  .actions {display:flex;align-items:center;gap:0.75rem;flex-wrap:wrap;}
+  .collection > small {color:var(--bo-muted);padding-bottom:var(--bo-space-4);}
+  .collection > :global(button) {justify-self:start;margin-block:var(--bo-space-2);}
   header h2,.collection-row strong {flex:1;overflow-wrap:anywhere;}
-  .collection-row {border-top:1px solid var(--bo-border);padding:1rem 0;display:grid;gap:.5rem;min-width:0;}
-  .handle {cursor:grab;font-size:1.4rem;line-height:1;padding:.35rem .6rem;border:1px solid var(--bo-border);border-radius:var(--bo-radius-control,4px);color:var(--bo-text);background:var(--bo-surface);min-height:36px;}
+  .collection-row {border-top:1px solid var(--bo-border);padding:var(--bo-space-4) 0;display:grid;gap:var(--bo-space-2);min-width:0;}
+  .handle {cursor:grab;font-size:1.4rem;line-height:1;padding:.35rem .6rem;border:1px solid var(--bo-border);border-radius:var(--bo-radius-control);color:var(--bo-text);background:var(--bo-surface);min-height:var(--bo-table-action-height);}
   .handle:disabled{cursor:default;}
-  .source{opacity:0.55;}
-  .before{box-shadow:inset 0 3px 0 var(--bo-primary,#087d92);}
-  .after{box-shadow:inset 0 -3px 0 var(--bo-primary,#087d92);}
+  .source{opacity:var(--bo-disabled-opacity);}
+  .before{box-shadow:inset 0 3px 0 var(--bo-primary);}
+  .after{box-shadow:inset 0 -3px 0 var(--bo-primary);}
 </style>

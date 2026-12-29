@@ -41,14 +41,14 @@
   $effect(()=>{if(!sortable||!items.some(row=>row.id===selected))clear();});
 </script>
 
-<section class="media-list" aria-label={heading}>
+<section class="media-list bo-stack" aria-label={heading}>
   <h3>{heading}</h3>
   {#if sortable}<small>{t('mediaReorderHint')}</small>{/if}
   {#if selected&&!pointer}<Button variant="secondary" onclick={clear}>{t('cancel')}</Button>{/if}
   {#if !items.length}<p>{empty}</p>{/if}
-  <div class="media-cards">
+  <div class="media-cards bo-grid bo-u-gap-3 bo-u-start">
   {#each items as item (item.id)}
-    <div class="media-row" class:inactive role="group" aria-label={mediaName(item)}
+    <div class="media-row bo-panel bo-u-p-3" class:inactive role="group" aria-label={mediaName(item)}
       class:source={pointer&&selected===item.id} class:before={preview?.id===item.id&&!preview.after}
       class:after={preview?.id===item.id&&preview.after}
       ondragover={event=>over(event,item.id)} ondrop={event=>nativeDrop(event,item.id)} ondragleave={leave}>
@@ -64,7 +64,7 @@
       <span class="filename">{mediaName(item)}</span>
       {#if item.alt}<small>{item.alt}</small>{/if}
       {#if inactive&&item.canPurge===false}<small>{t('imageProtected')}</small>{/if}
-      <div class="actions">
+      <div class="actions bo-cluster bo-u-gap-2">
         <Button variant="secondary" disabled={busy} onclick={()=>{clear();onPreview(item);}}>{t('mediaView')}</Button>
         {#if onRemove&&!inactive}<Button variant="secondary" disabled={busy||!canEdit} onclick={()=>{clear();onRemove?.(item);}}>{t('mediaDelete')}</Button>{/if}
         {#if onAttach&&inactive}<Button variant="secondary" disabled={busy||!canEdit||!canAttach} onclick={()=>onAttach?.(item)}>{t('imageAttach')}</Button>{/if}
@@ -73,7 +73,7 @@
         {#if onChooseCover}<Button variant="secondary" disabled={busy||!canEdit} onclick={()=>{clear();onChooseCover?.(item);}}>{t('mediaChooseCover')}</Button>{/if}
       </div>
       {#if selected&&!pointer&&valid(item.id)}
-        <div class="actions">
+        <div class="actions bo-cluster bo-u-gap-2">
           <Button variant="secondary" onclick={()=>drop(item.id,false)}>{t('dropBefore')}</Button>
           <Button variant="secondary" onclick={()=>drop(item.id,true)}>{t('dropAfter')}</Button>
         </div>
@@ -83,22 +83,21 @@
   </div>
 </section>
 <style>
-  .media-list,.media-row{display:grid;gap:.75rem;min-width:0;}
+  .media-row{display:grid;gap:var(--bo-space-3);min-width:0;}
   .media-list h3,.media-list p{margin:0;}
-  .media-list h3{font-size:1rem;}
+  .media-list h3{font-size:var(--bo-font-size-base);}
   .media-list small{color:var(--bo-muted);}
-  .media-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,13rem),1fr));gap:.75rem;align-items:start;}
-  .media-row{border:1px solid var(--bo-border);border-radius:var(--bo-radius-surface,6px);padding:.75rem;align-content:start;background:var(--bo-surface);}
+  .media-cards{--bo-grid-min:13rem;grid-template-columns:repeat(auto-fill,minmax(min(100%,var(--bo-grid-min)),1fr));}
+  .media-row{align-content:start;}
   .media-row.inactive{background:var(--bo-surface-muted);border-style:dashed;}
   .inactive :global(img){filter:grayscale(1);opacity:.65;}
-  .inactive-label{font-weight:600;}
+  .inactive-label{font-weight:var(--bo-font-weight-medium);}
   .media-top{display:flex;justify-content:flex-end;}
-  .document-icon{display:grid;place-items:center;min-height:4rem;background:var(--bo-surface-muted);border-radius:var(--bo-radius-control,4px);}
-  .actions{display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;}
+  .document-icon{display:grid;place-items:center;min-height:4rem;background:var(--bo-surface-muted);border-radius:var(--bo-radius-control);}
   .filename{flex:1;overflow-wrap:anywhere;min-width:0;}
   .media-top :global(.handle){cursor:grab;font-size:1.25rem;line-height:1;padding:.25rem .5rem;}
   .media-top :global(.handle:disabled){cursor:default;}
-  .source{opacity:.55;}
+  .source{opacity:var(--bo-disabled-opacity);}
   .before{box-shadow:inset 3px 0 0 var(--bo-primary);}
   .after{box-shadow:inset -3px 0 0 var(--bo-primary);}
 </style>

@@ -35,11 +35,11 @@
   onMount(()=>{void load([]);});
 </script>
 
-<div class="destination">
+<div class="destination bo-stack">
   <h3>{t('chooseDestination')}</h3>
   <p>{t(deleting?'deleteDestinationHint':'destinationHint')}</p>
   {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
-  <nav class="actions" aria-label={t('breadcrumb')}>
+  <nav class="actions bo-cluster" aria-label={t('breadcrumb')}>
     <Button variant="secondary" disabled={loading||busy} onclick={()=>load([])}>{t('rootLocation')}</Button>
     {#each trail as row,index (row.id)}
       <span aria-hidden="true">/</span><Button variant="secondary" disabled={loading||busy} onclick={()=>load(trail.slice(0,index+1))}>{title(row)}</Button>
@@ -47,17 +47,15 @@
   </nav>
   {#if ready}
     {#each result.items.filter(row=>row.id!==source) as row (row.id)}
-      <div class="entry"><span>{title(row)}</span><Button variant="secondary" disabled={loading||busy} onclick={()=>load([...trail,row])}>{t('open')}</Button></div>
+      <div class="entry bo-cluster bo-u-between"><span>{title(row)}</span><Button variant="secondary" disabled={loading||busy} onclick={()=>load([...trail,row])}>{t('open')}</Button></div>
     {/each}
     {#if result.next}<Button variant="secondary" disabled={loading||busy} onclick={()=>load(trail,result.next)}>{t('more')}</Button>{/if}
   {:else if loading}<p role="status">{t('loading')}</p>{/if}
-  <div class="actions">
+  <div class="actions bo-cluster">
     <Button variant={deleting?'danger':'primary'} disabled={!ready||loading||busy||(!deleting&&parent===sourceParent)} onclick={()=>onMove(parent,generation)}>{t(deleting?'moveAndDelete':'moveHere')}</Button>
     <Button variant="secondary" disabled={busy||loading} onclick={onCancel}>{t('cancel')}</Button>
   </div>
 </div>
 <style>
-  .destination{display:grid;gap:.75rem}
-  .actions,.entry{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
-  .entry{justify-content:space-between;border-top:1px solid var(--bo-border);padding-top:.5rem;overflow-wrap:anywhere}
+  .entry{border-top:1px solid var(--bo-border);padding-top:var(--bo-space-2);overflow-wrap:anywhere}
 </style>

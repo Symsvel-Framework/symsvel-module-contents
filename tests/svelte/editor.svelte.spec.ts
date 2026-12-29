@@ -440,7 +440,9 @@ describe('direct editorial creation and contextual history',()=>{
     expect(document.querySelectorAll('.detail-heading h1')).toHaveLength(1);
     expect(document.querySelector('.page-heading')).toBeNull();
     expect(document.querySelector('.detail-heading')?.classList.contains('panel')).toBe(false);
-    expect(document.querySelector('.form-main > .seo-panel')).not.toBeNull();
+    expect(document.querySelector('.form-main > .seo-panel.bo-panel')).not.toBeNull();
+    expect(document.querySelector('.editor-panel')?.classList.contains('bo-panel')).toBe(true);
+    expect(document.querySelector('.form-heading')?.classList.contains('bo-cluster')).toBe(true);
     expect(document.querySelector('.form-main > .media-panel')).not.toBeNull();
     expect(document.querySelector('.form-main > .publication-actions')).not.toBeNull();
     const input=screen.getByRole('textbox',{name:'Title',exact:true}).element();
