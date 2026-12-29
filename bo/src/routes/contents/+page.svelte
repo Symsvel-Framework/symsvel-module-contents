@@ -685,8 +685,8 @@
             {:else}<p>{t('noCover')}</p>{/if}
             {#if coverId}<Button variant="secondary" disabled={busy||!context.canEdit||pendingLocale} onclick={removeCover}>{t('removeCover')}</Button>{/if}
             {#if current&&!pendingLocale&&coverChoices.length}
-              <label>{t('chooseCover')}
-                <select value="" disabled={busy||!context.canEdit} onchange={event=>{
+              <label class="bo-label">{t('chooseCover')}
+                <select class="bo-control" value="" disabled={busy||!context.canEdit} onchange={event=>{
                   const item=coverChoices.find(row=>row.id===event.currentTarget.value);
                   if(item)chooseCover(item);
                   event.currentTarget.value='';
@@ -731,7 +731,7 @@
       {#if newIdentity}<small>{t('saveBeforeMedia')}</small>{/if}
       {#each scopes as scope}
         <div class="actions exposure-row bo-cluster">
-          <label>{t('scopes.'+scope)} <select bind:value={exposureChoice[scope]} disabled={busy || newIdentity || !context.canPublish || dirty}><option value="hidden">{t('hidden')}</option><option value="public" disabled={!detail.exposure[scope].eligible}>{t('public')}</option></select></label>
+          <label class="bo-label">{t('scopes.'+scope)} <select class="bo-control" bind:value={exposureChoice[scope]} disabled={busy || newIdentity || !context.canPublish || dirty}><option value="hidden">{t('hidden')}</option><option value="public" disabled={!detail.exposure[scope].eligible}>{t('public')}</option></select></label>
           {#if !detail.exposure[scope].eligible}<small>{t('ineligible')}</small>{/if}
           <Button disabled={busy || newIdentity || !context.canPublish || dirty || exposureChoice[scope] === detail.exposure[scope].visibility} onclick={() => run(() => changeExposure(scope))}>{t('apply')}</Button>
         </div>
@@ -755,16 +755,16 @@
           <div class="actions bo-cluster"><strong>{publicationStatus($uiLanguage,current,versioned)}</strong><Button variant="secondary" disabled={busy||dirty} onclick={() => run(reload)}>{t('reload')}</Button></div>
         {/if}
         <h2>{t('sectionTab.info')}</h2>
-        <label>{t('titleField')} <input value={form.title} oninput={event=>changeTitle(event.currentTarget.value)} disabled={busy||!context.canEdit} maxlength="255"/></label>
-        <label>{t('slug')} <input value={pendingLocale?slugPreview:current.slug} disabled/></label>
+        <label class="bo-label">{t('titleField')} <input class="bo-control" value={form.title} oninput={event=>changeTitle(event.currentTarget.value)} disabled={busy||!context.canEdit} maxlength="255"/></label>
+        <label class="bo-label">{t('slug')} <input class="bo-control" value={pendingLocale?slugPreview:current.slug} disabled/></label>
         <small>{t(pendingLocale?(slugPreviewFailed?'slugPreviewUnavailable':'slugPreviewHint'):'slugStableHint')}</small>
         {#if detail.kind==='faq'}
           <p>{t('faqHint')}</p>
           {#if saved && saved.faq_items===null}<Alert kind="error">{t('faqLegacy')}</Alert>{/if}
           {#each faqItems as item,index}
             <div class="panel bo-panel">
-              <label>{t('faqQuestion')} <input bind:value={item.question} maxlength="500" disabled={busy||!context.canEdit}/></label>
-              <label>{t('faqAnswer')} <textarea bind:value={item.answer} maxlength="8000" rows="4" disabled={busy||!context.canEdit}></textarea></label>
+              <label class="bo-label">{t('faqQuestion')} <input class="bo-control" bind:value={item.question} maxlength="500" disabled={busy||!context.canEdit}/></label>
+              <label class="bo-label">{t('faqAnswer')} <textarea class="bo-control" bind:value={item.answer} maxlength="8000" rows="4" disabled={busy||!context.canEdit}></textarea></label>
               <div class="actions bo-cluster">
                 <Button variant="secondary" disabled={busy||!context.canEdit||index===0} onclick={()=>moveFaq(index,-1)}>{t('faqUp')}</Button>
                 <Button variant="secondary" disabled={busy||!context.canEdit||index===faqItems.length-1} onclick={()=>moveFaq(index,1)}>{t('faqDown')}</Button>
@@ -780,8 +780,8 @@
       </section>
       <section class="panel seo-panel bo-panel">
         <h2>{t('seo')}</h2>
-        <label>{t('seoTitle')} <input value={form.seo_title} oninput={event=>changeSeoTitle(event.currentTarget.value)} maxlength="255" disabled={busy||!context.canEdit}/></label>
-        <label>{t('seoDescription')} <textarea bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy||!context.canEdit}></textarea></label>
+        <label class="bo-label">{t('seoTitle')} <input class="bo-control" value={form.seo_title} oninput={event=>changeSeoTitle(event.currentTarget.value)} maxlength="255" disabled={busy||!context.canEdit}/></label>
+        <label class="bo-label">{t('seoDescription')} <textarea class="bo-control" bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy||!context.canEdit}></textarea></label>
       </section>
       <section class="panel media-panel bo-panel">
         <div class="media-groups">
@@ -805,7 +805,7 @@
             <section class="media-content" aria-label={t('images')}>
               {#if pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
               {#if context.managedImages}
-                <label>{t('imageImport')}
+                <label class="bo-label">{t('imageImport')}
                   <input type="file" accept={coverAccept} disabled={busy||!context.canEdit||pendingLocale||attached.length>=50} onchange={event=>importImage(event.currentTarget)}/>
                 </label>
               {:else}
@@ -886,7 +886,7 @@
       {/if}
       <Modal open={purgeItem!==null} title={t('imagePurge')} onClose={closePurge}>
         {#if purgeItem}
-          <div class="metadata-form">
+          <div class="metadata-form bo-form bo-u-gap-4">
             <strong>{mediaName(purgeItem)}</strong>
             <p>{t('imagePurgeHint')}</p>
             {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
@@ -899,9 +899,9 @@
       </Modal>
       <Modal open={metadataItem!==null} title={t('editImageMetadata')} onClose={closeImageMetadata}>
         {#if metadataItem}
-          <div class="metadata-form">
-            <label>{t('imageDisplayName')} <input bind:value={metadataName} maxlength="255" disabled={busy||!context.canEdit} oninput={()=>metadataError=''}/></label>
-            <label>{t('imageAlt')} <textarea bind:value={metadataAlt} maxlength="512" rows="3" disabled={busy||!context.canEdit} oninput={()=>metadataError=''}></textarea></label>
+          <div class="metadata-form bo-form bo-u-gap-4">
+            <label class="bo-label">{t('imageDisplayName')} <input class="bo-control" bind:value={metadataName} maxlength="255" disabled={busy||!context.canEdit} oninput={()=>metadataError=''}/></label>
+            <label class="bo-label">{t('imageAlt')} <textarea class="bo-control" bind:value={metadataAlt} maxlength="512" rows="3" disabled={busy||!context.canEdit} oninput={()=>metadataError=''}></textarea></label>
             <small>{t('imageMetadataHint')}</small>
             {#if metadataError}<Alert kind="error">{t(metadataError)}</Alert>{/if}
             <div class="actions bo-cluster">
@@ -954,10 +954,11 @@
   .breadcrumbs { font-size:var(--bo-font-size-compact); color:var(--bo-muted); }
   .breadcrumbs :global(.bo-button) { background:transparent; border-color:transparent; color:var(--bo-text); padding-inline:0; }
   .entry { border-top:1px solid var(--bo-border); padding-top:var(--bo-space-3); overflow-wrap:anywhere; }
-  label { display:grid; gap:var(--bo-space-2-25); font-size:var(--bo-font-size-label); font-weight:var(--bo-font-weight-bold); letter-spacing:.06em; text-transform:uppercase; }
-  input:not([type='checkbox']):not([type='radio']),select,textarea { padding:var(--bo-space-3) 1rem; border:1px solid var(--bo-border); border-radius:var(--bo-radius-control); background:var(--bo-input); color:var(--bo-text); min-width:0; font:inherit; font-weight:400; letter-spacing:normal; text-transform:none; font-size:var(--bo-font-size-base); min-height:var(--bo-control-height); }
-  input:disabled,select:disabled,textarea:disabled { opacity:.65; }
-  textarea { width:100%; box-sizing:border-box; resize:vertical; }
+  label { display:grid; gap:var(--bo-space-2-25); }
+  input[type='file'] { padding:var(--bo-space-3) var(--bo-space-4); border:1px solid var(--bo-border); border-radius:var(--bo-radius-control); background:var(--bo-input); color:var(--bo-text); min-width:0; font:inherit; min-height:var(--bo-control-height); }
+  .bo-control,input[type='file'] { font-weight:400; font-size:var(--bo-font-size-base); }
+  input[type='file']:disabled,.strategy input:disabled { opacity:var(--bo-disabled-opacity); }
+  textarea { resize:vertical; }
   .seo-panel textarea { min-height:115px; }
   .exposure-row { align-items:end; }
   .exposure-row label { flex:1; min-width:0; }
@@ -965,9 +966,7 @@
   .cover-field { gap:var(--bo-space-3); }
   .unused-images{border:1px dashed var(--bo-border);background:var(--bo-surface-muted);padding:var(--bo-space-3);border-radius:var(--bo-radius-surface);}
   .unused-images summary{font-weight:var(--bo-font-weight-medium);}
-  .metadata-form {display:grid;gap:var(--bo-space-4);min-width:0;}
   .metadata-form label {display:grid;gap:var(--bo-space-1-5);}
-  .metadata-form input,.metadata-form textarea {width:100%;min-width:0;box-sizing:border-box;}
   .metadata-form small {color:var(--bo-muted);}
   .child-count{display:inline-block;margin-inline-start:var(--bo-space-1-5);border-radius:var(--bo-radius-full);padding:var(--bo-space-0-5) var(--bo-space-2);background:color-mix(in srgb,currentColor 12%,transparent);font-variant-numeric:tabular-nums;}
   .cover-preview { min-width:0; overflow-wrap:anywhere; }
@@ -979,5 +978,4 @@
   .publication-actions .actions { justify-content:flex-end; }
   @media(max-width:1100px) { .form-grid { grid-template-columns:minmax(0,1fr); } .form-main { grid-row:1; } }
   @media(max-width:600px) { .panel { padding:var(--bo-space-4); } .form-heading h1 { flex-basis:100%; } }
-  input:focus-visible,select:focus-visible,textarea:focus-visible {outline:var(--bo-focus-width) solid var(--bo-focus);outline-offset:var(--bo-focus-offset);}
 </style>

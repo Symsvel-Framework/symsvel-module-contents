@@ -446,8 +446,11 @@ describe('direct editorial creation and contextual history',()=>{
     expect(document.querySelector('.form-main > .media-panel')).not.toBeNull();
     expect(document.querySelector('.form-main > .publication-actions')).not.toBeNull();
     const input=screen.getByRole('textbox',{name:'Title',exact:true}).element();
+    expect(input.classList.contains('bo-control')).toBe(true);
+    expect(mode.element().classList.contains('bo-control')).toBe(false);
     for(const theme of ['light','dark']){
       document.documentElement.dataset.theme=theme;
+      expect(getComputedStyle(input).borderTopColor).toBe(theme==='light'?'rgb(133, 133, 129)':'rgb(128, 128, 128)');
       expect(getComputedStyle(input).minHeight).toBe('44px');
       expect(getComputedStyle(input).borderRadius).toBe('4px');
       expect(getComputedStyle(input).backgroundColor).toBe(theme==='light'?'rgb(255, 255, 255)':'rgb(36, 36, 36)');
