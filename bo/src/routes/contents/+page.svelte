@@ -550,7 +550,7 @@
 </script>
 
 <svelte:head><title>{t('title')}</title></svelte:head>
-<div class="page">
+<div class="page bo-stack bo-u-gap-5">
   {#if !detail}<header class="page-heading"><h1>{t('title')}</h1><p>{t('intro')}</p></header>{/if}
   {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
   {#if notice}<Alert kind="success">{t('saved')}</Alert>{/if}
@@ -562,18 +562,18 @@
       <AdminLanguageBar value={editLocale} languages={context.languages} onChange={value=>run(()=>chooseLanguage(value))} disabled={busy||dirty||moving||newIdentity}/>
     {/if}
     {#if !detail}
-      <nav class="actions tabs" aria-label={t('title')}>
+      <nav class="actions tabs bo-cluster" aria-label={t('title')}>
         {#each [...kinds,'declared','trash'] as value}
           <Button variant={rootTab===value?'primary':'secondary'} aria-pressed={rootTab===value} disabled={busy} onclick={()=>run(()=>root(value as Kind|'declared'|'trash'))}>{t('collections.'+value)}</Button>
         {/each}
       </nav>
       {#if rootTab==='trash'}
-        <section class="panel">
+        <section class="panel bo-panel">
           <h2>{t('collections.trash')}</h2><p>{t('trashHint')}</p>
           <Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadTrash())}>{t('refresh')}</Button>
           {#each trash.items as row (row.id)}
-            <div class="entry"><span>{contentTitle(editLocale,row,$uiLanguage)} · {row.deleted_at}</span>
-              <div class="actions">
+            <div class="entry bo-cluster bo-u-between"><span>{contentTitle(editLocale,row,$uiLanguage)} · {row.deleted_at}</span>
+              <div class="actions bo-cluster">
                 {#if row.id===row.batch_id}<Button variant="secondary" disabled={busy||!context.canEdit} onclick={()=>run(()=>restoreDeleted(row.id))}>{t('restoreTrash')}</Button>{/if}
                 {#if MenuSelector&&menuReadable}<Button variant="secondary" disabled={busy} onclick={()=>trashMenu=row.id}>{t('trashMenus')}</Button>{/if}
               </div>
@@ -586,9 +586,9 @@
           <MenuSelector contentId={trashMenu} disabled={!context.canEdit}/>
         </Modal>{/if}
       {:else if rootTab==='declared'}
-        <section class="panel"><h2>{t('declared')}</h2><p>{t('declaredHint')}</p>
+        <section class="panel bo-panel"><h2>{t('declared')}</h2><p>{t('declaredHint')}</p>
           {#each definitions as definition (definition.key)}
-            <div class="entry"><span>{definitionLabel($uiLanguage,definition)}</span>
+            <div class="entry bo-cluster bo-u-between"><span>{definitionLabel($uiLanguage,definition)}</span>
               <Button variant="secondary" disabled={busy||(!definition.id&&!context.canEdit)} onclick={()=>run(()=>definition.id?open(definition.id):provision(definition))}>{t(definition.id?'open':'provision')}</Button>
             </div>
           {/each}
@@ -602,14 +602,14 @@
       {/if}
     {:else}
       <header class="detail-heading">
-        <nav class="actions breadcrumbs" aria-label={t('breadcrumb')}>
+        <nav class="actions breadcrumbs bo-cluster" aria-label={t('breadcrumb')}>
           <Button variant="secondary" disabled={busy||dirty||moving} onclick={()=>run(()=>root(detail?.content_key?'declared':detail?.kind==='section'||detail?.parent_id?'section':detail?.kind??rootTab))}>{t('title')}</Button>
           {#each detail.breadcrumbs as ancestor (ancestor.id)}
             <span aria-hidden="true">/</span><Button variant="secondary" disabled={busy||dirty||moving} onclick={()=>run(()=>open(ancestor.id))}>{contentTitle(editLocale,ancestor,$uiLanguage)}</Button>
           {/each}
           <span aria-hidden="true">/</span><strong>{form.title||detail.content_key||t('kinds.'+detail.kind)}</strong>
         </nav>
-        <div class="actions form-heading">
+        <div class="actions form-heading bo-cluster">
           {#if pendingLocale}
             <Button variant="secondary" disabled={busy||moving} onclick={()=>run(discardPending)}>{t('cancel')}</Button>
           {:else}
@@ -628,7 +628,7 @@
           {/if}
         </div>
         {#if detail.kind==='section'&&!detail.content_key&&!newIdentity}
-          <nav class="actions tabs" aria-label={t('sectionTabs')}>
+          <nav class="actions tabs bo-cluster" aria-label={t('sectionTabs')}>
             {#each (['info','section','page'] as const) as value}
               <Button variant={detailTab===value?'primary':'secondary'} aria-pressed={detailTab===value} disabled={busy||dirty||moving} onclick={()=>run(()=>showTab(value as 'info'|'section'|'page'))}>{t('sectionTab.'+value)}{#if value!=='info'} <span class="child-count">{detail.child_counts?.[value]??0}</span>{/if}</Button>
             {/each}
@@ -647,7 +647,7 @@
             {/if}
             {#if strategy==='trash'}
               <p>{t('trashWarning')}</p>
-              <div class="actions"><Button variant="danger" disabled={busy} onclick={()=>run(()=>deleteContent(null,deletion!.generation))}>{t('confirmDelete')}</Button><Button variant="secondary" disabled={busy} onclick={closeDelete}>{t('cancel')}</Button></div>
+              <div class="actions bo-cluster"><Button variant="danger" disabled={busy} onclick={()=>run(()=>deleteContent(null,deletion!.generation))}>{t('confirmDelete')}</Button><Button variant="secondary" disabled={busy} onclick={closeDelete}>{t('cancel')}</Button></div>
             {:else if strategy==='move'}
               <EditorialDestination source={detail.id} sourceParent={detail.parent_id} generation={deletion.generation} language={$uiLanguage} locale={editLocale} {busy} deleting={true}
                 onMove={(target,generation)=>run(()=>deleteContent(target,generation))} onCancel={()=>strategy=null}/>
@@ -662,12 +662,12 @@
           onMove={(id,before,generation)=>run(()=>move(id,detailTab as Kind,detail!.id,before,generation))}/>
       {:else}
         {#if !current}
-          <section class="panel"><h2>{t('sectionTab.info')}</h2><p>{t(editLocale?'missingTranslation':'noPrimary')}</p></section>
+          <section class="panel bo-panel"><h2>{t('sectionTab.info')}</h2><p>{t(editLocale?'missingTranslation':'noPrimary')}</p></section>
         {/if}
     <div class="form-grid">
       <aside class="form-sidebar">
         {#if supportsCover}
-          <section class="panel cover-field" aria-label={t('cover')}>
+          <section class="panel cover-field bo-panel" aria-label={t('cover')}>
             <h2>{t('cover')}</h2>
             <p>{t('coverHint')}</p>
             {#if !current||pendingLocale}<small>{t('saveBeforeMedia')}</small>{/if}
@@ -698,7 +698,7 @@
             {:else if current&&!coverId&&!pendingLocale}<small>{t('chooseCoverFromGallery')}</small>{/if}
           </section>
         {/if}
-          <section class="panel" aria-label={t('revisionMode')}>
+          <section class="panel bo-panel" aria-label={t('revisionMode')}>
             <label class="strategy"><input type="checkbox" checked={versioned} disabled={busy||!canChangeRevision} onchange={toggleRevision}/> {t('revisionMode')}</label>
             <small>{t('revisionModeHint')}</small>
           </section>
@@ -706,14 +706,14 @@
           <Modal open={disableRevisionOpen} title={t('disableRevisionTitle')} onClose={()=>{if(!busy)disableRevisionOpen=false;}}>
             <p>{t('disableRevisionHint')}</p>
             {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
-            <div class="actions">
+            <div class="actions bo-cluster">
               <Button variant="danger" disabled={busy||!canChangeRevision} onclick={()=>run(()=>changeRevisionMode(false,true))}>{t('confirmDisableRevision')}</Button>
               <Button variant="secondary" disabled={busy} onclick={()=>disableRevisionOpen=false}>{t('cancel')}</Button>
             </div>
           </Modal>
         {/if}
         {#if !detail.content_key&&(detail.kind==='page'||detail.kind==='section')&&!newIdentity}
-          <section class="panel" aria-label={t('location')}>
+          <section class="panel bo-panel" aria-label={t('location')}>
             <h2>{t('location')}</h2>
             <p>{detail.breadcrumbs.length?detail.breadcrumbs.map(row=>contentTitle(editLocale,row,$uiLanguage)).join(' / '):t('rootLocation')}</p>
             <Button variant="secondary" disabled={busy||dirty||moving||!context.canEdit} onclick={()=>moving=true}>{t('changeParent')}</Button>
@@ -726,11 +726,11 @@
             {/if}
           </Modal>
         {/if}
-    <section class="panel">
+    <section class="panel bo-panel">
       <h2>{t('exposure')}</h2>
       {#if newIdentity}<small>{t('saveBeforeMedia')}</small>{/if}
       {#each scopes as scope}
-        <div class="actions exposure-row">
+        <div class="actions exposure-row bo-cluster">
           <label>{t('scopes.'+scope)} <select bind:value={exposureChoice[scope]} disabled={busy || newIdentity || !context.canPublish || dirty}><option value="hidden">{t('hidden')}</option><option value="public" disabled={!detail.exposure[scope].eligible}>{t('public')}</option></select></label>
           {#if !detail.exposure[scope].eligible}<small>{t('ineligible')}</small>{/if}
           <Button disabled={busy || newIdentity || !context.canPublish || dirty || exposureChoice[scope] === detail.exposure[scope].visibility} onclick={() => run(() => changeExposure(scope))}>{t('apply')}</Button>
@@ -738,7 +738,7 @@
       {/each}
     </section>
     {#if MenuSelector&&menuReadable&&!detail.content_key&&(detail.kind==='section'||detail.kind==='page'||detail.kind==='legal')}
-      <section class="panel">
+      <section class="panel bo-panel">
         {#key detail.id}<MenuSelector contentId={detail.id||null} disabled={busy||moving||!context.canEdit||newIdentity}/>{/key}
         <small>{t('menuSaveSeparate')}</small>
         {#if detail.kind==='page'&&detail.parent_id!==null}<small>{t('attachedMenuHint')}</small>{/if}
@@ -748,11 +748,11 @@
       </aside>
       <div class="form-main">
         {#if current}
-      <section class="panel editor-panel">
+      <section class="panel editor-panel bo-panel">
         {#if pendingLocale}
           <p>{t(newIdentity?'primaryVersion':'newTranslation')}: <strong>{context.languages.find(row=>row.iso_code===editLocale)?.name??editLocale}</strong></p>
         {:else}
-          <div class="actions"><strong>{publicationStatus($uiLanguage,current,versioned)}</strong><Button variant="secondary" disabled={busy||dirty} onclick={() => run(reload)}>{t('reload')}</Button></div>
+          <div class="actions bo-cluster"><strong>{publicationStatus($uiLanguage,current,versioned)}</strong><Button variant="secondary" disabled={busy||dirty} onclick={() => run(reload)}>{t('reload')}</Button></div>
         {/if}
         <h2>{t('sectionTab.info')}</h2>
         <label>{t('titleField')} <input value={form.title} oninput={event=>changeTitle(event.currentTarget.value)} disabled={busy||!context.canEdit} maxlength="255"/></label>
@@ -762,10 +762,10 @@
           <p>{t('faqHint')}</p>
           {#if saved && saved.faq_items===null}<Alert kind="error">{t('faqLegacy')}</Alert>{/if}
           {#each faqItems as item,index}
-            <div class="panel">
+            <div class="panel bo-panel">
               <label>{t('faqQuestion')} <input bind:value={item.question} maxlength="500" disabled={busy||!context.canEdit}/></label>
               <label>{t('faqAnswer')} <textarea bind:value={item.answer} maxlength="8000" rows="4" disabled={busy||!context.canEdit}></textarea></label>
-              <div class="actions">
+              <div class="actions bo-cluster">
                 <Button variant="secondary" disabled={busy||!context.canEdit||index===0} onclick={()=>moveFaq(index,-1)}>{t('faqUp')}</Button>
                 <Button variant="secondary" disabled={busy||!context.canEdit||index===faqItems.length-1} onclick={()=>moveFaq(index,1)}>{t('faqDown')}</Button>
                 <Button variant="secondary" disabled={busy||!context.canEdit} onclick={()=>faqItems=faqItems.filter((_,i)=>i!==index)}>{t('faqRemove')}</Button>
@@ -778,12 +778,12 @@
         <small>{t('bodyHint')}</small>
         {/if}
       </section>
-      <section class="panel seo-panel">
+      <section class="panel seo-panel bo-panel">
         <h2>{t('seo')}</h2>
         <label>{t('seoTitle')} <input value={form.seo_title} oninput={event=>changeSeoTitle(event.currentTarget.value)} maxlength="255" disabled={busy||!context.canEdit}/></label>
         <label>{t('seoDescription')} <textarea bind:value={form.seo_description} rows="3" maxlength="4096" disabled={busy||!context.canEdit}></textarea></label>
       </section>
-      <section class="panel media-panel">
+      <section class="panel media-panel bo-panel">
         <div class="media-groups">
           <details open={attachedDocuments.length>0||(!versioned&&detail.kind==='page')}>
             <summary>{t('attachments')}</summary>
@@ -828,13 +828,13 @@
           {#if documentCursor}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadDocuments(documentCursor))}>{t('moreDocuments')}</Button>{/if}
         </div>
       </section>
-      <section class="panel publication-actions">
+      <section class="panel publication-actions bo-panel">
         {#if dirty}<p>{t('unsaved')}</p>{/if}
-        <div class="actions"><Button disabled={busy || !context.canEdit || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || !context.canPublish || ((dirty||pendingLocale) ? (!context.canEdit || !form.title.trim() || (detail.kind==='faq' && !faqValid)) : publishTarget === null)} onclick={() => run(publish)}>{t('publish')}</Button></div>
+        <div class="actions bo-cluster"><Button disabled={busy || !context.canEdit || !form.title.trim() || !dirty || (detail.kind==='faq' && !faqValid)} onclick={() => run(save)}>{t('save')}</Button><Button disabled={busy || !context.canPublish || ((dirty||pendingLocale) ? (!context.canEdit || !form.title.trim() || (detail.kind==='faq' && !faqValid)) : publishTarget === null)} onclick={() => run(publish)}>{t('publish')}</Button></div>
         {#if current.published_revision !== null}
           {#if unpublishPending}
             <p>{t('unpublishHint')}</p>
-            <div class="actions">
+            <div class="actions bo-cluster">
               <Button disabled={busy||!context.canPublish||dirty} onclick={()=>run(unpublish)}>{t('confirmUnpublish')}</Button>
               <Button variant="secondary" disabled={busy} onclick={()=>unpublishPending=false}>{t('cancel')}</Button>
             </div>
@@ -855,7 +855,7 @@
         <Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadHistory())}>{t('refresh')}</Button>
         {#if busy&&historyRows.length===0}<p role="status">{t('loading')}</p>{:else if historyRows.length===0}<p>{t('noHistory')}</p>{/if}
         {#each historyRows as row (row.version_number)}
-          <div class="entry"><span>{t('officialVersion')} {row.version_number} · {row.published_at} UTC</span><Button variant="secondary" disabled={busy} onclick={()=>run(()=>inspect(row.revision))}>{t('inspect')}</Button></div>
+          <div class="entry bo-cluster bo-u-between"><span>{t('officialVersion')} {row.version_number} · {row.published_at} UTC</span><Button variant="secondary" disabled={busy} onclick={()=>run(()=>inspect(row.revision))}>{t('inspect')}</Button></div>
         {/each}
         {#if historyRows.length===50}<Button variant="secondary" disabled={busy} onclick={()=>run(()=>loadHistory(historyRows[49].version_number))}>{t('older')}</Button>{/if}
         {#if inspected}
@@ -865,7 +865,7 @@
           </article>
           {#if restorePending}
             <p>{t('restoreHint')}</p>
-            <div class="actions"><Button disabled={busy||!context.canEdit||dirty} onclick={()=>run(restore)}>{t('confirmRestore')}</Button><Button variant="secondary" disabled={busy} onclick={()=>restorePending=false}>{t('cancel')}</Button></div>
+            <div class="actions bo-cluster"><Button disabled={busy||!context.canEdit||dirty} onclick={()=>run(restore)}>{t('confirmRestore')}</Button><Button variant="secondary" disabled={busy} onclick={()=>restorePending=false}>{t('cancel')}</Button></div>
           {:else}
             <Button disabled={busy||!context.canEdit||dirty} onclick={()=>restorePending=true}>{t('restore')}</Button>
           {/if}
@@ -878,7 +878,7 @@
           <p>{warning.name} · {warning.data.width} × {warning.data.height} px</p>
           <p>{t('imageWarningHint')}</p>
           <ul>{#each warning.data.insufficient as slot}<li>{t('slot_'+slot)}</li>{/each}</ul>
-          <div class="actions">
+          <div class="actions bo-cluster">
             <Button variant="secondary" onclick={()=>answerImage(false)}>{t('cancel')}</Button>
             <Button onclick={()=>answerImage(true)}>{t('imageContinue')}</Button>
           </div>
@@ -890,7 +890,7 @@
             <strong>{mediaName(purgeItem)}</strong>
             <p>{t('imagePurgeHint')}</p>
             {#if error}<Alert kind="error">{t(error)}</Alert>{/if}
-            <div class="actions">
+            <div class="actions bo-cluster">
               <Button disabled={busy||!context.canEdit} onclick={()=>run(purgeImage)}>{t('confirmDelete')}</Button>
               <Button variant="secondary" disabled={busy} onclick={closePurge}>{t('cancel')}</Button>
             </div>
@@ -904,7 +904,7 @@
             <label>{t('imageAlt')} <textarea bind:value={metadataAlt} maxlength="512" rows="3" disabled={busy||!context.canEdit} oninput={()=>metadataError=''}></textarea></label>
             <small>{t('imageMetadataHint')}</small>
             {#if metadataError}<Alert kind="error">{t(metadataError)}</Alert>{/if}
-            <div class="actions">
+            <div class="actions bo-cluster">
               <Button disabled={busy||!context.canEdit} onclick={applyImageMetadata}>{t('apply')}</Button>
               <Button variant="secondary" onclick={closeImageMetadata}>{t('cancel')}</Button>
             </div>
@@ -926,59 +926,58 @@
 </div>
 
 <style>
-  .page { display:grid; gap:1.2rem; min-width:0; }
-  .page-heading,.detail-heading { display:grid; gap:.75rem; min-width:0; }
+  .page-heading,.detail-heading { display:grid; gap:var(--bo-space-3); min-width:0; }
   .page-heading h1,.detail-heading h1 { font-size:clamp(1.75rem,4vw,3rem); line-height:1.15; letter-spacing:-.045em; margin:0; overflow-wrap:anywhere; }
   .page-heading p { margin:0; color:var(--bo-muted); line-height:1.5; }
-  .detail-heading { padding-bottom:.25rem; }
-  .form-grid { display:grid; grid-template-columns:minmax(0,320px) minmax(0,1fr); gap:1.2rem; align-items:start; }
-  .form-sidebar,.form-main,.history-panel { display:grid; gap:1rem; min-width:0; align-content:start; }
-  .panel { display:grid; gap:1rem; min-width:0; padding:1.5rem; border:1px solid var(--bo-border); border-radius:var(--bo-radius-surface,6px); background:var(--bo-surface); }
+  .detail-heading { padding-bottom:var(--bo-space-1); }
+  .form-grid { display:grid; grid-template-columns:minmax(0,320px) minmax(0,1fr); gap:var(--bo-space-5); align-items:start; }
+  .form-sidebar,.form-main,.history-panel { display:grid; gap:var(--bo-space-4); min-width:0; align-content:start; }
+  .panel { display:grid; gap:var(--bo-space-4); min-width:0;  }
   .panel h2,.panel p { margin-block:0; }
   .panel h2 { font-size:1.2rem; letter-spacing:-.025em; line-height:1.3; }
   .panel p,.panel small { line-height:1.5; }
   .panel small { color:var(--bo-muted); }
-  .form-sidebar .panel { gap:.8rem; padding:1.2rem; }
-  .form-sidebar .panel h2 { font-size:1rem; letter-spacing:-.01em; }
-  .editor-panel,.seo-panel { gap:1.25rem; }
+  .form-sidebar .panel { gap:var(--bo-space-3); padding:var(--bo-space-5); }
+  .form-sidebar .panel h2 { font-size:var(--bo-font-size-base); letter-spacing:-.01em; }
+  .editor-panel,.seo-panel { gap:var(--bo-space-5); }
   .form-heading h1 { flex:1 1 260px; order:-1; }
   .form-heading :global(.history-button) { margin-inline-start:auto; }
   .form-heading :global(.history-button svg) { display:block; }
-  .media-groups,.media-content {display:grid;gap:1rem;min-width:0;}
-  .media-groups details {border:1px solid var(--bo-border);border-radius:var(--bo-radius-control,4px);padding:1rem;}
-  .media-groups summary {font-weight:700;cursor:pointer;}
-  .media-content {padding-top:1rem;}
-  .tabs { gap:.5rem; border-bottom:1px solid var(--bo-border); }
-  .tabs :global(.bo-button) { border:0; border-bottom:3px solid transparent; border-radius:0; background:transparent; color:var(--bo-text); padding:.75rem 1rem; }
-  .tabs :global(.bo-button[aria-pressed='true']) { border-bottom-color:var(--bo-primary); font-weight:800; }
+  .media-groups,.media-content {display:grid;gap:var(--bo-space-4);min-width:0;}
+  .media-groups details {border:1px solid var(--bo-border);border-radius:var(--bo-radius-control);padding:var(--bo-space-4);}
+  .media-groups summary {font-weight:var(--bo-font-weight-bold);cursor:pointer;}
+  .media-content {padding-top:var(--bo-space-4);}
+  .tabs { gap:var(--bo-space-2); border-bottom:1px solid var(--bo-border); }
+  .tabs :global(.bo-button) { border:0; border-bottom:3px solid transparent; border-radius:0; background:transparent; color:var(--bo-text); padding:var(--bo-space-3) var(--bo-space-4); }
+  .tabs :global(.bo-button[aria-pressed='true']) { border-bottom-color:var(--bo-primary); font-weight:var(--bo-font-weight-heavy); }
   .tabs :global(.bo-button:disabled) { opacity:.5; }
-  .breadcrumbs { font-size:.85rem; color:var(--bo-muted); }
+  .breadcrumbs { font-size:var(--bo-font-size-compact); color:var(--bo-muted); }
   .breadcrumbs :global(.bo-button) { background:transparent; border-color:transparent; color:var(--bo-text); padding-inline:0; }
-  .actions,.entry { display:flex; flex-wrap:wrap; align-items:center; gap:.75rem; }
-  .entry { justify-content:space-between; border-top:1px solid var(--bo-border); padding-top:.75rem; overflow-wrap:anywhere; }
-  label { display:grid; gap:.55rem; font-size:.82rem; font-weight:700; letter-spacing:.06em; text-transform:uppercase; }
-  input:not([type='checkbox']):not([type='radio']),select,textarea { padding:.75rem 1rem; border:1px solid var(--bo-border); border-radius:var(--bo-radius-control,4px); background:var(--bo-input,var(--bo-surface)); color:var(--bo-text); min-width:0; font:inherit; font-weight:400; letter-spacing:normal; text-transform:none; font-size:1rem; min-height:var(--bo-control-height,44px); }
+  .entry { border-top:1px solid var(--bo-border); padding-top:var(--bo-space-3); overflow-wrap:anywhere; }
+  label { display:grid; gap:var(--bo-space-2-25); font-size:var(--bo-font-size-label); font-weight:var(--bo-font-weight-bold); letter-spacing:.06em; text-transform:uppercase; }
+  input:not([type='checkbox']):not([type='radio']),select,textarea { padding:var(--bo-space-3) 1rem; border:1px solid var(--bo-border); border-radius:var(--bo-radius-control); background:var(--bo-input); color:var(--bo-text); min-width:0; font:inherit; font-weight:400; letter-spacing:normal; text-transform:none; font-size:var(--bo-font-size-base); min-height:var(--bo-control-height); }
   input:disabled,select:disabled,textarea:disabled { opacity:.65; }
   textarea { width:100%; box-sizing:border-box; resize:vertical; }
   .seo-panel textarea { min-height:115px; }
   .exposure-row { align-items:end; }
   .exposure-row label { flex:1; min-width:0; }
-  .exposure-row :global(.bo-button) { min-height:var(--bo-control-height,44px); }
-  .cover-field { gap:.75rem; }
-  .unused-images{border:1px dashed var(--bo-border);background:var(--bo-surface-muted);padding:.75rem;border-radius:var(--bo-radius-surface,6px);}
-  .unused-images summary{font-weight:600;}
-  .metadata-form {display:grid;gap:1rem;min-width:0;}
-  .metadata-form label {display:grid;gap:.4rem;}
+  .exposure-row :global(.bo-button) { min-height:var(--bo-control-height); }
+  .cover-field { gap:var(--bo-space-3); }
+  .unused-images{border:1px dashed var(--bo-border);background:var(--bo-surface-muted);padding:var(--bo-space-3);border-radius:var(--bo-radius-surface);}
+  .unused-images summary{font-weight:var(--bo-font-weight-medium);}
+  .metadata-form {display:grid;gap:var(--bo-space-4);min-width:0;}
+  .metadata-form label {display:grid;gap:var(--bo-space-1-5);}
   .metadata-form input,.metadata-form textarea {width:100%;min-width:0;box-sizing:border-box;}
   .metadata-form small {color:var(--bo-muted);}
-  .child-count{display:inline-block;margin-inline-start:.35rem;border-radius:999px;padding:.1rem .5rem;background:color-mix(in srgb,currentColor 12%,transparent);font-variant-numeric:tabular-nums;}
+  .child-count{display:inline-block;margin-inline-start:var(--bo-space-1-5);border-radius:var(--bo-radius-full);padding:var(--bo-space-0-5) var(--bo-space-2);background:color-mix(in srgb,currentColor 12%,transparent);font-variant-numeric:tabular-nums;}
   .cover-preview { min-width:0; overflow-wrap:anywhere; }
-  .cover-preview :global(img) { display:block; width:100%; max-height:16rem; object-fit:contain; border-radius:var(--bo-radius-control,4px); background:var(--bo-surface-muted); }
-  .strategy {display:flex;align-items:center;gap:.55rem;font-size:.95rem;letter-spacing:normal;text-transform:none;font-weight:600;}
+  .cover-preview :global(img) { display:block; width:100%; max-height:16rem; object-fit:contain; border-radius:var(--bo-radius-control); background:var(--bo-surface-muted); }
+  .strategy {display:flex;align-items:center;gap:var(--bo-space-2-25);font-size:.95rem;letter-spacing:normal;text-transform:none;font-weight:var(--bo-font-weight-medium);}
   .strategy input { width:18px;height:18px;flex-shrink:0; }
-  .preview { overflow-wrap:anywhere; border:1px solid var(--bo-border); padding:1rem; }
+  .preview { overflow-wrap:anywhere; border:1px solid var(--bo-border); padding:var(--bo-space-4); }
   .publication-actions { justify-items:end; }
   .publication-actions .actions { justify-content:flex-end; }
   @media(max-width:1100px) { .form-grid { grid-template-columns:minmax(0,1fr); } .form-main { grid-row:1; } }
-  @media(max-width:600px) { .panel { padding:1rem; } .form-heading h1 { flex-basis:100%; } }
+  @media(max-width:600px) { .panel { padding:var(--bo-space-4); } .form-heading h1 { flex-basis:100%; } }
+  input:focus-visible,select:focus-visible,textarea:focus-visible {outline:var(--bo-focus-width) solid var(--bo-focus);outline-offset:var(--bo-focus-offset);}
 </style>
